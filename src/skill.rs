@@ -618,9 +618,14 @@ mod tests {
         let dir = temp_skill("case-collision", good_md);
         fs::write(dir.join("A.txt"), "upper\n").unwrap();
         fs::write(dir.join("a.txt"), "lower\n").unwrap();
-        if dir.join("A.txt").exists() && dir.join("a.txt").exists() {
-            // (Skipped on case-insensitive filesystems, where the two
-            // writes above land in the same file.)
+        // On case-insensitive filesystems both writes land in one file
+        // and both paths "exist"; count real directory entries instead.
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        if entries.iter().any(|n| n == "A.txt") && entries.iter().any(|n| n == "a.txt") {
             let v = validate_skill(&dir);
             assert!(!v.ok(), "findings: {:?}", v.findings);
             assert!(
@@ -641,24 +646,30 @@ mod tests {
         assert!(pack_skill(&dir, &v).is_err());
         let _ = fs::remove_dir_all(&dir);
         // Windows reserved device names, bare and with extensions,
-        // at the root and in a subdirectory.
-        let dir = temp_skill("reserved", good_md);
-        fs::write(dir.join("CON.txt"), "x\n").unwrap();
-        fs::write(dir.join("references/nul.md"), "x\n").unwrap();
-        fs::write(dir.join("com1"), "x\n").unwrap();
-        let v = validate_skill(&dir);
-        assert!(!v.ok(), "findings: {:?}", v.findings);
-        assert!(
-            v.findings
-                .iter()
-                .filter(|f| f.message.contains("reserved"))
-                .count()
-                >= 3,
-            "findings: {:?}",
-            v.findings
-        );
-        assert!(pack_skill(&dir, &v).is_err());
-        let _ = fs::remove_dir_all(&dir);
+        // at the root and in a subdirectory. (On Windows itself these
+        // names cannot be created as files at all; the name-validation
+        // logic is covered platform-independently in zipstore tests
+        // and in verify_rejects_case_collision_and_reserved_names.)
+        #[cfg(not(windows))]
+        {
+            let dir = temp_skill("reserved", good_md);
+            fs::write(dir.join("CON.txt"), "x\n").unwrap();
+            fs::write(dir.join("references/nul.md"), "x\n").unwrap();
+            fs::write(dir.join("com1"), "x\n").unwrap();
+            let v = validate_skill(&dir);
+            assert!(!v.ok(), "findings: {:?}", v.findings);
+            assert!(
+                v.findings
+                    .iter()
+                    .filter(|f| f.message.contains("reserved"))
+                    .count()
+                    >= 3,
+                "findings: {:?}",
+                v.findings
+            );
+            assert!(pack_skill(&dir, &v).is_err());
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
