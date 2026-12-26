@@ -1,3 +1,5 @@
+[English](README.md) | 简体中文
+
 # pipefit
 
 **你的 CLI 对 Agent 友好吗？10 秒见分晓。**
@@ -5,8 +7,6 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
-
-[English](README.md) · 简体中文
 
 编码 Agent、CI 脚本、Shell 管线驱动 CLI 的方式都一样：没有 TTY、没有人
 盯着、输出被管道送进解析器。很多优秀工具是先为终端前的人设计的——交互
@@ -134,8 +134,8 @@ pipefit probe ./target/release/my-tool --fail-under 80
 ```
 
 退出码：`0` = 正常/门禁通过；`1` = 检查或门禁失败（分数低于
-`--fail-under`、skill 校验错误、verify 不一致）；`2` = 用法错误或目标无法启动。
-（找不到二进制、不可执行等）。
+`--fail-under`、skill 校验错误、verify 不一致）；`2` = 用法错误
+（未知开关/命令）或目标无法启动（找不到二进制、不可执行等）。
 
 ## 徽章
 

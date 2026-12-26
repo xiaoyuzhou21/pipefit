@@ -1,3 +1,5 @@
+[简体中文](README.zh-CN.md) | English
+
 # pipefit
 
 **Is your CLI agent-friendly? Find out in 10 seconds.**
@@ -5,8 +7,6 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
-
-English · [简体中文](README.zh-CN.md)
 
 Coding agents, CI scripts, and shell pipelines all drive CLIs the same way:
 no TTY, no human watching, output piped into a parser. Plenty of excellent
@@ -145,7 +145,8 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 Exit codes: `0` = OK / gate passed; `1` = check or gate failed
 (score below `--fail-under`, skill validation errors, verify mismatch);
-`2` = usage error (unknown flag/command).
+`2` = usage error (unknown flag/command) or the target could not be
+started (binary not found, not executable, …).
 
 ## Badge
 
