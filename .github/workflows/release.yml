@@ -91,12 +91,9 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             run_tests: true
-          # No Intel macOS runner is relied on: cross-compile on the arm64
-          # runner and smoke-test the x86_64 binary through Rosetta 2.
-          # The full test suite runs natively on aarch64-apple-darwin above.
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            run_tests: false
+          # x86_64-apple-darwin is built in this same macOS job (extra
+          # steps below): a second macOS runner queue can stall the
+          # whole release for tens of minutes.
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             run_tests: true
@@ -200,6 +197,55 @@ jobs:
         with:
           name: ${{ env.ARCHIVE }}
           path: dist/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # --- second macOS target, same runner (see matrix comment) ---
+      - name: Install Rust target x86_64-apple-darwin
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Ensure Rosetta 2 for the x86_64 macOS smoke test
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Rosetta 2 already available"
+          else
+            softwareupdate --install-rosetta --agree-to-eula
+          fi
+
+      - name: Build + smoke + package x86_64-apple-darwin
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --target x86_64-apple-darwin
+          bin="target/x86_64-apple-darwin/release/${BIN_NAME}"
+          file "${bin}" || true
+          "${bin}" --version
+          "${bin}" --help > /dev/null
+          "${bin}" probe git --json > /dev/null
+          version="${RELEASE_TAG#v}"
+          stage="${BIN_NAME}-v${version}-x86_64-apple-darwin"
+          mkdir -p "dist/${stage}"
+          strip "${bin}" || echo "::warning::strip failed; relying on profile.release strip"
+          cp "${bin}" "dist/${stage}/"
+          for f in LICENSE README.md README.zh-CN.md; do
+            [ -f "${f}" ] && cp "${f}" "dist/${stage}/" || true
+          done
+          tar -czf "dist/${stage}.tar.gz" -C dist "${stage}"
+          echo "ARCHIVE_X64=${stage}.tar.gz" >> "${GITHUB_ENV}"
+          ls -la dist
+
+      - name: Upload x86_64 macOS archive
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE_X64 }}
+          path: dist/${{ env.ARCHIVE_X64 }}
           if-no-files-found: error
           retention-days: 7
 
