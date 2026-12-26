@@ -14,7 +14,7 @@ and predict the rest:
      pipefit ships one since v0.2.0 (`pipefit mcp`, stdio JSON-RPC).
 2. **Tiny, measured** — single binary, zero external dependencies,
    release size measured and stated honestly (pipefit v0.2.0: about
-   630 KiB stripped, Linux x86_64, measured locally 2026-12-26).
+   567 KiB stripped Linux x86_64 release asset, 580,960 bytes, measured 2026-12-26).
    No "Rust so it's fast/small" claims without numbers.
 3. **One command to start** — one downloaded binary where a release
    provides one (pipefit: Linux/macOS/Windows, x86_64 + arm64), otherwise a Cargo
