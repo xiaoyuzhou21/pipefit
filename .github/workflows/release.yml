@@ -2,17 +2,35 @@ name: Release
 
 # Cut a release by pushing a version tag, e.g. `git tag v0.1.0 && git push origin v0.1.0`.
 # The tag must match the version in Cargo.toml (checked by the verify job below).
+#
+# Backfill / refresh assets for an existing tag without bumping the version:
+# run this workflow manually (workflow_dispatch) with the existing tag as input.
+# The verify job then requires that no source code changed between that tag and
+# the dispatched ref (docs/workflow changes only), so the rebuilt binaries are
+# still exactly the tagged code.
 "on":
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)build assets for, e.g. v0.1.0"
+        required: true
+        default: "v0.1.0"
+        type: string
 
 # Default to read-only; only the publish job gets write access.
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   BIN_NAME: pipefit
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   verify:
@@ -20,13 +38,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Compare tag with package version
         shell: bash
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
-          # First `version = "..."` inside the [package] section.
+          tag="${RELEASE_TAG#v}"
           version="$(awk '
             /^\[package\]/ { in_package = 1; next }
             /^\[/          { in_package = 0 }
@@ -40,6 +59,21 @@ jobs:
             exit 1
           fi
 
+      - name: Manual backfill must not rebuild changed code under an old tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse "refs/tags/${RELEASE_TAG}" > /dev/null
+          if ! git diff --quiet "${RELEASE_TAG}" HEAD -- \
+              src tests fixtures examples skills Cargo.toml Cargo.lock; then
+            echo "::error::Source code changed since ${RELEASE_TAG}; bump the version and push a new tag instead of backfilling."
+            git diff --stat "${RELEASE_TAG}" HEAD -- \
+              src tests fixtures examples skills Cargo.toml Cargo.lock
+            exit 1
+          fi
+          echo "No source changes since ${RELEASE_TAG}; backfill is safe."
+
   build:
     name: build (${{ matrix.target }})
     needs: verify
@@ -47,12 +81,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # v0.1.0 ships a Linux x86_64 prebuilt binary only (see README);
-        # other platforms build from source. Expand this matrix only
-        # together with the README/CHANGELOG platform claims.
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            run_tests: true
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            run_tests: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            run_tests: true
+          # No Intel macOS runner is relied on: cross-compile on the arm64
+          # runner and smoke-test the x86_64 binary through Rosetta 2.
+          # The full test suite runs natively on aarch64-apple-darwin above.
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            run_tests: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            run_tests: true
     steps:
       - uses: actions/checkout@v4
 
@@ -68,35 +115,67 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-release-${{ matrix.target }}-
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ matrix.target }}-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      # profile.release already sets strip = true; the explicit strip step
-      # below is belt-and-braces for the Unix binaries.
+      - name: Ensure Rosetta 2 for the x86_64 macOS smoke test
+        if: matrix.target == 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Rosetta 2 already available"
+          else
+            softwareupdate --install-rosetta --agree-to-eula
+          fi
+
+      - name: Test
+        if: matrix.run_tests
+        run: cargo test --target ${{ matrix.target }} --verbose
+
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Smoke test release binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/${BIN_NAME}"
+          file "${bin}" || true
+          "${bin}" --version
+          "${bin}" --help > /dev/null
+          "${bin}" probe git --json > /dev/null
+          echo "smoke OK: ${bin}"
+
+      - name: Smoke test release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = "target/${{ matrix.target }}/release/$env:BIN_NAME.exe"
+          & $bin --version
+          if ($LASTEXITCODE -ne 0) { throw "--version failed" }
+          & $bin --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "--help failed" }
+          & $bin probe git --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "probe git failed" }
+          Write-Host "smoke OK: $bin"
 
       - name: Package archive (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           stage="${BIN_NAME}-v${version}-${{ matrix.target }}"
           mkdir -p "dist/${stage}"
-
           bin="target/${{ matrix.target }}/release/${BIN_NAME}"
-          # profile.release already strips at link time; don't fail the
-          # release if the host strip chokes on a cross-compiled binary.
           strip "${bin}" || echo "::warning::strip failed for ${bin}; relying on profile.release strip"
           cp "${bin}" "dist/${stage}/"
-          # Ship the license and readme alongside the binary when present.
-          for f in LICENSE README.md; do
+          for f in LICENSE README.md README.zh-CN.md; do
             [ -f "${f}" ] && cp "${f}" "dist/${stage}/" || true
           done
-
           tar -czf "dist/${stage}.tar.gz" -C dist "${stage}"
           echo "ARCHIVE=${stage}.tar.gz" >> "${GITHUB_ENV}"
           ls -la dist
@@ -105,11 +184,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $version = $env:RELEASE_TAG -replace '^v', ''
           $stage = "$env:BIN_NAME-v$version-${{ matrix.target }}"
           New-Item -ItemType Directory -Force "dist/$stage" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/$env:BIN_NAME.exe" "dist/$stage/"
-          foreach ($f in 'LICENSE', 'README.md') {
+          foreach ($f in 'LICENSE', 'README.md', 'README.zh-CN.md') {
             if (Test-Path $f) { Copy-Item $f "dist/$stage/" }
           }
           Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip"
@@ -128,10 +207,23 @@ jobs:
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
-    # The only job allowed to write: creating the release and uploading assets.
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - name: Fetch existing release assets (kept unless rebuilt)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
+            gh release download "${RELEASE_TAG}" --dir dist --clobber || true
+            rm -f dist/SHA256SUMS.txt
+          fi
+          ls -la dist
+
       - name: Download all platform archives
         uses: actions/download-artifact@v4
         with:
@@ -144,21 +236,17 @@ jobs:
         run: |
           set -euo pipefail
           ls -la
-          # One checksum file covering every archive, verifiable with
-          # `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c` on macOS).
-          sha256sum pipefit-* > SHA256SUMS.txt
+          rm -f SHA256SUMS.txt
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create release and upload assets
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="${RELEASE_TAG}"
           if gh release view "${tag}" > /dev/null 2>&1; then
-            # Re-run of an existing release: refresh the assets in place.
             gh release upload "${tag}" dist/* --clobber
           else
             gh release create "${tag}" dist/* \

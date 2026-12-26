@@ -31,13 +31,22 @@ automation-facing surface visible, measurable, and easy to improve.
 
 ## Quick start
 
-**Linux x86_64:** download the prebuilt binary from the
+Download the prebuilt binary for your platform from the
 [v0.1.0 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0),
-unpack it, and put `pipefit` on your `PATH`. Verify the download against
-the release's `SHA256SUMS.txt` first: `sha256sum -c SHA256SUMS.txt`.
+verify it against the release's `SHA256SUMS.txt`
+(`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
+macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
+`PATH`:
 
-**Other platforms:** build from source with Cargo (a Rust toolchain is
-the only requirement):
+| Platform | Asset |
+|---|---|
+| Linux x86_64 | `pipefit-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.1.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.1.0-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.1.0-x86_64-pc-windows-msvc.zip` |
+
+**From source** (any platform with a Rust toolchain):
 
 ```sh
 git clone https://github.com/xiaoyuzhou21/pipefit

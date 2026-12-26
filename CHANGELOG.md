@@ -13,7 +13,9 @@ version.
 
 ### Added
 
-- Nothing yet.
+- Multi-platform prebuilt binaries on the v0.1.0 GitHub Release:
+  Linux x86_64 / arm64, macOS arm64 / x86_64, and Windows x86_64
+  (assets backfilled for the existing v0.1.0 tag; no code change).
 
 ## [0.1.0] - 2026-12-26
 
@@ -50,9 +52,10 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
 
 ### Notes
 
-- The v0.1.0 GitHub Release ships a prebuilt Linux x86_64 binary
-  (about 472 KiB, stripped, measured locally); other platforms build
-  from source with Cargo. pipefit is not on crates.io yet.
+- The v0.1.0 GitHub Release ships prebuilt binaries for Linux
+  x86_64 / arm64, macOS arm64 / x86_64, and Windows x86_64 (the Linux
+  x86_64 build is about 472 KiB, stripped, measured locally); building
+  from source with Cargo also works. pipefit is not on crates.io yet.
 - Known limitation: a probed tool's grandchild process that calls
   `setsid` escapes pipefit's process-group cleanup on timeout.
   pipefit still returns within its bounded timeout, but the detached
