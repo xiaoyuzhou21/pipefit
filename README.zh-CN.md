@@ -6,7 +6,10 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
+
+**16 项检查 · 100 分 · 约 630 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 编码 Agent、CI 脚本、Shell 管线驱动 CLI 的方式都一样：没有 TTY、没有人
 盯着、输出被管道送进解析器。很多优秀工具是先为终端前的人设计的——交互
@@ -323,7 +326,10 @@ pipefit 用同一套规则体检自家兄弟项目，不搞特殊照顾。
 
 - [unpackvet](https://github.com/xiaoyuzhou21/unpackvet)——解压前体检：
   在解开 ZIP/TAR 之前查路径穿越、zip bomb 与文件名编码问题。
-- Enclofit——参数化外壳生成器，coming soon。
+- [enclofit](https://github.com/xiaoyuzhou21/enclofit)——参数化电子外壳
+  生成器：JSON 进，单流形 STL 底盒+上盖与验收报告出。
+- [sendvet](https://github.com/xiaoyuzhou21/sendvet)——发送 Office 文件
+  （docx/xlsx/pptx）前，先查里面藏着什么。
 
 给 agent 用的 pipefit Skill 在
 [skills/pipefit/SKILL.md](skills/pipefit/SKILL.md)。

@@ -6,7 +6,10 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
+
+**16 checks · 100 points · ~630 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 Coding agents, CI scripts, and shell pipelines all drive CLIs the same way:
 no TTY, no human watching, output piped into a parser. Plenty of excellent
@@ -353,7 +356,11 @@ probes its own sibling tools with the same rubric — no special casing.
 - [unpackvet](https://github.com/xiaoyuzhou21/unpackvet) — pre-extraction
   safety check for ZIP/TAR archives: path traversal, zip bombs, and
   filename-encoding problems, caught before you unpack.
-- Enclofit — parametric enclosure generator. Coming soon.
+- [enclofit](https://github.com/xiaoyuzhou21/enclofit) — parametric
+  electronics enclosure generator: JSON in, single-manifold STL base + lid
+  and an acceptance report out.
+- [sendvet](https://github.com/xiaoyuzhou21/sendvet) — vet an Office file
+  (docx/xlsx/pptx) for hidden content before you send it.
 
 An agent skill for driving pipefit ships in
 [skills/pipefit/SKILL.md](skills/pipefit/SKILL.md).
