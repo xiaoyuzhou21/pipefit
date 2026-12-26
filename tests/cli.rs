@@ -159,3 +159,132 @@ fn nonexistent_target_exits_two() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stdout).contains("spawn_error"));
 }
+
+#[test]
+fn batch_leaderboard_and_json() {
+    let me = env!("CARGO_BIN_EXE_pipefit");
+    let out = pipefit().args(["probe", "ls", me]).output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("leaderboard"), "{}", text);
+    // pipefit (100) ranks above ls.
+    let me_pos = text.find(me).unwrap();
+    let ls_pos = text.find("ls").unwrap();
+    assert!(me_pos < ls_pos, "{}", text);
+    let out = pipefit()
+        .args(["probe", "ls", me, "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"results\""));
+    assert!(text.contains("\"ruleset\": 2"));
+    assert!(text.contains("\"score_v1\""));
+}
+
+#[test]
+fn baseline_diff_and_regression_gate() {
+    let me = env!("CARGO_BIN_EXE_pipefit");
+    let base = std::env::temp_dir().join(format!("pipefit-base-{}.json", std::process::id()));
+    let out = pipefit().args(["probe", me, "--json"]).output().unwrap();
+    std::fs::write(&base, &out.stdout).unwrap();
+    // Same tool: no regression, gate passes.
+    let out = pipefit()
+        .args([
+            "probe",
+            me,
+            "--baseline",
+            base.to_str().unwrap(),
+            "--fail-on-regression",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("baseline:"));
+    // ls vs pipefit baseline: regression, gate trips.
+    let out = pipefit()
+        .args([
+            "probe",
+            "ls",
+            "--baseline",
+            base.to_str().unwrap(),
+            "--fail-on-regression",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let _ = std::fs::remove_file(&base);
+}
+
+#[test]
+fn fix_and_chinese_report() {
+    let out = pipefit()
+        .args(["probe", "ls", "--lang", "zh", "--fix"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("体检"), "{}", text);
+    assert!(text.contains("修复:"), "{}", text);
+    assert!(text.contains("       | "), "snippet lines: {}", text);
+}
+
+#[test]
+fn badge_endpoint_json() {
+    let me = env!("CARGO_BIN_EXE_pipefit");
+    let ep = std::env::temp_dir().join(format!("pipefit-ep-{}.json", std::process::id()));
+    let out = pipefit()
+        .args(["badge", me, "--endpoint", ep.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = std::fs::read_to_string(&ep).unwrap();
+    assert!(text.contains("\"schemaVersion\":1"), "{}", text);
+    assert!(text.contains("agent-friendly"), "{}", text);
+    let _ = std::fs::remove_file(&ep);
+}
+
+#[test]
+fn mcp_stdio_handshake_and_tool_call() {
+    use std::io::Write as _;
+    let mut child = pipefit()
+        .arg("mcp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"probe_cli\",\"arguments\":{\"command\":\"ls\"}}}\n",
+    );
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", text);
+    assert!(lines[0].contains("\"serverInfo\""));
+    assert!(lines[1].contains("probe_cli"));
+    assert!(lines[2].contains("score"));
+}
+
+#[test]
+fn ruleset_v1_flag() {
+    let me = env!("CARGO_BIN_EXE_pipefit");
+    let out = pipefit()
+        .args(["probe", me, "--ruleset", "v1", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ruleset v1"));
+}

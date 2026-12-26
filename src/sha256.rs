@@ -37,6 +37,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
     // chunks_exact kept for older-rustc compatibility (as_chunks is newer).
+    #[allow(unknown_lints)]
     #[allow(clippy::chunks_exact_to_as_chunks)]
     for chunk in msg.chunks_exact(64) {
         let mut w = [0u32; 64];

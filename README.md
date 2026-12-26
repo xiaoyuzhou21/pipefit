@@ -22,7 +22,7 @@ ships `pipefit skill`, a validator/packer for agent skill folders
 deterministically, and verified by hash before you share them.
 
 pipefit is a single binary with zero external dependencies — about
-472 KiB for the stripped Linux x86_64 release build (v0.1.0, measured
+630 KiB for the stripped Linux x86_64 release build (v0.2.0, measured
 locally on 2026-12-26; other platforms will differ somewhat).
 
 A low score is not a verdict on a tool's quality. It means "designed for
@@ -32,7 +32,7 @@ automation-facing surface visible, measurable, and easy to improve.
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.1.0 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0),
+[v0.2.0 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -40,11 +40,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.1.0-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.1.0-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.0-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.0-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -67,38 +67,62 @@ pipefit probe ./target/release/my-tool
 Example output (trimmed from a real local run, `pipefit probe git`):
 
 ```text
-pipefit probe: git  ->  84/100  (grade B)
+pipefit probe: git  ->  70/100  (grade C, ruleset v2; v1 score 84)
 
-[PASS]  15/15  Help is available (--help exits 0 with real content)
+[PASS]  12/12  Help is available (--help exits 0 with real content)
        `git --help` exit=Some(0), 2126 bytes of output
-[PART]   4/5   Help documents usage, options and examples
+[PART]   3/4   Help documents usage, options and examples
        usage section: true, options listed: true, examples: false
        fix: Include a Usage line, an options list and at least one example in --help.
-[FAIL]   0/15  Structured output is offered (--json or equivalent, per --help)
+[FAIL]   0/12  Structured output is offered (--json or equivalent, per --help)
        no --json / structured output mentioned in --help
        fix: Add --json (or --output json) so agents parse data, not prose.
 ...
 ```
 
+Probe many at once for a leaderboard, diff against last time, or get
+copy-pasteable fixes (also in Chinese with `--lang zh`):
+
+```sh
+pipefit probe git curl ls jq          # leaderboard, best first
+pipefit probe ./my-cli --baseline last.json --fail-on-regression
+pipefit probe ./my-cli --fix --lang zh
+```
+
 ## Scoring rubric
 
-100 points across ten checks. Every rule is checked from safe probes
-only (see [Safety](#safety)); pipefit never runs your tool's real
-subcommands. Rules are heuristics — each finding comes with the evidence it
-was based on, so you can judge for yourself.
+100 points across sixteen checks (**ruleset v2**, since v0.2.0).
+Every rule is checked from safe probes only (see [Safety](#safety));
+pipefit never runs your tool's real subcommands. Rules are
+heuristics — each finding comes with the evidence it was based on,
+so you can judge for yourself.
+
+> **Scores are only comparable within one ruleset.** v2 rebalanced
+> the original ten checks to 80 points and added six
+> advertised-surface checks (20 points), so mature tools typically
+> score 5–15 points lower than under v1 — the rubric got stricter,
+> the tools didn't get worse. JSON carries `ruleset` and
+> `score_v1`; `--ruleset v1` reproduces the old score for one
+> transition cycle. Recalibrate `--fail-under` thresholds.
 
 | ID | Rule | Points | How it's checked |
 |----|------|-------:|------------------|
-| `help` | `--help` is available: exits 0 with real content | 15 | Runs `--help` (falls back to `-h`); partial credit if content prints but exit is non-zero |
-| `help-quality` | Help documents usage, options, and examples | 5 | Help text contains a usage line, an options/flags listing, and an example |
-| `version` | `--version` is machine-checkable: exits 0 with a number | 10 | Runs `--version` (falls back to `-V`); partial credit if a number prints but exit is non-zero |
-| `structured-output` | Structured output is offered (`--json` or equivalent) | 15 | Judged from `--help` advertising — pipefit never executes a bare `--json` against an unknown tool; partial credit for mentioning JSON/`--output`/formats without a `--json` flag |
-| `exit-codes` | Invalid usage fails loudly (non-zero exit, no silent success) | 15 | Runs one deliberately invalid flag (`--pipefit-invalid-flag-xyz`) and expects a non-zero exit |
-| `actionable-errors` | Error messages tell the caller what to do next | 10 | The invalid-flag message names the problem / points at `--help`; partial credit for any non-empty message |
-| `no-ansi` | No ANSI color/escape codes when stdout is not a TTY | 10 | Piped probe output (help, version, error) contains no escape sequences |
-| `headless` | Headless-safe: probes finish with stdin closed, no prompts | 10 | No probe hangs past the timeout; partial credit if prompt-like text appears but probes complete |
-| `stream-hygiene` | Help goes to stdout, errors go to stderr | 5 | Help text lands on stdout; the invalid-flag error lands on stderr |
-| `speed` | Starts fast (`--help` under 1s) | 5 | Timed `--help` probe; partial credit under 3s |
+| `help` | `--help` exits 0 with real content | 12 | Runs `--help` (fallback `-h`); partial if content prints but exit is non-zero |
+| `help-quality` | Help documents usage, options, examples | 4 | Help text contains a usage line, options, and an example |
+| `version` | `--version` machine-checkable | 8 | Exit 0 (4) + parseable semver (2) + on stdout (2) |
+| `structured-output` | Structured output offered (`--json`) | 12 | Judged from `--help` advertising — pipefit never executes a bare `--json`; partial for mentioning JSON/`--output` |
+| `exit-codes` | Invalid usage fails loudly; codes documented | 12 | Invalid flag must exit non-zero (9); exit codes documented in `--help` (3) |
+| `actionable-errors` | Errors say what to do next | 8 | Invalid-flag message names the problem / points at `--help` |
+| `no-ansi` | No ANSI codes when stdout is not a TTY | 8 | Piped probe output contains no escape sequences |
+| `headless` | Headless-safe, no prompts | 8 | No probe hangs with stdin closed; partial if prompt-like text appears |
+| `stream-hygiene` | Help to stdout, errors to stderr | 4 | Stream placement of help and error output |
+| `speed` | Starts fast (`--help` under 1s) | 4 | Timed `--help` probe; partial under 3s |
+| `noninteractive-switch` | Unattended use documented | 5 | `--yes`/`--no-input`/... on an option line, or "never prompts" stated; partial for `--force`/`--no-pager` |
+| `color-control` | Color can be turned off | 3 | `--no-color` / `NO_COLOR` documented |
+| `verbosity-control` | Output volume controllable | 3 | `--quiet`/`--silent` and `--verbose` advertised |
+| `command-surface` | Command surface discoverable | 3 | Subcommands listed with descriptions, or usage line shows the operand |
+| `docs-discoverability` | Docs discoverable | 3 | Examples + environment/config/docs-link signal classes |
+| `help-economy` | Help is token-lean | 3 | Default `--help` ≤ ~4.5k chars full marks; agents pay tokens per line |
 
 Grades: **A** ≥ 90 · **B** ≥ 75 · **C** ≥ 60 · **D** ≥ 40 · **F** < 40.
 Grades describe automation-friendliness at probe time, nothing more.
@@ -107,25 +131,41 @@ that's information, not an insult.
 
 ### Measured scores
 
-Scores for a few well-known CLIs, measured with pipefit itself. Only tools
-whose maintainers opted in, or that we probed locally for illustration, are
-listed; the point is the rubric, not a ranking.
+Real local measurements (Linux x86_64, 2026-12-26, pipefit v0.2.0,
+ruleset v2; v1 score alongside for transition). The point is the
+rubric, not a ranking — a low score means "designed for humans
+first", and several of these are superb tools.
 
-| CLI | Score | Grade | What cost points |
-|-----|------:|-------|------------------|
-| `pipefit` (self-check) | 100 | A | — |
-| `curl` | 91 | A | no examples in `--help`; `--json` not advertised in help summary |
-| `ls` (GNU coreutils) | 85 | B | no `--json` / structured output |
-| `git` | 84 | B | no `--json`; no examples in `--help` |
-| `python3` | 84 | B | no `--json`; no examples in `--help` |
-| `fixtures/good-cli.sh` (reference fixture) | 100 | A | — |
-| `fixtures/bad-cli.sh` (deliberately broken fixture) | 35 | F | silent success on bad flags, ANSI in pipes, no `--version`, no `--json` |
+| CLI | v2 | Grade | v1 |
+|-----|---:|-------|---:|
+| `pipefit` (self-check) | 100 | A | 100 |
+| `fixtures/good-cli.sh` (reference fixture) | 100 | A | 100 |
+| `rg` (ripgrep 14.1.0) | 90 | A | 100 |
+| `jq` (1.7) | 89 | B | 100 |
+| `node` (v24.22.1) | 84 | B | 91 |
+| `make` (GNU 4.3) | 82 | B | 91 |
+| `curl` (8.5.0) | 79 | B | 91 |
+| `grep` (GNU 3.11) | 79 | B | 85 |
+| `tar` (GNU 1.35) | 78 | B | 85 |
+| `ls` (GNU coreutils 9.4) | 76 | B | 85 |
+| `awk` (GNU 5.2.1) | 76 | B | 85 |
+| `ffmpeg` | 74 | C | 85 |
+| `python3` (3.12.3) | 73 | C | 84 |
+| `sed` (GNU 4.9) | 73 | C | 84 |
+| `git` (2.43.0) | 70 | C | 84 |
+| `gcc` (13.3.0) | 70 | C | 84 |
+| `zip` (Info-ZIP) | 66 | C | 82 |
+| `npm` (10.9.4) | 63 | C | 74 |
+| `ssh` | 58 | D | 73 |
+| `openssl` | 54 | D | 67 |
+| `unzip` | 48 | D | 54 |
+| `fixtures/bad-cli.sh` (deliberately broken) | 30 | F | 35 |
 
-Measured locally on Linux x86_64 (2026-12-26) with the v0.1.0 release
-binary; versions:
-git 2.43.0, curl 8.5.0, GNU ls 9.4, Python 3.12.3. Reproduce with
-`pipefit probe <cli> --json`. Scores describe the probed surface only —
-`git` and `python3` are superb tools that simply don't offer `--json`.
+Reproduce with `pipefit probe rg jq node curl ls git` (leaderboard)
+or `pipefit probe <cli> --json`. Common v2 point losses: no `--json`,
+exit codes undocumented, no `--yes`/non-interactive story, and
+manual-sized `--help` (ripgrep's is 71 KB — great docs, expensive
+context).
 
 ## Machine-readable output and CI gates
 
@@ -144,12 +184,25 @@ below the threshold, so regressions fail the build:
 pipefit probe ./target/release/my-tool --fail-under 80
 ```
 
+Or use the GitHub Action — it downloads and SHA-256-verifies the
+prebuilt binary, probes, writes a job summary, and gates:
+
 ```yaml
 # .github/workflows/ci.yml
-- name: Check CLI is agent-friendly
-  run: |
-    cargo install --git https://github.com/xiaoyuzhou21/pipefit --tag v0.1.0 pipefit
-    pipefit probe ./target/release/my-tool --fail-under 80 --json > pipefit.json
+- uses: xiaoyuzhou21/pipefit@v0.2.0
+  with:
+    command: ./target/release/my-tool
+    fail-under: "80"
+    badge-path: badge.svg   # optional
+```
+
+Outputs: `score`, `grade`, `json-path`. `command` may list several
+CLIs for a leaderboard. Track regressions against a committed
+baseline report:
+
+```sh
+pipefit probe ./my-tool --json > pipefit-baseline.json   # once, commit it
+pipefit probe ./my-tool --baseline pipefit-baseline.json --fail-on-regression
 ```
 
 Exit codes: `0` = OK / gate passed; `1` = check or gate failed
@@ -172,6 +225,32 @@ pipefit badge my-tool --out badge.svg
 
 The badge is a static file — no third-party service, no tracking, works
 offline and in private repos.
+
+Prefer a dynamic shields.io badge? Generate an endpoint JSON, commit
+or publish it (e.g. to GitHub Pages / a gist), and point shields at it:
+
+```sh
+pipefit badge my-tool --endpoint pipefit-endpoint.json
+```
+
+```markdown
+![agent-friendly](https://img.shields.io/endpoint?url=https://example.com/pipefit-endpoint.json)
+```
+
+## MCP server
+
+`pipefit mcp` serves the probe and skill validator as MCP tools over
+stdio (JSON-RPC, zero dependencies), so an agent can check a CLI
+before deciding how to drive it:
+
+```json
+{"mcpServers": {"pipefit": {"command": "pipefit", "args": ["mcp"]}}}
+```
+
+Tools: `probe_cli` (`{command}` → score report) and
+`skill_validate` (`{dir}` → validation summary). Probing still
+executes the target with safe probes only — only ask about tools
+you trust.
 
 ## Skill folders: validate, pack, verify
 

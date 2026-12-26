@@ -5,79 +5,106 @@
 
 #![forbid(unsafe_code)]
 
+mod json;
+mod mcp;
 mod probe;
 mod sha256;
 mod skill;
 mod zipstore;
 
-use probe::{probe_cli, sanitize, Report, Status};
+use probe::{probe_cli, sanitize, Report, Status, RULESET};
 use skill::{pack_skill, validate_skill, verify_pack, Severity};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const HELP: &str = "\
-pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
+/// outln! that treats a closed pipe as a clean exit instead of a
+/// panic — `pipefit probe git | head` must not crash (agents pipe
+/// output constantly).
+macro_rules! outln {
+    () => { outln!("") };
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        if writeln!(stdout, $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+macro_rules! out {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        if write!(stdout, $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
 
-Usage:
-  pipefit probe <command> [--json] [--fail-under <0-100>] [--badge <file.svg>]
-  pipefit badge <command> [--out <file.svg>]
-  pipefit skill validate <dir> [--json]
-  pipefit skill pack <dir> [--out <file.zip>] [--json]
-  pipefit skill verify <file.zip> [--json]
-  pipefit --help | --version
+const HELP: &str = "pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
+Read-only probing: never prompts for input, never phones home.
+
+Usage: pipefit [OPTIONS] <command> [args]
 
 Commands:
-  probe           Probe a CLI for agent-friendliness and score it 0-100.
-                  Only safe probes run (--help/-h, --version/-V, one invalid
-                  flag), each with a 3s timeout, closed stdin, capped output.
-  badge           Probe and emit an SVG badge (stdout unless --out is given).
-  skill validate  Validate a skill folder (SKILL.md frontmatter, referenced
-                  files, dangerous-instruction scan).
-  skill pack      Validate, then pack deterministically (sorted entries,
-                  fixed timestamps, embedded SHA-256 manifest).
-  skill verify    Verify a pack: CRCs, manifest hashes, no traversal entries.
+  probe <cli>...      Score one or more CLIs 0-100 (leaderboard if many)
+  badge <cli>         Emit an SVG score badge (or shields endpoint JSON)
+  mcp                 Serve probe/skill tools over MCP (stdio JSON-RPC)
+  skill validate <dir>  Lint a skill folder (SKILL.md + references)
+  skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
+  skill verify <zip>    Verify a packed skill against its manifest
 
 Options:
-  --json            Machine-readable JSON report on stdout.
-  --fail-under N    CI gate: exit 1 if the probe score is below N.
-  --badge <file>    Also write an SVG badge to <file> (probe only).
-  --out <file>      Output file for badge/pack.
-  -h, --help        Show this help.
-  -V, --version     Show version.
+  --json              Machine-readable JSON report on stdout
+  --fail-under <n>    CI gate: exit 1 if any score is below n
+  --baseline <file>   Compare against a previous --json report (diff)
+  --fail-on-regression  With --baseline: exit 1 if the score dropped
+  --fix               Print copy-pasteable fix snippets for lost points
+  --lang <en|zh>      Report language (default en)
+  --ruleset <v1|v2>   Scoring rubric version (default v2)
+  --badge <file.svg>  Also write an SVG badge (probe, single target)
+  --endpoint <file>   Write shields.io endpoint JSON (badge/probe)
+  --out <file>        Output file for badge/pack
+  --quiet             Only print the score line
+  --verbose           Print per-check detail (default report)
+  --no-color          Disable colored output (output is always plain)
+  -h, --help          Show this help
+  -V, --version       Show version
+
+Only safe probes run (--help/-h, --version/-V, one invalid flag),
+each with a 3s timeout, closed stdin, capped output.
 
 Examples:
   pipefit probe git
-  pipefit probe ./my-cli --json --fail-under 80
+  pipefit probe git curl ls --json
+  pipefit probe ./my-cli --fail-under 80 --fix --lang zh
+  pipefit probe ./my-cli --baseline last.json --fail-on-regression
+  pipefit badge ./my-cli --out badge.svg
   pipefit skill pack ./my-skill --out my-skill.zip
-  pipefit skill verify my-skill.zip
 
-Exit codes: 0 ok, 1 check/gate failed, 2 usage error.
+Environment:
+  NO_COLOR   Accepted; output is always plain text, never colored
+
+Exit codes:
+  0  ok / gate passed
+  1  check or gate failed (score below --fail-under, regression, ...)
+  2  usage error, or target could not be started
+
+Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
 
 fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
+    json::escape(s)
 }
 
 fn report_json(report: &Report) -> String {
     let mut s = String::new();
     s.push_str("{\n");
     s.push_str(&format!(
-        "  \"tool\": \"pipefit\",\n  \"version\": \"{}\",\n  \"target\": \"{}\",\n  \"spawn_error\": {},\n  \"score\": {},\n  \"grade\": \"{}\",\n  \"checks\": [\n",
+        "  \"tool\": \"pipefit\",\n  \"version\": \"{}\",\n  \"ruleset\": {},\n  \"target\": \"{}\",\n  \"spawn_error\": {},\n  \"score\": {},\n  \"score_v1\": {},\n  \"grade\": \"{}\",\n  \"checks\": [\n",
         VERSION,
+        RULESET,
         json_escape(&report.target),
         report
             .spawn_error
@@ -85,11 +112,12 @@ fn report_json(report: &Report) -> String {
             .map(|e| format!("\"{}\"", json_escape(e)))
             .unwrap_or_else(|| "null".to_string()),
         report.score,
+        report.score_v1,
         report.grade
     ));
     for (i, c) in report.checks.iter().enumerate() {
         s.push_str(&format!(
-            "    {{\"id\": \"{}\", \"name\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"fix\": \"{}\"}}{}\n",
+            "    {{\"id\": \"{}\", \"name\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
             c.id,
             json_escape(c.name),
             c.score,
@@ -97,6 +125,8 @@ fn report_json(report: &Report) -> String {
             c.status.as_str(),
             json_escape(&sanitize(&c.detail)),
             json_escape(c.fix),
+            json_escape(c.fix_zh),
+            json_escape(c.snippet),
             if i + 1 == report.checks.len() { "" } else { "," }
         ));
     }
@@ -123,24 +153,75 @@ fn report_json(report: &Report) -> String {
     s
 }
 
-fn print_report(report: &Report) {
-    println!(
-        "pipefit probe: {}  ->  {}/100  (grade {})",
-        report.target, report.score, report.grade
-    );
-    println!();
+#[derive(Clone, Copy, PartialEq)]
+enum Lang {
+    En,
+    Zh,
+}
+
+fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, ruleset_v1: bool) {
+    let (score, ruleset) = if ruleset_v1 {
+        (report.score_v1, 1)
+    } else {
+        (report.score, RULESET)
+    };
+    match lang {
+        Lang::En => outln!(
+            "pipefit probe: {}  ->  {}/100  (grade {}, ruleset v{}; v1 score {})",
+            report.target,
+            score,
+            report.grade,
+            ruleset,
+            report.score_v1
+        ),
+        Lang::Zh => outln!(
+            "pipefit 体检: {}  ->  {}/100  (等级 {}, 评分口径 v{}; v1 分数 {})",
+            report.target,
+            score,
+            report.grade,
+            ruleset,
+            report.score_v1
+        ),
+    }
+    if quiet {
+        return;
+    }
+    outln!();
     for c in &report.checks {
         let mark = match c.status {
             Status::Pass => "PASS",
             Status::Partial => "PART",
             Status::Fail => "FAIL",
         };
-        println!("[{}] {:>3}/{:<3} {}", mark, c.score, c.max, c.name);
-        println!("       {}", sanitize(&c.detail));
+        outln!("[{}] {:>3}/{:<3} {}", mark, c.score, c.max, c.name);
+        outln!("       {}", sanitize(&c.detail));
         if c.status != Status::Pass {
-            println!("       fix: {}", c.fix);
+            match lang {
+                Lang::En => outln!("       fix: {}", c.fix),
+                Lang::Zh => outln!("       修复: {}", c.fix_zh),
+            }
+            if show_fix {
+                for line in c.snippet.lines() {
+                    outln!("       | {}", line);
+                }
+            }
         }
     }
+}
+
+fn badge_endpoint_json(report: &Report) -> String {
+    // shields.io endpoint schema: https://shields.io/badges/endpoint-badge
+    let color = match report.score {
+        90..=100 => "brightgreen",
+        75..=89 => "green",
+        60..=74 => "yellow",
+        40..=59 => "orange",
+        _ => "red",
+    };
+    format!(
+        "{{\"schemaVersion\":1,\"label\":\"agent-friendly\",\"message\":\"{}/100 {}\",\"color\":\"{}\"}}\n",
+        report.score, report.grade, color
+    )
 }
 
 fn xml_escape(s: &str) -> String {
@@ -189,7 +270,14 @@ struct Opts {
     json: bool,
     fail_under: Option<u32>,
     badge: Option<PathBuf>,
+    endpoint: Option<PathBuf>,
     out: Option<PathBuf>,
+    baseline: Option<PathBuf>,
+    fail_on_regression: bool,
+    fix: bool,
+    lang: Lang,
+    ruleset_v1: bool,
+    quiet: bool,
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
@@ -198,12 +286,24 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         json: false,
         fail_under: None,
         badge: None,
+        endpoint: None,
         out: None,
+        baseline: None,
+        fail_on_regression: false,
+        fix: false,
+        lang: Lang::En,
+        ruleset_v1: false,
+        quiet: false,
     };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => opts.json = true,
+            "--fix" => opts.fix = true,
+            "--fail-on-regression" => opts.fail_on_regression = true,
+            "--quiet" => opts.quiet = true,
+            "--verbose" => opts.quiet = false,
+            "--no-color" => {}
             "--fail-under" => {
                 i += 1;
                 let v = args.get(i).ok_or("--fail-under needs a value")?;
@@ -218,6 +318,30 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--badge" => {
                 i += 1;
                 opts.badge = Some(PathBuf::from(args.get(i).ok_or("--badge needs a file")?));
+            }
+            "--endpoint" => {
+                i += 1;
+                opts.endpoint = Some(PathBuf::from(args.get(i).ok_or("--endpoint needs a file")?));
+            }
+            "--baseline" => {
+                i += 1;
+                opts.baseline = Some(PathBuf::from(args.get(i).ok_or("--baseline needs a file")?));
+            }
+            "--lang" => {
+                i += 1;
+                match args.get(i).map(|s| s.as_str()) {
+                    Some("en") => opts.lang = Lang::En,
+                    Some("zh") => opts.lang = Lang::Zh,
+                    _ => return Err("--lang must be en or zh".to_string()),
+                }
+            }
+            "--ruleset" => {
+                i += 1;
+                match args.get(i).map(|s| s.as_str()) {
+                    Some("v2") | Some("2") => opts.ruleset_v1 = false,
+                    Some("v1") | Some("1") => opts.ruleset_v1 = true,
+                    _ => return Err("--ruleset must be v1 or v2".to_string()),
+                }
             }
             "--out" | "-o" => {
                 i += 1;
@@ -239,31 +363,120 @@ fn usage_error(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+fn effective_score(report: &Report, ruleset_v1: bool) -> u32 {
+    if ruleset_v1 {
+        report.score_v1
+    } else {
+        report.score
+    }
+}
+
+/// Compare against a previous --json report. Returns true on regression.
+fn print_baseline_diff(report: &Report, baseline_path: &Path, lang: Lang) -> Result<bool, String> {
+    let text = std::fs::read_to_string(baseline_path)
+        .map_err(|e| format!("cannot read baseline {}: {}", baseline_path.display(), e))?;
+    let base = json::parse(&text).map_err(|e| {
+        format!(
+            "baseline {} is not valid JSON: {}",
+            baseline_path.display(),
+            e
+        )
+    })?;
+    // Accept a single report or a batch report (results[]); for the
+    // latter pick the entry for this target (else the first).
+    let base = if base.get("score").is_some() {
+        base
+    } else if let Some(results) = base.get("results").and_then(json::Json::as_arr) {
+        results
+            .iter()
+            .find(|r| r.get("target").and_then(json::Json::as_str) == Some(report.target.as_str()))
+            .or_else(|| results.first())
+            .cloned()
+            .ok_or("baseline results[] is empty")?
+    } else {
+        return Err("baseline JSON has no numeric \"score\"".to_string());
+    };
+    let base_score = base
+        .get("score")
+        .and_then(json::Json::as_f64)
+        .ok_or("baseline JSON has no numeric \"score\"")? as i64;
+    let delta = report.score as i64 - base_score;
+    match lang {
+        Lang::En => outln!("baseline: {} -> {} ({:+})", base_score, report.score, delta),
+        Lang::Zh => outln!(
+            "与上次对比: {} -> {} ({:+})",
+            base_score,
+            report.score,
+            delta
+        ),
+    }
+    if let Some(base_checks) = base.get("checks").and_then(json::Json::as_arr) {
+        for c in &report.checks {
+            let old = base_checks
+                .iter()
+                .find(|b| b.get("id").and_then(json::Json::as_str) == Some(c.id))
+                .and_then(|b| b.get("score"))
+                .and_then(json::Json::as_f64);
+            if let Some(old) = old {
+                let old = old as i64;
+                if old != c.score as i64 {
+                    outln!(
+                        "  {} {}: {} -> {} ({:+})",
+                        if c.score as i64 > old { "▲" } else { "▼" },
+                        c.id,
+                        old,
+                        c.score,
+                        c.score as i64 - old
+                    );
+                }
+            }
+        }
+    }
+    Ok(delta < 0)
+}
+
 fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     let opts = match parse_opts(args) {
         Ok(o) => o,
         Err(e) => return usage_error(&e),
     };
-    let Some(target) = opts.positional.first() else {
+    if opts.positional.is_empty() {
         return usage_error("probe needs a command, e.g. `pipefit probe git`");
-    };
-    if opts.positional.len() > 1 {
-        return usage_error("probe takes exactly one command");
     }
-    let report = probe_cli(target);
+    if badge_only && opts.positional.len() > 1 {
+        return usage_error("badge takes exactly one command");
+    }
+    let reports: Vec<Report> = opts.positional.iter().map(|t| probe_cli(t)).collect();
+
     if badge_only {
+        let report = &reports[0];
+        let target = &opts.positional[0];
         if let Some(err) = &report.spawn_error {
             eprintln!("error: cannot run `{}`: {}", target, err);
             return ExitCode::from(2);
         }
-        let svg = badge_svg(&report);
+        if let Some(path) = &opts.endpoint {
+            if let Err(e) = std::fs::write(path, badge_endpoint_json(report)) {
+                eprintln!("error: cannot write {}: {}", path.display(), e);
+                return ExitCode::from(1);
+            }
+            outln!(
+                "shields endpoint for {} ({}/100 {}) written to {}",
+                target,
+                report.score,
+                report.grade,
+                path.display()
+            );
+            return ExitCode::SUCCESS;
+        }
+        let svg = badge_svg(report);
         match &opts.out {
             Some(path) => {
                 if let Err(e) = std::fs::write(path, &svg) {
                     eprintln!("error: cannot write {}: {}", path.display(), e);
                     return ExitCode::from(1);
                 }
-                println!(
+                outln!(
                     "badge for {} ({}/100 {}) written to {}",
                     target,
                     report.score,
@@ -271,33 +484,141 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
                     path.display()
                 );
             }
-            None => print!("{}", svg),
+            None => out!("{}", svg),
         }
         return ExitCode::SUCCESS;
     }
+
+    let any_spawn_error = reports.iter().any(|r| r.spawn_error.is_some());
     if opts.json {
-        print!("{}", report_json(&report));
+        if reports.len() == 1 {
+            out!("{}", report_json(&reports[0]));
+        } else {
+            let mut sorted: Vec<&Report> = reports.iter().collect();
+            sorted.sort_by_key(|r| std::cmp::Reverse(effective_score(r, opts.ruleset_v1)));
+            outln!("{{");
+            outln!(
+                "  \"tool\": \"pipefit\", \"version\": \"{}\", \"ruleset\": {}, \"results\": [",
+                VERSION,
+                RULESET
+            );
+            for (i, r) in sorted.iter().enumerate() {
+                let inner = report_json(r);
+                let indented: Vec<String> = inner.lines().map(|l| format!("    {}", l)).collect();
+                outln!(
+                    "{}{}",
+                    indented.join("\n"),
+                    if i + 1 == sorted.len() { "" } else { "," }
+                );
+            }
+            outln!("  ]\n}}");
+        }
+    } else if reports.len() == 1 {
+        print_report(
+            &reports[0],
+            opts.lang,
+            opts.fix,
+            opts.quiet,
+            opts.ruleset_v1,
+        );
     } else {
-        print_report(&report);
+        // Leaderboard, best first.
+        let mut sorted: Vec<&Report> = reports.iter().collect();
+        sorted.sort_by_key(|r| std::cmp::Reverse(effective_score(r, opts.ruleset_v1)));
+        match opts.lang {
+            Lang::En => outln!(
+                "pipefit leaderboard (ruleset v{}):",
+                if opts.ruleset_v1 { 1 } else { RULESET }
+            ),
+            Lang::Zh => outln!(
+                "pipefit 排行榜 (评分口径 v{}):",
+                if opts.ruleset_v1 { 1 } else { RULESET }
+            ),
+        }
+        for (i, r) in sorted.iter().enumerate() {
+            match &r.spawn_error {
+                Some(err) => outln!("{:>2}. {:<24}  ERROR  {}", i + 1, r.target, err),
+                None => outln!(
+                    "{:>2}. {:<24}  {:>3}/100  {}",
+                    i + 1,
+                    r.target,
+                    effective_score(r, opts.ruleset_v1),
+                    r.grade
+                ),
+            }
+        }
+        if opts.fix {
+            for r in &sorted {
+                if r.spawn_error.is_none() {
+                    outln!();
+                    print_report(r, opts.lang, true, false, opts.ruleset_v1);
+                }
+            }
+        }
     }
-    if let Some(err) = &report.spawn_error {
-        eprintln!("error: cannot run `{}`: {}", target, err);
+
+    for r in &reports {
+        if let Some(err) = &r.spawn_error {
+            eprintln!("error: cannot run `{}`: {}", r.target, err);
+        }
+    }
+    if any_spawn_error {
         return ExitCode::from(2);
     }
+
     if let Some(path) = &opts.badge {
-        if let Err(e) = std::fs::write(path, badge_svg(&report)) {
+        if reports.len() != 1 {
+            return usage_error("--badge needs exactly one target");
+        }
+        if let Err(e) = std::fs::write(path, badge_svg(&reports[0])) {
             eprintln!("error: cannot write badge {}: {}", path.display(), e);
             return ExitCode::from(1);
         }
     }
-    if let Some(threshold) = opts.fail_under {
-        if report.score < threshold {
-            eprintln!(
-                "pipefit gate: score {} is below --fail-under {}",
-                report.score, threshold
-            );
+    if let Some(path) = &opts.endpoint {
+        if reports.len() != 1 {
+            return usage_error("--endpoint needs exactly one target");
+        }
+        if let Err(e) = std::fs::write(path, badge_endpoint_json(&reports[0])) {
+            eprintln!("error: cannot write endpoint {}: {}", path.display(), e);
             return ExitCode::from(1);
         }
+    }
+
+    let mut regression = false;
+    if let Some(path) = &opts.baseline {
+        if reports.len() != 1 {
+            return usage_error("--baseline needs exactly one target");
+        }
+        match print_baseline_diff(&reports[0], path, opts.lang) {
+            Ok(r) => regression = r,
+            Err(e) => {
+                eprintln!("error: {}", e);
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    if let Some(threshold) = opts.fail_under {
+        let below: Vec<&Report> = reports
+            .iter()
+            .filter(|r| effective_score(r, opts.ruleset_v1) < threshold)
+            .collect();
+        if !below.is_empty() {
+            for r in below {
+                eprintln!(
+                    "pipefit gate: {} score {} is below --fail-under {}",
+                    r.target,
+                    effective_score(r, opts.ruleset_v1),
+                    threshold
+                );
+            }
+            return ExitCode::from(1);
+        }
+    }
+    if regression && opts.fail_on_regression {
+        eprintln!("pipefit gate: score regressed against baseline");
+        return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }
@@ -331,19 +652,19 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool) {
             ));
         }
         s.push_str("  ]\n}\n");
-        print!("{}", s);
+        out!("{}", s);
         return;
     }
-    println!(
+    outln!(
         "pipefit skill validate: {} (name: {})",
         dir.display(),
         v.name.as_deref().unwrap_or("<missing>")
     );
     if let Some(d) = &v.description {
-        println!("description: {}", sanitize(d));
+        outln!("description: {}", sanitize(d));
     }
     for f in &v.findings {
-        println!(
+        outln!(
             "[{}] {}: {}",
             match f.severity {
                 Severity::Error => "ERROR",
@@ -353,7 +674,7 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool) {
             f.message
         );
     }
-    println!(
+    outln!(
         "{} files, {} errors, {} warnings -> {}",
         v.files.len(),
         v.errors(),
@@ -413,7 +734,7 @@ fn cmd_skill(args: &[String]) -> ExitCode {
             }
             let hash = sha256::sha256_hex(&zip);
             if opts.json {
-                println!(
+                outln!(
                     "{{\"tool\": \"pipefit\", \"packed\": \"{}\", \"bytes\": {}, \"sha256\": \"{}\", \"files\": {}, \"warnings\": {}}}",
                     json_escape(&out.display().to_string()),
                     zip.len(),
@@ -422,14 +743,14 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                     v.warnings()
                 );
             } else {
-                println!(
+                outln!(
                     "packed {} files ({} warnings) -> {} ({} bytes)",
                     v.files.len(),
                     v.warnings(),
                     out.display(),
                     zip.len()
                 );
-                println!("sha256: {}", hash);
+                outln!("sha256: {}", hash);
             }
             ExitCode::SUCCESS
         }
@@ -455,7 +776,7 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                     .iter()
                     .map(|p| format!("\"{}\"", json_escape(p)))
                     .collect();
-                println!(
+                outln!(
                     "{{\"tool\": \"pipefit\", \"pack\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"problems\": [{}]}}",
                     json_escape(target),
                     ok,
@@ -463,15 +784,16 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                     problems.join(", ")
                 );
             } else if ok {
-                println!(
+                outln!(
                     "verify OK: {} ({} files, all hashes match)",
-                    target, report.files_checked
+                    target,
+                    report.files_checked
                 );
             } else {
                 for p in &report.problems {
-                    println!("[ERROR] {}", p);
+                    outln!("[ERROR] {}", p);
                 }
-                println!("verify FAILED: {} problem(s)", report.problems.len());
+                outln!("verify FAILED: {} problem(s)", report.problems.len());
             }
             if ok {
                 ExitCode::SUCCESS
@@ -491,16 +813,17 @@ fn main() -> ExitCode {
     match args.first().map(|s| s.as_str()) {
         None => usage_error("no command given"),
         Some("--help") | Some("-h") | Some("help") => {
-            print!("{}", HELP);
+            out!("{}", HELP);
             ExitCode::SUCCESS
         }
         Some("--version") | Some("-V") | Some("version") => {
-            println!("pipefit {}", VERSION);
+            outln!("pipefit {}", VERSION);
             ExitCode::SUCCESS
         }
         Some("probe") => cmd_probe(&args[1..], false),
         Some("badge") => cmd_probe(&args[1..], true),
         Some("skill") => cmd_skill(&args[1..]),
+        Some("mcp") => ExitCode::from(mcp::serve() as u8),
         Some(other) => usage_error(&format!("unknown command `{}`", other)),
     }
 }
@@ -519,6 +842,15 @@ mod tests {
         let svg = badge_svg(&report);
         assert!(svg.contains("<svg"));
         assert!(svg.contains(&format!("{}/100", report.score)));
+    }
+    #[test]
+    fn own_help_fits_economy_budget() {
+        assert!(
+            HELP.chars().count() <= 4500,
+            "help is {} chars",
+            HELP.chars().count()
+        );
+        assert!(HELP.lines().count() <= 100);
     }
     #[test]
     fn own_help_advertises_json() {

@@ -19,25 +19,25 @@
 （`SKILL.md` + 附带文件），分享前可以先校验、确定性打包、按哈希验证。
 
 pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
-构建约 472 KiB（v0.1.0，2026-12-26 本地实测；其他平台略有差异）。
+构建约 630 KiB（v0.2.0，2026-12-26 本地实测；其他平台略有差异）。
 
 分数低不代表工具不好，只代表它「先为人类设计」——这完全没问题。
 pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 ## 快速开始
 
-从 [v0.1.0 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0)
+从 [v0.2.0 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.1.0-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.1.0-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.1.0-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.1.0-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.0-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.0-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -60,37 +60,58 @@ pipefit probe ./target/release/my-tool
 输出示例（节选自本地真实运行 `pipefit probe git`）：
 
 ```text
-pipefit probe: git  ->  84/100  (grade B)
+pipefit probe: git  ->  70/100  (grade C, ruleset v2; v1 score 84)
 
-[PASS]  15/15  Help is available (--help exits 0 with real content)
+[PASS]  12/12  Help is available (--help exits 0 with real content)
        `git --help` exit=Some(0), 2126 bytes of output
-[PART]   4/5   Help documents usage, options and examples
+[PART]   3/4   Help documents usage, options and examples
        usage section: true, options listed: true, examples: false
        fix: Include a Usage line, an options list and at least one example in --help.
-[FAIL]   0/15  Structured output is offered (--json or equivalent, per --help)
+[FAIL]   0/12  Structured output is offered (--json or equivalent, per --help)
        no --json / structured output mentioned in --help
        fix: Add --json (or --output json) so agents parse data, not prose.
 ...
 ```
 
+一次测多个出排行榜、与上次对比、或拿可复制的修复片段
+（`--lang zh` 中文报告）：
+
+```sh
+pipefit probe git curl ls jq          # 排行榜
+pipefit probe ./my-cli --baseline last.json --fail-on-regression
+pipefit probe ./my-cli --fix --lang zh
+```
+
 ## 评分规则
 
-满分 100，共十条检查。每条规则都只靠安全探测判定（见[安全边界](#安全边界)），
+满分 100，共十六条检查（评分口径 v2，v0.2.0 起）。每条规则都只靠安全探测判定（见[安全边界](#安全边界)），
 pipefit 绝不运行被测工具的真实子命令。规则是启发式的——每条结论都附
 判定依据，你可以自己判断是否认同。
 
 | ID | 规则 | 分值 | 判定方式 |
 |----|------|-----:|----------|
-| `help` | `--help` 可用：以 0 退出且有真实内容 | 15 | 运行 `--help`（回退 `-h`）；有内容但退出非 0 给部分分 |
-| `help-quality` | 帮助写清用法、选项与示例 | 5 | 帮助文本含 usage 行、选项/开关列表和示例 |
-| `version` | `--version` 可被机器校验：以 0 退出且带数字 | 10 | 运行 `--version`（回退 `-V`）；有数字但退出非 0 给部分分 |
-| `structured-output` | 提供结构化输出（`--json` 或等价物） | 15 | 依据 `--help` 的记录判定——绝不对未知工具裸跑 `--json`；只提 JSON/`--output`/格式而无 `--json` 开关给部分分 |
-| `exit-codes` | 用法错误明确失败（非 0 退出、无静默成功） | 15 | 传一个故意写错的开关（`--pipefit-invalid-flag-xyz`），期望非 0 退出 |
-| `actionable-errors` | 错误信息告诉调用方下一步怎么办 | 10 | 写错开关的报错指明问题/指向 `--help`；有任意非空报错给部分分 |
-| `no-ansi` | stdout 非 TTY 时无 ANSI 颜色/转义码 | 10 | 管道捕获的探测输出（help、version、报错）不含转义序列 |
-| `headless` | 无头安全：stdin 关闭时探测能完成、无提问 | 10 | 无探测超时挂起；出现提问式文本但能完成给部分分 |
-| `stream-hygiene` | 帮助走 stdout、错误走 stderr | 5 | 帮助文本落在 stdout；写错开关的报错落在 stderr |
-| `speed` | 启动快（`--help` 在 1 秒内） | 5 | 计时 `--help` 探测；3 秒内给部分分 |
+| `help` | `--help` 可用：以 0 退出且有真实内容 | 12 | 运行 `--help`（回退 `-h`）；有内容但退出非 0 给部分分 |
+| `help-quality` | 帮助写清用法、选项与示例 | 4 | 帮助文本含 usage 行、选项和示例 |
+| `version` | `--version` 可被机器校验 | 8 | 以 0 退出（4）+ 可解析 semver（2）+ 走 stdout（2） |
+| `structured-output` | 提供结构化输出（`--json`） | 12 | 依据 `--help` 宣传判定，绝不裸跑 `--json`；只提 JSON/`--output` 给部分分 |
+| `exit-codes` | 用法错误明确失败且退出码有文档 | 12 | 坏开关非 0 退出（9）+ `--help` 写明退出码（3） |
+| `actionable-errors` | 错误信息告诉调用方下一步 | 8 | 报错指明问题/指向 `--help` |
+| `no-ansi` | 非 TTY 时无 ANSI 转义码 | 8 | 管道捕获输出不含转义序列 |
+| `headless` | 无头安全、无提问 | 8 | stdin 关闭时不挂起；提问式文本给部分分 |
+| `stream-hygiene` | 帮助走 stdout、错误走 stderr | 4 | 帮助与报错的流向 |
+| `speed` | 启动快（`--help` 1 秒内） | 4 | 计时探测；3 秒内部分分 |
+| `noninteractive-switch` | 无人值守用法有文档 | 5 | 选项行有 `--yes`/`--no-input` 等，或声明从不弹提示；`--force`/`--no-pager` 部分分 |
+| `color-control` | 颜色可关 | 3 | 写明 `--no-color` / `NO_COLOR` |
+| `verbosity-control` | 输出量可控 | 3 | 宣传 `--quiet`/`--silent` 与 `--verbose` |
+| `command-surface` | 命令面可发现 | 3 | 子命令带说明列出，或 Usage 行写清操作数 |
+| `docs-discoverability` | 文档可发现 | 3 | 示例 + 环境变量/配置/文档链接等信号类别 |
+| `help-economy` | 帮助省 token | 3 | 默认 `--help` ≤ 约 4.5k 字符满分；每行都烧 agent 的 token |
+
+> **分数只在同一评分口径内可比。** v2（v0.2.0 起）把原十六条规则
+> 再平衡为 80 分，新增六条「宣传面」规则（20 分），成熟工具普遍比
+> v1 低 5–15 分——是标尺变严，不是工具变差。JSON 带 `ruleset` 与
+> `score_v1`；`--ruleset v1` 可复现旧分数（过渡期保留）。
+> `--fail-under` 阈值请重新校准。
 
 等级：**A** ≥ 90 · **B** ≥ 75 · **C** ≥ 60 · **D** ≥ 40 · **F** < 40。
 等级只描述探测当下的自动化友好程度，别无他意。一个为人类打造的 TUI
@@ -98,22 +119,39 @@ pipefit 绝不运行被测工具的真实子命令。规则是启发式的——
 
 ### 实测分数
 
-几个知名 CLI 用 pipefit 本身测得的分数。只列自愿参评、或我们本地探测
-作示意的工具；重点是规则本身，不是排名。
+真实本地实测（Linux x86_64，2026-12-26，pipefit v0.2.0，评分口径
+v2；附 v1 分数供过渡对比）。重点是规则本身，不是排名——低分只表示
+「为人类优先设计」，其中好几个是极好的工具。
 
-| CLI | 分数 | 等级 | 扣分项 |
-|-----|------:|------|--------|
-| `pipefit`（自检） | 100 | A | — |
-| `curl` | 91 | A | `--help` 无示例；帮助摘要未宣称 `--json` |
-| `ls`（GNU coreutils） | 85 | B | 无 `--json` / 结构化输出 |
-| `git` | 84 | B | 无 `--json`；`--help` 无示例 |
-| `python3` | 84 | B | 无 `--json`；`--help` 无示例 |
-| `fixtures/good-cli.sh`（模范 fixture） | 100 | A | — |
-| `fixtures/bad-cli.sh`（故意做坏的 fixture） | 35 | F | 坏参数静默成功、管道里有 ANSI、无 `--version`、无 `--json` |
+| CLI | v2 | 等级 | v1 |
+|-----|---:|------|---:|
+| `pipefit`（自检） | 100 | A | 100 |
+| `fixtures/good-cli.sh`（模范 fixture） | 100 | A | 100 |
+| `rg`（ripgrep 14.1.0） | 90 | A | 100 |
+| `jq`（1.7） | 89 | B | 100 |
+| `node`（v24.22.1） | 84 | B | 91 |
+| `make`（GNU 4.3） | 82 | B | 91 |
+| `curl`（8.5.0） | 79 | B | 91 |
+| `grep`（GNU 3.11） | 79 | B | 85 |
+| `tar`（GNU 1.35） | 78 | B | 85 |
+| `ls`（GNU coreutils 9.4） | 76 | B | 85 |
+| `awk`（GNU 5.2.1） | 76 | B | 85 |
+| `ffmpeg` | 74 | C | 85 |
+| `python3`（3.12.3） | 73 | C | 84 |
+| `sed`（GNU 4.9） | 73 | C | 84 |
+| `git`（2.43.0） | 70 | C | 84 |
+| `gcc`（13.3.0） | 70 | C | 84 |
+| `zip`（Info-ZIP） | 66 | C | 82 |
+| `npm`（10.9.4） | 63 | C | 74 |
+| `ssh` | 58 | D | 73 |
+| `openssl` | 54 | D | 67 |
+| `unzip` | 48 | D | 54 |
+| `fixtures/bad-cli.sh`（故意做坏） | 30 | F | 35 |
 
-2026-12-26 在 Linux x86_64 本地用 v0.1.0 release 二进制实测；版本：git 2.43.0、
-curl 8.5.0、GNU ls 9.4、Python 3.12.3。复现：`pipefit probe <cli> --json`。
-分数只描述被探测的接口面——`git` 和 `python3` 是极好的工具，只是没提供 `--json`。
+复现：`pipefit probe rg jq node curl ls git`（排行榜）或
+`pipefit probe <cli> --json`。v2 常见扣分：无 `--json`、退出码没
+写进帮助、没有 `--yes`/无人值守说法、帮助写成手册（ripgrep 的
+`--help` 有 71 KB——文档极好，但很烧上下文）。
 
 ## 机器可读输出与 CI 门禁
 
@@ -133,12 +171,31 @@ pipefit probe my-tool --json | jq '.score'
 pipefit probe ./target/release/my-tool --fail-under 80
 ```
 
+也可以直接用 GitHub Action——自动下载并 SHA-256 校验预构建二进制、
+体检、写 job summary、过闸：
+
 ```yaml
 # .github/workflows/ci.yml
-- name: Check CLI is agent-friendly
-  run: |
-    cargo install --git https://github.com/xiaoyuzhou21/pipefit --tag v0.1.0 pipefit
-    pipefit probe ./target/release/my-tool --fail-under 80 --json > pipefit.json
+- uses: xiaoyuzhou21/pipefit@v0.2.0
+  with:
+    command: ./target/release/my-tool
+    fail-under: "80"
+    badge-path: badge.svg   # 可选
+```
+
+输出：`score`、`grade`、`json-path`。`command` 可写多个 CLI 出
+排行榜。与提交进仓库的基线报告对比防退步：
+
+```sh
+pipefit probe ./my-tool --json > pipefit-baseline.json   # 一次，提交它
+pipefit probe ./my-tool --baseline pipefit-baseline.json --fail-on-regression
+```
+
+批量与修复建议：
+
+```sh
+pipefit probe git curl ls jq            # 排行榜
+pipefit probe ./my-cli --fix --lang zh  # 中文报告 + 可复制修复片段
 ```
 
 退出码：`0` = 正常/门禁通过；`1` = 检查或门禁失败（分数低于
@@ -158,6 +215,29 @@ pipefit badge my-tool --out badge.svg
 ```
 
 徽章是静态文件——不依赖第三方服务、无追踪、离线和私有仓库都能用。
+
+想要 shields.io 动态徽章：生成 endpoint JSON，提交或发布它
+（如 GitHub Pages / gist），再让 shields 指向它：
+
+```sh
+pipefit badge my-tool --endpoint pipefit-endpoint.json
+```
+
+```markdown
+![agent-friendly](https://img.shields.io/endpoint?url=https://example.com/pipefit-endpoint.json)
+```
+
+## MCP server
+
+`pipefit mcp` 通过 stdio（JSON-RPC，零依赖）把体检和 skill 校验
+作为 MCP 工具提供，agent 可以先查一个 CLI 再决定怎么驱动它：
+
+```json
+{"mcpServers": {"pipefit": {"command": "pipefit", "args": ["mcp"]}}}
+```
+
+工具：`probe_cli`（`{command}` → 分数报告）、`skill_validate`
+（`{dir}` → 校验摘要）。探测依然只跑安全探针——只查你信任的工具。
 
 ## Skill 文件夹：validate / pack / verify
 

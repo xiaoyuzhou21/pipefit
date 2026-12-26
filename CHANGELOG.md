@@ -17,6 +17,51 @@ version.
   Linux x86_64 / arm64, macOS arm64 / x86_64, and Windows x86_64
   (assets backfilled for the existing v0.1.0 tag; no code change).
 
+## [0.2.0] - 2026-12-26
+
+Dense upgrade release. **Scoring rubric changes: ruleset v2.**
+Scores are only comparable within one ruleset — v2 scores run
+roughly 5-15 points lower than v1 for mature tools because the
+rubric got stricter, not because tools got worse. JSON now carries
+`ruleset` and `score_v1`; `--ruleset v1` reproduces the old score
+for one transition cycle (planned removal in v0.4.0). If you gate
+CI on `--fail-under`, recalibrate your threshold.
+
+### Changed (rubric v2)
+
+- Original ten checks rebalanced 100 -> 80 points
+  (help 15->12, help-quality 5->4, version 10->8,
+  structured-output 15->12, exit-codes 15->12,
+  actionable-errors 10->8, no-ansi 10->8, headless 10->8,
+  stream-hygiene 5->4, speed 5->4).
+- `version` now also rewards a parseable semver and stdout output;
+  `exit-codes` now also rewards documenting exit codes in --help.
+- Six new advertised-surface checks (20 points), judged from
+  --help only, option signals must appear on option lines:
+  `noninteractive-switch` (5), `color-control` (3),
+  `verbosity-control` (3), `command-surface` (3),
+  `docs-discoverability` (3), `help-economy` (3).
+
+### Added
+
+- Batch probing: `pipefit probe git curl ls` prints a leaderboard;
+  `--json` emits `results[]` sorted by score.
+- `--baseline <old.json>` diffs score and per-check changes against
+  a previous report; `--fail-on-regression` gates on any drop.
+- `--fix` prints copy-pasteable remediation snippets for lost
+  points; every check carries `fix`, `fix_zh`, and `snippet` in JSON.
+- `--lang zh` Chinese report; `--quiet` score line only;
+  `--verbose`; `--no-color` accepted (output is always plain).
+- `pipefit mcp`: minimal MCP server over stdio (JSON-RPC,
+  `probe_cli` and `skill_validate` tools), zero dependencies.
+- GitHub Action: `uses: xiaoyuzhou21/pipefit@v0.2.0` with
+  `command` / `fail-under` inputs and `score` / `grade` outputs;
+  downloads and SHA-256-verifies the prebuilt binary.
+- Shields.io endpoint JSON: `pipefit badge <cli> --endpoint ep.json`
+  for dynamic badges.
+- Broken-pipe safety: piping output into `head` exits cleanly
+  instead of panicking.
+
 ## [0.1.0] - 2026-12-26
 
 First public release. Is your CLI agent-friendly? Find out in 10 seconds.
@@ -61,5 +106,6 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0

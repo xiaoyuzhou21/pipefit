@@ -23,6 +23,7 @@ print_help() {
 Usage: $PROG [OPTIONS] [COMMAND]
 
 A small example CLI that behaves well for both humans and agents.
+Read-only: never prompts for input.
 
 Commands:
   status          Show current status (default when no command is given)
@@ -31,6 +32,9 @@ Options:
   -h, --help      Show this help message and exit
   -V, --version   Show version and exit
       --json      Output status as JSON (machine-readable)
+      --quiet     Only print the status line
+      --verbose   Print extra detail
+      --no-color  Disable colored output (always plain anyway)
 
 JSON output:
   With --json, status is printed as one JSON object on stdout:
@@ -49,6 +53,8 @@ Environment:
 Exit codes:
   0  success
   2  invalid argument (error message and usage hint go to stderr)
+
+Docs: https://example.com/good-cli
 EOF
 }
 
@@ -88,6 +94,9 @@ main() {
       --json)
         json=1
         ;;
+      --quiet|--verbose|--no-color)
+        ;;
+
       status)
         if [ -n "$command" ]; then
           usage_error "unexpected argument '$1'"

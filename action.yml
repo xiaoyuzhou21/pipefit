@@ -1,0 +1,121 @@
+name: "pipefit — is your CLI agent-friendly?"
+description: >-
+  Probe a CLI for agent-friendliness (0-100, ruleset v2) and gate CI on
+  the score. Downloads the prebuilt pipefit binary for the runner,
+  verifies its SHA-256, and writes a job summary.
+author: "xiaoyuzhou21"
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  command:
+    description: "CLI to probe: a name on PATH or a path to a binary (e.g. ./target/release/my-tool). Space-separated for a leaderboard."
+    required: true
+  fail-under:
+    description: "Fail the step if any score is below this threshold (0-100). Empty = report only."
+    required: false
+    default: ""
+  version:
+    description: "pipefit release version to download (without leading v)."
+    required: false
+    default: "0.2.0"
+  badge-path:
+    description: "Also write an SVG score badge to this path (single command only)."
+    required: false
+    default: ""
+  lang:
+    description: "Report language: en or zh."
+    required: false
+    default: "en"
+
+outputs:
+  score:
+    description: "Score of the first probed command (0-100)."
+    value: ${{ steps.probe.outputs.score }}
+  grade:
+    description: "Grade of the first probed command (A-F)."
+    value: ${{ steps.probe.outputs.grade }}
+  json-path:
+    description: "Path to the full JSON report."
+    value: ${{ steps.probe.outputs.json-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download pipefit
+      shell: bash
+      env:
+        PIPEFIT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)   target="x86_64-unknown-linux-gnu";  ext="tar.gz" ;;
+          Linux-ARM64) target="aarch64-unknown-linux-gnu"; ext="tar.gz" ;;
+          macOS-ARM64) target="aarch64-apple-darwin";      ext="tar.gz" ;;
+          macOS-X64)   target="x86_64-apple-darwin";       ext="tar.gz" ;;
+          Windows-X64) target="x86_64-pc-windows-msvc";    ext="zip" ;;
+          *) echo "::error::unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        base="https://github.com/xiaoyuzhou21/pipefit/releases/download/v${PIPEFIT_VERSION}"
+        archive="pipefit-v${PIPEFIT_VERSION}-${target}.${ext}"
+        work="${RUNNER_TEMP}/pipefit"
+        mkdir -p "${work}"
+        cd "${work}"
+        curl -fsSL -o "${archive}" "${base}/${archive}"
+        curl -fsSL -o SHA256SUMS.txt "${base}/SHA256SUMS.txt"
+        # Verify only our archive's line (the file lists every asset).
+        grep " ${archive}\$" SHA256SUMS.txt > check.txt || grep " \*${archive}\$" SHA256SUMS.txt > check.txt
+        if command -v sha256sum >/dev/null 2>&1; then
+          sha256sum -c check.txt
+        else
+          shasum -a 256 -c check.txt
+        fi
+        if [ "${ext}" = "zip" ]; then
+          unzip -q "${archive}"
+        else
+          tar -xzf "${archive}"
+        fi
+        bin="${work}/pipefit-v${PIPEFIT_VERSION}-${target}/pipefit"
+        [ -f "${bin}.exe" ] && bin="${bin}.exe"
+        chmod +x "${bin}" || true
+        echo "PIPEFIT_BIN=${bin}" >> "${GITHUB_ENV}"
+        "${bin}" --version
+
+    - name: Probe
+      id: probe
+      shell: bash
+      env:
+        PIPEFIT_COMMAND: ${{ inputs.command }}
+        PIPEFIT_FAIL_UNDER: ${{ inputs.fail-under }}
+        PIPEFIT_BADGE: ${{ inputs.badge-path }}
+        PIPEFIT_LANG: ${{ inputs.lang }}
+      run: |
+        set -uo pipefail
+        json_path="${RUNNER_TEMP}/pipefit-report.json"
+        # Human-readable leaderboard/report into the job log + summary.
+        # shellcheck disable=SC2086
+        "${PIPEFIT_BIN}" probe ${PIPEFIT_COMMAND} --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-report.txt"
+        # Machine-readable report (single command: object; many: results[]).
+        # shellcheck disable=SC2086
+        "${PIPEFIT_BIN}" probe ${PIPEFIT_COMMAND} --json > "${json_path}"
+        score="$(grep -m1 '"score":' "${json_path}" | sed -E 's/[^0-9]//g')"
+        grade="$(grep -m1 '"grade":' "${json_path}" | sed -E 's/.*"grade": *"([A-F])".*/\1/')"
+        echo "score=${score}" >> "${GITHUB_OUTPUT}"
+        echo "grade=${grade}" >> "${GITHUB_OUTPUT}"
+        echo "json-path=${json_path}" >> "${GITHUB_OUTPUT}"
+        {
+          echo "## pipefit: agent-friendliness"
+          echo ""
+          echo '```text'
+          cat "${RUNNER_TEMP}/pipefit-report.txt"
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"
+        if [ -n "${PIPEFIT_BADGE}" ]; then
+          # shellcheck disable=SC2086
+          "${PIPEFIT_BIN}" badge ${PIPEFIT_COMMAND} --out "${PIPEFIT_BADGE}"
+        fi
+        if [ -n "${PIPEFIT_FAIL_UNDER}" ]; then
+          # shellcheck disable=SC2086
+          "${PIPEFIT_BIN}" probe ${PIPEFIT_COMMAND} --quiet --fail-under "${PIPEFIT_FAIL_UNDER}"
+        fi

@@ -221,6 +221,11 @@ impl Status {
     }
 }
 
+/// Scoring rubric version. Scores are only comparable within one
+/// ruleset; v2 (pipefit 0.2.0) rebalanced the original ten checks to
+/// 80 points and added six documentation-surface checks worth 20.
+pub const RULESET: u32 = 2;
+
 #[derive(Debug, Clone)]
 pub struct Check {
     pub id: &'static str,
@@ -230,6 +235,9 @@ pub struct Check {
     pub status: Status,
     pub detail: String,
     pub fix: &'static str,
+    pub fix_zh: &'static str,
+    /// Copy-pasteable remediation snippet (generic, stack-neutral).
+    pub snippet: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -237,6 +245,8 @@ pub struct Report {
     pub target: String,
     pub spawn_error: Option<String>,
     pub score: u32,
+    /// Score under ruleset v1 (0.1.0 weights), for transition compare.
+    pub score_v1: u32,
     pub grade: &'static str,
     pub checks: Vec<Check>,
     pub probes: Vec<ProbeRun>,
@@ -285,6 +295,56 @@ pub fn sanitize(s: &str) -> String {
         }
     }
     out
+}
+
+/// First `x.y.z` (digits.digits.digits) in the text, if any.
+pub fn find_semver(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            let mut parts = 0;
+            let mut j = i;
+            loop {
+                let digit_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j == digit_start {
+                    break;
+                }
+                parts += 1;
+                if parts == 3 {
+                    return Some(text[start..j].to_string());
+                }
+                if j < bytes.len() && bytes[j] == b'.' {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            i = j.max(start + 1);
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// True when one of `flags` appears on an option line of the
+/// (lowercased) help text — a line whose first non-space char is '-'
+/// — and that line is not a negation ("does not support --yes").
+/// Prose mentions don't count as advertising a switch.
+pub fn option_line_has(help_lower: &str, flags: &[&str]) -> bool {
+    help_lower.lines().any(|line| {
+        let t = line.trim_start();
+        t.starts_with('-')
+            && !t.contains("not support")
+            && !t.contains("does not")
+            && !t.contains("no longer")
+            && flags.iter().any(|f| t.contains(f))
+    })
 }
 
 pub fn probe_cli(target: &str) -> Report {
@@ -352,7 +412,7 @@ pub fn probe_cli(target: &str) -> Report {
     let invalid_lower = invalid_text.to_lowercase();
 
     let mut checks: Vec<Check> = Vec::new();
-    let mut push = |id, name, max, score, detail: String, fix| {
+    let mut push = |id, name, max, score, detail: String, fix, fix_zh, snippet| {
         let status = if score == max {
             Status::Pass
         } else if score == 0 {
@@ -368,20 +428,111 @@ pub fn probe_cli(target: &str) -> Report {
             status,
             detail,
             fix,
+            fix_zh,
+            snippet,
         });
     };
 
-    // 1. help availability (15)
+    // Evidence shared by v1/v2 scoring.
     let help_ok = help.succeeded() && help_text.trim().len() >= 40;
     let help_partial = help_text.trim().len() >= 40;
-    push(
-        "help",
-        "Help is available (--help exits 0 with real content)",
-        15,
-        if help_ok {
+    let has_usage = help_lower.contains("usage");
+    let has_options =
+        help_lower.contains("option") || help_lower.contains("flag") || help_lower.contains("--");
+    let has_examples = help_lower.contains("example");
+    let version_ok = version.succeeded() && contains_digit(&version_text);
+    let semver = find_semver(&version_text);
+    let advertises_json = help_lower.contains("--json");
+    let mentions_structured = help_lower.contains("json") || help_lower.contains("--output");
+    let invalid_rejected = !invalid.timed_out
+        && invalid.spawn_error.is_none()
+        && matches!(invalid.exit_code, Some(c) if c != 0);
+    let documents_exit_codes = help_lower.contains("exit code")
+        || help_lower.contains("exit status")
+        || help_lower.contains("return code");
+    let actionable = invalid_lower.contains("unknown")
+        || invalid_lower.contains("invalid")
+        || invalid_lower.contains("unrecognized")
+        || invalid_lower.contains("unexpected")
+        || invalid_lower.contains("usage")
+        || invalid_lower.contains("try")
+        || invalid_lower.contains("--help");
+    let ansi = has_ansi(&help.stdout)
+        || has_ansi(&help.stderr)
+        || has_ansi(&version.stdout)
+        || has_ansi(&invalid.stdout)
+        || has_ansi(&invalid.stderr);
+    let any_timeout = probes.iter().any(|p| p.timed_out);
+    let prompt_like = ["[y/n]", "(y/n)", "press enter", "are you sure"]
+        .iter()
+        .any(|p| help_lower.contains(p) || invalid_lower.contains(p));
+    let help_on_stdout = !help.stdout.is_empty();
+    let error_on_stderr = !invalid.stderr.is_empty();
+    let help_ms = help.elapsed_ms;
+
+    // v1 score (ruleset v1, pipefit 0.1.0 weights) kept for one
+    // transition cycle so users can compare against old badges.
+    let score_v1: u32 =
+        (if help_ok {
             15
         } else if help_partial {
             7
+        } else {
+            0
+        }) + ((has_usage as u32) * 2 + (has_options as u32) * 2 + (has_examples as u32)).min(5)
+            + (if version_ok {
+                10
+            } else if contains_digit(&version_text) {
+                4
+            } else {
+                0
+            })
+            + (if advertises_json {
+                15
+            } else if mentions_structured {
+                7
+            } else {
+                0
+            })
+            + (if invalid_rejected { 15 } else { 0 })
+            + (if actionable && invalid_rejected {
+                10
+            } else if !invalid_text.trim().is_empty() {
+                4
+            } else {
+                0
+            })
+            + (if ansi || spawn_failed { 0 } else { 10 })
+            + (if any_timeout || spawn_failed {
+                0
+            } else if prompt_like {
+                5
+            } else {
+                10
+            })
+            + (help_on_stdout as u32) * 3
+            + (error_on_stderr as u32) * 2
+            + (if spawn_failed {
+                0
+            } else if help_ms < 1000 {
+                5
+            } else if help_ms < 3000 {
+                2
+            } else {
+                0
+            });
+
+    // ---- ruleset v2: original ten checks rebalanced to 80 points ----
+
+    // 1. help availability (12)
+    push(
+        "help",
+        "Help is available (--help exits 0 with real content)",
+        12,
+        if help_ok {
+            12
+        } else if help_partial {
+            6
         } else {
             0
         },
@@ -400,67 +551,82 @@ pub fn probe_cli(target: &str) -> Report {
             }
         ),
         "Support --help/-h, print usage to stdout, exit 0.",
+        "支持 --help/-h，帮助打到 stdout 并以 0 退出。",
+        r#"match args.first().map(String::as_str) {
+    Some("--help") | Some("-h") => { print!("{HELP}"); exit(0) }
+    _ => { /* run */ }
+}"#,
     );
 
-    // 2. help quality (5)
-    let has_usage = help_lower.contains("usage");
-    let has_options =
-        help_lower.contains("option") || help_lower.contains("flag") || help_lower.contains("--");
-    let has_examples = help_lower.contains("example");
-    let quality = (has_usage as u32) * 2 + (has_options as u32) * 2 + (has_examples as u32);
+    // 2. help quality (4)
+    let quality = (has_usage as u32) * 2 + (has_options as u32) + (has_examples as u32);
     push(
         "help-quality",
         "Help documents usage, options and examples",
-        5,
-        quality.min(5),
+        4,
+        quality.min(4),
         format!(
             "usage section: {}, options listed: {}, examples: {}",
             has_usage, has_options, has_examples
         ),
         "Include a Usage line, an options list and at least one example in --help.",
+        "--help 里包含 Usage 行、选项清单和至少一个示例。",
+        r#"Usage: my-tool [OPTIONS] <command>
+
+Options:
+  --json   Machine-readable output
+
+Examples:
+  my-tool status --json"#,
     );
 
-    // 3. version (10)
-    let version_ok = version.succeeded() && contains_digit(&version_text);
+    // 3. version (8): responds+exit 0 (4), parseable version (2),
+    //    on stdout (2).
+    let version_score = (if version_ok {
+        4
+    } else if contains_digit(&version_text) {
+        2
+    } else {
+        0
+    }) + (if semver.is_some() {
+        2
+    } else if contains_digit(&version_text) {
+        1
+    } else {
+        0
+    }) + (if version_ok && !version.stdout.is_empty() {
+        2
+    } else {
+        0
+    });
     push(
         "version",
-        "Version is machine-checkable (--version exits 0 with a number)",
-        10,
-        if version_ok {
-            10
-        } else if contains_digit(&version_text) {
-            4
-        } else {
-            0
-        },
+        "Version is machine-checkable (--version, semver, stdout)",
+        8,
+        version_score,
         format!(
-            "`{} {}` exit={:?}, output: {}",
+            "`{} {}` exit={:?}, semver: {}, output: {}",
             target,
             version.args.join(" "),
             version.exit_code,
+            semver.as_deref().unwrap_or("none"),
             sanitize(version_text.trim())
                 .chars()
                 .take(80)
                 .collect::<String>()
         ),
         "Support --version/-V printing e.g. `name 1.2.3` to stdout, exit 0.",
+        "支持 --version/-V，向 stdout 打印如 `name 1.2.3` 并以 0 退出。",
+        r#"Some("--version") | Some("-V") => println!("my-tool {}", env!("CARGO_PKG_VERSION"))"#,
     );
 
-    // 4. structured output (15) — judged from help advertising, we never
-    //    execute a bare --json against an unknown tool.
-    let advertises_json = help_lower.contains("--json");
-    let mentions_structured = help_lower.contains("json") || help_lower.contains("--output");
+    // 4. structured output (12) — judged from help advertising; we
+    //    never execute a bare --json against an unknown tool.
     push(
         "structured-output",
         "Structured output is offered (--json or equivalent, per --help)",
-        15,
-        if advertises_json {
-            15
-        } else if mentions_structured {
-            7
-        } else {
-            0
-        },
+        12,
+        if advertises_json { 12 } else if mentions_structured { 6 } else { 0 },
         if advertises_json {
             "--help advertises --json".to_string()
         } else if mentions_structured {
@@ -469,19 +635,18 @@ pub fn probe_cli(target: &str) -> Report {
             "no --json / structured output mentioned in --help".to_string()
         },
         "Add --json (or --output json) so agents parse data, not prose. Keep stdout pure JSON in that mode.",
+        "加 --json（或 --output json），让 agent 解析数据而不是散文；该模式下 stdout 保持纯 JSON。",
+        r#"if json { println!("{{\"ok\":true,\"items\":[]}}") } else { println!("ok: 0 items") }"#,
     );
 
-    // 5. exit-code semantics (15)
-    let invalid_rejected = !invalid.timed_out
-        && invalid.spawn_error.is_none()
-        && matches!(invalid.exit_code, Some(c) if c != 0);
+    // 5. exit-code semantics (12): behavior (9) + documented (3).
     push(
         "exit-codes",
-        "Invalid usage fails loudly (non-zero exit, no silent success)",
-        15,
-        if invalid_rejected { 15 } else { 0 },
+        "Invalid usage fails loudly and exit codes are documented",
+        12,
+        (if invalid_rejected { 9 } else { 0 }) + (if documents_exit_codes { 3 } else { 0 }),
         format!(
-            "`{} --pipefit-invalid-flag-xyz` exit={:?}{}",
+            "`{} --pipefit-invalid-flag-xyz` exit={:?}{}; exit codes documented: {}",
             target,
             invalid.exit_code,
             if invalid.timed_out {
@@ -490,74 +655,69 @@ pub fn probe_cli(target: &str) -> Report {
                 " — silent success: agents cannot detect failure"
             } else {
                 ""
-            }
+            },
+            documents_exit_codes
         ),
-        "Exit non-zero (2 for usage errors) on unknown flags; never exit 0 after an error.",
+        "Exit non-zero (2 for usage errors) on unknown flags, and document exit codes in --help.",
+        "未知参数以非零退出（用法错误用 2），并在 --help 里写明退出码含义。",
+        r#"other => { eprintln!("error: unknown flag `{other}`"); exit(2) }
+
+Exit codes:
+  0  ok
+  1  check or gate failed
+  2  usage error"#,
     );
 
-    // 6. actionable errors (10)
-    let actionable = invalid_lower.contains("unknown")
-        || invalid_lower.contains("invalid")
-        || invalid_lower.contains("unrecognized")
-        || invalid_lower.contains("unexpected")
-        || invalid_lower.contains("usage")
-        || invalid_lower.contains("try")
-        || invalid_lower.contains("--help");
+    // 6. actionable errors (8)
     push(
         "actionable-errors",
         "Error messages tell the caller what to do next",
-        10,
+        8,
         if actionable && invalid_rejected {
-            10
+            8
         } else if !invalid_text.trim().is_empty() {
-            4
+            3
         } else {
             0
         },
         format!(
             "invalid-flag output: {}",
-            sanitize(invalid_text.trim())
-                .chars()
-                .take(120)
-                .collect::<String>()
+            sanitize(invalid_text.trim()).chars().take(120).collect::<String>()
         ),
         "On error, name the problem and point to --help, e.g. `error: unknown flag --x. Try --help.`",
+        "出错时说清问题并指向 --help，如 `error: unknown flag --x. Try --help.`。",
+        r#"eprintln!("error: unknown flag `{flag}`. Try `my-tool --help`.");
+exit(2);"#,
     );
 
-    // 7. ANSI pollution (10)
-    let ansi = has_ansi(&help.stdout)
-        || has_ansi(&help.stderr)
-        || has_ansi(&version.stdout)
-        || has_ansi(&invalid.stdout)
-        || has_ansi(&invalid.stderr);
+    // 7. ANSI pollution (8)
     push(
         "no-ansi",
         "No ANSI color/escape codes when stdout is not a TTY",
-        10,
-        if ansi || spawn_failed { 0 } else { 10 },
+        8,
+        if ansi || spawn_failed { 0 } else { 8 },
         if ansi {
             "escape sequences found in piped output".to_string()
         } else {
             "piped output is clean plain text".to_string()
         },
         "Disable colors when not a TTY; honor NO_COLOR and --no-color.",
+        "非 TTY 时关闭颜色；尊重 NO_COLOR 并提供 --no-color。",
+        r#"let color = std::io::stdout().is_terminal()
+    && std::env::var_os("NO_COLOR").is_none() && !no_color_flag;"#,
     );
 
-    // 8. headless / no interactive trap (10)
-    let any_timeout = probes.iter().any(|p| p.timed_out);
-    let prompt_like = ["[y/n]", "(y/n)", "press enter", "are you sure"]
-        .iter()
-        .any(|p| help_lower.contains(p) || invalid_lower.contains(p));
+    // 8. headless / no interactive trap (8)
     push(
         "headless",
         "Headless-safe: probes finish with stdin closed, no prompts",
-        10,
+        8,
         if any_timeout || spawn_failed {
             0
         } else if prompt_like {
-            5
+            4
         } else {
-            10
+            8
         },
         if any_timeout {
             "a probe hung past the timeout with stdin closed".to_string()
@@ -567,33 +727,37 @@ pub fn probe_cli(target: &str) -> Report {
             "all probes completed headlessly".to_string()
         },
         "Never prompt when stdin/stdout is not a TTY; provide --yes/--force flags instead.",
+        "stdin/stdout 非 TTY 时绝不弹交互提示；改用 --yes/--force 开关。",
+        r#"if !yes && !std::io::stdin().is_terminal() {
+    eprintln!("error: confirmation required; pass --yes in scripts"); exit(2);
+}"#,
     );
 
-    // 9. stdout/stderr hygiene (5)
-    let help_on_stdout = !help.stdout.is_empty();
-    let error_on_stderr = !invalid.stderr.is_empty();
+    // 9. stdout/stderr hygiene (4)
     push(
         "stream-hygiene",
         "Help goes to stdout, errors go to stderr",
-        5,
-        (help_on_stdout as u32) * 3 + (error_on_stderr as u32) * 2,
+        4,
+        (help_on_stdout as u32) * 2 + (error_on_stderr as u32) * 2,
         format!(
             "help on stdout: {}, error on stderr: {}",
             help_on_stdout, error_on_stderr
         ),
         "Print --help/--version/results to stdout; diagnostics and errors to stderr.",
+        "--help/--version/结果打到 stdout；诊断与错误打到 stderr。",
+        r#"println!("{result}");            // stdout: data
+eprintln!("warning: {note}");  // stderr: diagnostics"#,
     );
 
-    // 10. speed (5)
-    let help_ms = help.elapsed_ms;
+    // 10. speed (4)
     push(
         "speed",
         "Starts fast (--help under 1s)",
-        5,
+        4,
         if spawn_failed {
             0
         } else if help_ms < 1000 {
-            5
+            4
         } else if help_ms < 3000 {
             2
         } else {
@@ -601,6 +765,209 @@ pub fn probe_cli(target: &str) -> Report {
         },
         format!("--help took {} ms", help_ms),
         "Keep startup lean; agents call CLIs in loops.",
+        "保持启动轻量；agent 会在循环里反复调用 CLI。",
+        r#"// Defer heavy init (config, network, indexing) until after
+// --help/--version handling, so probes stay under 1s."#,
+    );
+
+    // ---- ruleset v2 additions (20 points) ----
+    // Advertised-surface rules: judged from --help only, option
+    // signals must appear on option lines, negated mentions don't
+    // count. Same epistemics as structured-output.
+
+    // 11. non-interactive switch (5)
+    let noninteractive_full = option_line_has(
+        &help_lower,
+        &[
+            "--yes",
+            "--assume-yes",
+            "--no-input",
+            "--non-interactive",
+            "--noninteractive",
+            "--batch",
+        ],
+    ) || help_lower.contains("never prompts")
+        || help_lower.contains("does not prompt")
+        || help_lower.contains("no confirmation");
+    let noninteractive_partial = option_line_has(&help_lower, &["--force", "--no-pager"]);
+    push(
+        "noninteractive-switch",
+        "Unattended use is documented (--yes/--no-input or never prompts)",
+        5,
+        if noninteractive_full {
+            5
+        } else if noninteractive_partial {
+            2
+        } else {
+            0
+        },
+        if noninteractive_full {
+            "--help documents unattended operation".to_string()
+        } else if noninteractive_partial {
+            "only --force/--no-pager documented".to_string()
+        } else {
+            "no --yes/--no-input/non-interactive story in --help".to_string()
+        },
+        "Add --yes/--no-input (or state in --help that the tool never prompts) so agents cannot hang on a confirmation prompt.",
+        "加 --yes/--no-input（或在 --help 声明从不弹提示），避免 agent 卡在确认提示上。",
+        r#"Options:
+  --yes   Skip confirmation prompts (for scripts and agents)"#,
+    );
+
+    // 12. color control (3)
+    let color_full = option_line_has(
+        &help_lower,
+        &["--no-color", "--color=never", "--color never"],
+    ) || help_lower.contains("no_color");
+    let color_partial = option_line_has(&help_lower, &["--color", "--ansi"]);
+    push(
+        "color-control",
+        "Color can be turned off (--no-color / NO_COLOR documented)",
+        3,
+        if color_full {
+            3
+        } else if color_partial {
+            1
+        } else {
+            0
+        },
+        if color_full {
+            "--help documents a color opt-out".to_string()
+        } else if color_partial {
+            "color flag mentioned without a documented off switch".to_string()
+        } else {
+            "no --no-color / NO_COLOR documented".to_string()
+        },
+        "Support --no-color / NO_COLOR and advertise it in --help so agents get parseable output.",
+        "支持 --no-color / NO_COLOR 并在 --help 写明，让 agent 拿到可解析输出。",
+        r#"Options:
+  --no-color   Disable colored output (NO_COLOR env also honored)"#,
+    );
+
+    // 13. verbosity control (3)
+    let quiet = option_line_has(&help_lower, &["--quiet", "--silent"]);
+    let verbose = option_line_has(&help_lower, &["--verbose", "--debug"]);
+    let verbosity_partial = option_line_has(&help_lower, &["--log-level", "--no-progress"]);
+    push(
+        "verbosity-control",
+        "Output volume is controllable (--quiet and --verbose)",
+        3,
+        if quiet && verbose {
+            3
+        } else if quiet || verbose {
+            2
+        } else if verbosity_partial {
+            1
+        } else {
+            0
+        },
+        format!("quiet switch: {}, verbose switch: {}", quiet, verbose),
+        "Advertise --quiet/--silent and --verbose so agents can control output volume.",
+        "提供 --quiet/--silent 与 --verbose，让 agent 控制输出量。",
+        r#"Options:
+  --quiet     Only print the result line
+  --verbose   Print per-check detail"#,
+    );
+
+    // 14. command surface (3)
+    let commands_section = (help_lower.contains("commands:")
+        || help_lower.contains("subcommands:"))
+        && help_lower
+            .lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                t.len() > 2 && !t.starts_with('-') && l.starts_with(char::is_whitespace)
+            })
+            .count()
+            >= 2;
+    let usage_operand = help_lower.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("usage") && (t.contains('<') || t.contains("[file") || t.contains("..."))
+    });
+    push(
+        "command-surface",
+        "Command surface is discoverable (subcommands or usage operand)",
+        3,
+        if commands_section || (usage_operand && has_options) {
+            3
+        } else if has_usage {
+            1
+        } else {
+            0
+        },
+        format!(
+            "commands section: {}, usage operand: {}",
+            commands_section, usage_operand
+        ),
+        "List subcommands with one-line descriptions in --help, or show the operand in the Usage line.",
+        "在 --help 列出带一行说明的子命令，或在 Usage 行写清操作数。",
+        r#"Commands:
+  status   Show current status
+  check    Run checks and report"#,
+    );
+
+    // 15. docs discoverability (3): count distinct signal classes.
+    let doc_classes = [
+        has_examples,
+        help_lower.contains("environment") || help_lower.contains("env var"),
+        help_lower.contains("config file") || help_lower.contains("~/.config"),
+        help_lower.contains("http://")
+            || help_lower.contains("https://")
+            || help_lower.contains("man page")
+            || help_lower.contains("--help-all")
+            || help_lower.contains("completion"),
+    ];
+    let doc_count = doc_classes.iter().filter(|c| **c).count();
+    push(
+        "docs-discoverability",
+        "Docs are discoverable (examples, env/config, links)",
+        3,
+        if doc_count >= 2 {
+            3
+        } else if doc_count == 1 {
+            1
+        } else {
+            0
+        },
+        format!(
+            "examples: {}, environment: {}, config: {}, external docs: {}",
+            doc_classes[0], doc_classes[1], doc_classes[2], doc_classes[3]
+        ),
+        "Add Examples plus environment/config or documentation links to --help.",
+        "在 --help 加示例，以及环境变量/配置或文档链接。",
+        r#"Environment:
+  NO_COLOR   Disable colored output
+Docs: https://example.com/my-tool"#,
+    );
+
+    // 16. help economy (3): agents pay tokens for every help line.
+    let help_chars = help_text.chars().count();
+    let help_lines = help_text.lines().count();
+    push(
+        "help-economy",
+        "Help is token-lean (summary, not a manual)",
+        3,
+        if spawn_failed || help_chars == 0 {
+            0
+        } else if help_chars <= 4500 && help_lines <= 100 {
+            3
+        } else if help_chars <= 9000 && help_lines <= 180 {
+            2
+        } else if help_chars <= 18000 && help_lines <= 350 {
+            1
+        } else {
+            0
+        },
+        format!(
+            "--help is {} chars (~{} tokens), {} lines",
+            help_chars,
+            help_chars / 4,
+            help_lines
+        ),
+        "Trim default --help (move detail to subcommand help or --help-all); agents pay tokens for every line.",
+        "精简默认 --help（细节下沉到子命令帮助或 --help-all）；每行都烧 agent 的 token。",
+        r#"// --help: usage + options + one example (<= ~4.5k chars).
+// Depth: `my-tool <command> --help` and the docs site."#,
     );
 
     let score: u32 = checks.iter().map(|c| c.score).sum();
@@ -608,6 +975,7 @@ pub fn probe_cli(target: &str) -> Report {
         target: target.to_string(),
         spawn_error: help.spawn_error.clone(),
         score,
+        score_v1,
         grade: grade(score),
         checks,
         probes,

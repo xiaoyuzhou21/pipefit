@@ -39,7 +39,8 @@ cargo test
 
 ## How the rubric changes
 
-The scoring rubric (ten checks, see README) is versioned with the tool.
+The scoring rubric (sixteen checks, ruleset v2 since v0.2.0, see README)
+is versioned with the tool.
 Changing a rule's points, meaning, or evidence standard changes everyone's
 scores, so:
 
@@ -73,41 +74,41 @@ Shared acceptance criteria for every check issue:
 - [ ] README rubric table and this file stay in sync if wording changes.
 - [ ] `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` pass.
 
-### `help` — Help is available (15 pts)
+### `help` — Help is available (12 pts)
 Harden the `--help` probe with the `-h` fallback.
 Acceptance: a fixture whose `--help` exits 1 but prints real content
 earns partial credit; one that only supports `-h` earns full points with
 evidence naming which form worked; a fixture that hangs on `--help`
 times out instead of hanging pipefit.
 
-### `help-quality` — Help documents usage, options, examples (5 pts)
+### `help-quality` — Help documents usage, options, examples (4 pts)
 Detect a usage line, an options/flags listing, and an example in help
 text.
 Acceptance: bare one-line help scores near 0; typical
 clap/argparse/cobra-style help scores full points; detection is
 case-insensitive and doesn't require English beyond `usage`.
 
-### `version` — Version is machine-checkable (10 pts)
+### `version` — Version is machine-checkable (8 pts)
 Probe `--version`, fall back to `-V`, sanity-check the output shape.
 Acceptance: `my-tool 1.2.3` and bare `1.2.3` pass; empty output or a
 non-zero exit with no number scores 0; a number with a non-zero exit
 earns partial credit, per the rubric.
 
-### `structured-output` — Structured output is offered (15 pts)
+### `structured-output` — Structured output is offered (12 pts)
 Detect `--json` (full points) or JSON/`--output`/format mentions
 (partial) in help text. Never execute a bare `--json` against the target.
 Acceptance: common spellings are recognized; evidence quotes the matched
 line; no false positive on words merely containing "json" (e.g. a
 subcommand named `jsonlint`).
 
-### `exit-codes` — Invalid usage fails loudly (15 pts)
+### `exit-codes` — Invalid usage fails loudly (12 pts)
 Run one deliberately invalid flag; expect a non-zero exit.
 Acceptance: exit 0 on an unknown flag scores 0 (silent success is the
 failure mode agents can't detect); the invalid flag used is vanishingly
 unlikely to be real (document the choice); the probe stays bound by the
 timeout/output caps.
 
-### `actionable-errors` — Errors say what to do next (10 pts)
+### `actionable-errors` — Errors say what to do next (8 pts)
 Judge whether the invalid-flag message names the problem or points at
 `--help`.
 Acceptance: "unknown option: --xyz, try --help" scores full; any
@@ -115,30 +116,55 @@ non-empty message scores partial; empty output scores 0. The check must
 not require English beyond common error keywords — propose additions
 with real-world examples.
 
-### `no-ansi` — No ANSI codes when piped (10 pts)
+### `no-ansi` — No ANSI codes when piped (8 pts)
 Scan piped probe output (help, version, error) for escape sequences.
 Acceptance: color/bold/cursor sequences in piped output score 0 with the
 evidence naming which probe was polluted; plain output scores full;
 color settings in the environment are left untouched on purpose — the
 check measures what the tool does into a pipe.
 
-### `headless` — Probes finish with stdin closed, no prompts (10 pts)
+### `headless` — Probes finish with stdin closed, no prompts (8 pts)
 Detect probes that hang or prompt under automation conditions.
 Acceptance: a fixture reading from stdin scores 0 and doesn't hang
 pipefit; prompt-like text (`[y/n]`, "press enter", …) with completing
 probes scores partial; evidence distinguishes "hung" from "prompt-like".
 
-### `stream-hygiene` — Help to stdout, errors to stderr (5 pts)
+### `stream-hygiene` — Help to stdout, errors to stderr (4 pts)
 Check which stream help text and the invalid-flag error land on.
 Acceptance: help on stdout + error on stderr scores full; each half is
 scored independently; a fixture printing everything to stdout loses
 exactly the error half.
 
-### `speed` — Starts fast (5 pts)
+### `speed` — Starts fast (4 pts)
 Time the `--help` probe: full points under 1s, partial under 3s.
 Acceptance: timing uses a monotonic clock; a fixture sleeping 2s scores
 partial, not zero; the check never extends the 3s probe timeout to
 measure a slower tool.
+
+### `noninteractive-switch` — Unattended use is documented (5 pts)
+Detect `--yes`/`--no-input`/... on option lines, or a "never prompts"
+statement. Acceptance: prose mentions don't count; negated mentions
+("does not support --yes") don't count; `--force` alone is partial.
+
+### `color-control` — Color can be turned off (3 pts)
+Detect `--no-color` / `NO_COLOR` documentation. Acceptance: bare
+`--color` is partial; documented opt-out is full.
+
+### `verbosity-control` — Output volume is controllable (3 pts)
+Detect `--quiet`/`--silent` and `--verbose` on option lines.
+Acceptance: bare `-q`/`-v` don't count (too ambiguous across tools).
+
+### `command-surface` — Command surface is discoverable (3 pts)
+Subcommands listed with descriptions, or a usage line showing the
+operand. Acceptance: single-purpose tools (curl-style) can score full.
+
+### `docs-discoverability` — Docs are discoverable (3 pts)
+Count signal classes: examples, environment, config, external docs.
+Acceptance: two classes full, one partial; URL + man page is one class.
+
+### `help-economy` — Help is token-lean (3 pts)
+Measure default `--help` size. Acceptance: thresholds in README;
+detail belongs in subcommand help or `--help-all`.
 
 ## Other welcome contributions
 

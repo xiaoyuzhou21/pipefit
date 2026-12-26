@@ -12,10 +12,15 @@ validates and deterministically packs agent skill folders.
 ## Probe a CLI
 
 ```sh
-pipefit probe <command>            # human-readable report
+pipefit probe <command>            # human-readable report (ruleset v2)
 pipefit probe <command> --json     # machine-readable; parse .score / .checks[]
+pipefit probe git curl ls          # leaderboard for several CLIs
 pipefit probe <command> --fail-under 80   # CI gate: exit 1 below threshold
+pipefit probe <command> --baseline last.json --fail-on-regression
+pipefit probe <command> --fix --lang zh   # copy-pasteable fixes, Chinese
 pipefit badge <command> --out badge.svg
+pipefit badge <command> --endpoint ep.json  # shields.io endpoint JSON
+pipefit mcp                        # MCP server over stdio (probe_cli tool)
 ```
 
 - Only safe probes run: `--help`/`-h`, `--version`/`-V`, one invalid flag.
@@ -24,6 +29,9 @@ pipefit badge <command> --out badge.svg
 - Exit codes: 0 ok/gate passed, 1 check or gate failed, 2 usage error.
 - A low score means "designed for humans first", not "bad tool". Report
   the per-check `fix` fields; do not disparage the tool or its author.
+- Scores are only comparable within one ruleset: v2 (0.2.0+) runs
+  5-15 points lower than v1 for mature tools. JSON carries `ruleset`
+  and `score_v1`; `--ruleset v1` reproduces the old score.
 - Do not publish scores for tools whose maintainers did not opt in.
 
 ## Validate / pack / verify a skill folder
