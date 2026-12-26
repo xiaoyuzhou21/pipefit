@@ -11,6 +11,25 @@ version.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-27
+
+### Fixed
+
+- A flag-like token is never swallowed as an option value:
+  `probe ls --badge --json` used to write the badge to a file
+  literally named `--json` and exit 0, so the caller believed JSON
+  mode had run. It is now a usage error (exit 2) naming the
+  `--flag=<value>` escape hatch for values that really start with
+  `-`; a lone `-` still counts as a value (`--file -` for stdin).
+- Unknown short flags are usage errors, not probe targets:
+  `probe -x` used to score a nonexistent command named `-x`
+  instead of naming the typo (a target starting with `-` goes
+  after `--`). The short output option takes the attached form
+  (`-oFILE`) like other CLIs.
+- Extra arguments after `--help`/`--version` are usage errors
+  instead of being silently ignored (`pipefit --version extra`
+  used to exit 0).
+
 ## [0.2.4] - 2026-12-27
 
 ### Fixed
@@ -173,7 +192,8 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.5
 [0.2.4]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.4
 [0.2.3]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.3
 [0.2.2]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.2

@@ -461,3 +461,71 @@ fn badge_endpoint_and_out_are_both_written() {
         .contains("\"schemaVersion\":1"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn flag_like_values_and_unknown_short_flags_are_usage_errors() {
+    // `--badge --json` used to write the badge to a file literally
+    // named `--json` and exit 0: the next flag was swallowed as a
+    // value, so the caller believed JSON mode had run.
+    for args in [
+        vec!["probe", "ls", "--badge", "--json"],
+        vec!["badge", "ls", "--out", "--endpoint", "x.json"],
+        vec!["probe", "ls", "--baseline", "--fail-on-regression"],
+        vec!["probe", "ls", "--lang", "--json"],
+        // Unknown short flags are typos, not probe targets.
+        vec!["probe", "-x"],
+        vec!["skill", "validate", "-x"],
+        // Extra arguments after --help/--version are not ignored.
+        vec!["--version", "extra"],
+        vec!["--help", "probe"],
+    ] {
+        let out = pipefit().args(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?} must be a usage error, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{args:?} must not print a report before failing"
+        );
+    }
+    // The `--flag=<value>` form is the escape hatch for a value
+    // that really starts with `-`, and a lone `-` (stdin) still
+    // counts as a value.
+    let dir = std::env::temp_dir().join(format!("pipefit-dashval-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = pipefit()
+        .current_dir(&dir)
+        .args(["probe", "ls", "--badge=--json", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.join("--json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn short_out_option_takes_attached_value() {
+    // `-oFILE` is the form every other CLI accepts; it used to be
+    // treated as a probe target named `-oFILE`.
+    let dir = std::env::temp_dir().join(format!("pipefit-shortout-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let svg = dir.join("badge.svg");
+    let out = pipefit()
+        .args(["badge", "ls", &format!("-o{}", svg.to_str().unwrap())])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -338,7 +338,12 @@ struct Opts {
 
 /// Value for an option given either inline (`--lang=zh`) or as the
 /// next argument (`--lang zh`). An empty inline value is a usage
-/// error, not an empty filename.
+/// error, not an empty filename. A flag-like next argument is never
+/// swallowed as the value: `--badge --json` used to write the badge
+/// to a file literally named `--json` and exit 0, so the caller
+/// believed JSON mode had run. The `--flag=<value>` form remains
+/// the escape hatch for a value that really starts with `-`
+/// (a lone `-` still counts as a value, e.g. `--file -` for stdin).
 fn take_value(
     args: &[String],
     i: &mut usize,
@@ -350,9 +355,16 @@ fn take_value(
         Some(v) => Ok(v.to_string()),
         None => {
             *i += 1;
-            args.get(*i)
-                .cloned()
-                .ok_or_else(|| format!("{} needs a value", flag))
+            let v = args
+                .get(*i)
+                .ok_or_else(|| format!("{} needs a value", flag))?;
+            if v.len() > 1 && v.starts_with('-') {
+                return Err(format!(
+                    "{} needs a value, got `{}` (use {}=<value> if that is really the value)",
+                    flag, v, flag
+                ));
+            }
+            Ok(v.clone())
         }
     }
 }
@@ -385,9 +397,19 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         }
         // Agents and CI scripts write both `--flag value` and
         // `--flag=value`; accept both for every value option.
-        let (name, inline) = match args[i].split_once('=') {
-            Some((n, v)) if n.starts_with("--") => (n, Some(v)),
-            _ => (args[i].as_str(), None),
+        // The one short value option also takes the attached form
+        // (`-oFILE`, `-o=FILE`) every other CLI accepts.
+        let (name, inline) = if let Some(rest) = args[i].strip_prefix("-o") {
+            if rest.is_empty() {
+                ("-o", None)
+            } else {
+                ("-o", Some(rest.strip_prefix('=').unwrap_or(rest)))
+            }
+        } else {
+            match args[i].split_once('=') {
+                Some((n, v)) if n.starts_with("--") => (n, Some(v)),
+                _ => (args[i].as_str(), None),
+            }
         };
         // Boolean switches take no value: `--json=true` is a usage
         // error with a pointer, never silently ignored.
@@ -497,6 +519,16 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!("unknown flag `{}`. Try --help.", other));
+            }
+            // An unknown short flag is a usage error too, not a
+            // probe target: `probe -x` used to score a nonexistent
+            // command named `-x` instead of naming the typo. A
+            // target that really starts with `-` goes after `--`.
+            other if other.len() > 1 && other.starts_with('-') => {
+                return Err(format!(
+                    "unknown flag `{}`. Try --help (use `--` before a target that starts with `-`).",
+                    other
+                ));
             }
             other => opts.positional.push(other.to_string()),
         }
@@ -1164,6 +1196,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
         None => usage_error("no command given"),
+        // Extra arguments are never silently ignored, including
+        // after --help/--version (`pipefit --version extra` used
+        // to exit 0 as if `extra` had been understood).
+        Some(flag @ ("--help" | "-h" | "help" | "--version" | "-V" | "version"))
+            if args.len() > 1 =>
+        {
+            usage_error(&format!("`{}` takes no extra arguments", flag))
+        }
         Some("--help") | Some("-h") | Some("help") => {
             out!("{}", HELP);
             ExitCode::SUCCESS
