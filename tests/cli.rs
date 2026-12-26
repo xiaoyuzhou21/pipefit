@@ -220,6 +220,50 @@ fn baseline_diff_and_regression_gate() {
 }
 
 #[test]
+fn json_baseline_stdout_stays_parseable() {
+    // Regression: `--json --baseline` used to append a plain-text
+    // diff after the JSON document, so stdout no longer parsed.
+    let me = env!("CARGO_BIN_EXE_pipefit");
+    let base = std::env::temp_dir().join(format!("pipefit-base-json-{}.json", std::process::id()));
+    let out = pipefit().args(["probe", me, "--json"]).output().unwrap();
+    std::fs::write(&base, &out.stdout).unwrap();
+    let out = pipefit()
+        .args([
+            "probe",
+            me,
+            "--json",
+            "--baseline",
+            base.to_str().unwrap(),
+            "--fail-on-regression",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"baseline\": {\"score\":"), "{}", text);
+    assert!(text.contains("\"delta\": 0"), "{}", text);
+    assert!(text.contains("\"regressed\": false"), "{}", text);
+    assert!(
+        !text.contains("\nbaseline:"),
+        "plain-text diff must not trail the JSON: {}",
+        text
+    );
+    // An invalid baseline fails before any report reaches stdout.
+    std::fs::write(&base, "{\"score\": 9999}").unwrap();
+    let out = pipefit()
+        .args(["probe", me, "--json", "--baseline", base.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "no report before the usage error");
+    let _ = std::fs::remove_file(&base);
+}
+
+#[test]
 fn fix_and_chinese_report() {
     let out = pipefit()
         .args(["probe", "ls", "--lang", "zh", "--fix"])

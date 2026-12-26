@@ -99,7 +99,51 @@ fn json_escape(s: &str) -> String {
     json::escape(s)
 }
 
+/// Score diff against a previous `--json` report (`--baseline`).
+/// Computed before anything is printed so `--json --baseline`
+/// stdout stays one parseable JSON document: the diff is embedded
+/// as a `baseline` object instead of trailing plain text.
+struct BaselineDiff {
+    base_score: i64,
+    score: u32,
+    delta: i64,
+    /// (check id, baseline score, current score), changed checks only.
+    check_changes: Vec<(&'static str, i64, u32)>,
+}
+
+impl BaselineDiff {
+    fn regressed(&self) -> bool {
+        self.delta < 0
+    }
+    fn to_json(&self) -> String {
+        let changes: Vec<String> = self
+            .check_changes
+            .iter()
+            .map(|(id, old, new)| {
+                format!(
+                    "{{\"id\": \"{}\", \"baseline\": {}, \"score\": {}, \"delta\": {}}}",
+                    id,
+                    old,
+                    new,
+                    *new as i64 - old
+                )
+            })
+            .collect();
+        format!(
+            "{{\"score\": {}, \"delta\": {}, \"regressed\": {}, \"check_changes\": [{}]}}",
+            self.base_score,
+            self.delta,
+            self.regressed(),
+            changes.join(", ")
+        )
+    }
+}
+
 fn report_json(report: &Report) -> String {
+    report_json_with_baseline(report, None)
+}
+
+fn report_json_with_baseline(report: &Report, baseline: Option<&BaselineDiff>) -> String {
     let mut s = String::new();
     s.push_str("{\n");
     s.push_str(&format!(
@@ -151,7 +195,11 @@ fn report_json(report: &Report) -> String {
             if i + 1 == report.probes.len() { "" } else { "," }
         ));
     }
-    s.push_str("  ]\n}\n");
+    s.push_str("  ]");
+    if let Some(baseline) = baseline {
+        s.push_str(&format!(",\n  \"baseline\": {}", baseline.to_json()));
+    }
+    s.push_str("\n}\n");
     s
 }
 
@@ -483,13 +531,13 @@ fn effective_score(report: &Report, ruleset_v1: bool) -> u32 {
     }
 }
 
-/// Compare against a previous --json report. Returns true on regression.
-fn print_baseline_diff(
+/// Compare against a previous --json report. Pure computation:
+/// callers decide whether to embed the diff in JSON or print it.
+fn compute_baseline_diff(
     report: &Report,
     baseline_path: &Path,
-    lang: Lang,
     ruleset_v1: bool,
-) -> Result<bool, String> {
+) -> Result<BaselineDiff, String> {
     let text = std::fs::read_to_string(baseline_path)
         .map_err(|e| format!("cannot read baseline {}: {}", baseline_path.display(), e))?;
     let base = json::parse(&text).map_err(|e| {
@@ -519,13 +567,18 @@ fn print_baseline_diff(
         .get(if ruleset_v1 { "score_v1" } else { "score" })
         .or_else(|| base.get("score"))
         .and_then(json::Json::as_f64)
-        .ok_or("baseline JSON has no numeric \"score\"")? as i64;
-    let now = effective_score(report, ruleset_v1);
-    let delta = now as i64 - base_score;
-    match lang {
-        Lang::En => outln!("baseline: {} -> {} ({:+})", base_score, now, delta),
-        Lang::Zh => outln!("与上次对比: {} -> {} ({:+})", base_score, now, delta),
+        .ok_or("baseline JSON has no numeric \"score\"")?;
+    // A hand-edited or foreign baseline must not silently diff
+    // against 9999 or 76.5: scores are integers in 0..=100.
+    if base_score.fract() != 0.0 || !(0.0..=100.0).contains(&base_score) {
+        return Err(format!(
+            "baseline score {} is not an integer in 0-100",
+            base_score
+        ));
     }
+    let base_score = base_score as i64;
+    let now = effective_score(report, ruleset_v1);
+    let mut check_changes = Vec::new();
     if let Some(base_checks) = base.get("checks").and_then(json::Json::as_arr) {
         for c in &report.checks {
             let old = base_checks
@@ -534,21 +587,48 @@ fn print_baseline_diff(
                 .and_then(|b| b.get("score"))
                 .and_then(json::Json::as_f64);
             if let Some(old) = old {
-                let old = old as i64;
-                if old != c.score as i64 {
-                    outln!(
-                        "  {} {}: {} -> {} ({:+})",
-                        if c.score as i64 > old { "▲" } else { "▼" },
-                        c.id,
-                        old,
-                        c.score,
-                        c.score as i64 - old
-                    );
+                if old.fract() == 0.0 && (0.0..=100.0).contains(&old) {
+                    let old = old as i64;
+                    if old != c.score as i64 {
+                        check_changes.push((c.id, old, c.score));
+                    }
                 }
             }
         }
     }
-    Ok(delta < 0)
+    Ok(BaselineDiff {
+        base_score,
+        score: now,
+        delta: now as i64 - base_score,
+        check_changes,
+    })
+}
+
+fn print_baseline_diff(diff: &BaselineDiff, lang: Lang) {
+    match lang {
+        Lang::En => outln!(
+            "baseline: {} -> {} ({:+})",
+            diff.base_score,
+            diff.score,
+            diff.delta
+        ),
+        Lang::Zh => outln!(
+            "与上次对比: {} -> {} ({:+})",
+            diff.base_score,
+            diff.score,
+            diff.delta
+        ),
+    }
+    for (id, old, new) in &diff.check_changes {
+        outln!(
+            "  {} {}: {} -> {} ({:+})",
+            if *new as i64 > *old { "▲" } else { "▼" },
+            id,
+            old,
+            new,
+            *new as i64 - old
+        );
+    }
 }
 
 fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
@@ -725,9 +805,23 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     }
 
     let any_spawn_error = reports.iter().any(|r| r.spawn_error.is_some());
+    // Baseline is computed before anything prints: an unreadable or
+    // invalid baseline is a usage error with empty stdout, and in
+    // --json mode the diff is embedded in the report (stdout must
+    // stay one parseable JSON document for agents).
+    let baseline_diff = match (&opts.baseline, any_spawn_error) {
+        (Some(path), false) => match compute_baseline_diff(&reports[0], path, opts.ruleset_v1) {
+            Ok(diff) => Some(diff),
+            Err(e) => return usage_error(&e),
+        },
+        _ => None,
+    };
     if opts.json {
         if reports.len() == 1 {
-            out!("{}", report_json(&reports[0]));
+            out!(
+                "{}",
+                report_json_with_baseline(&reports[0], baseline_diff.as_ref())
+            );
         } else {
             let mut sorted: Vec<&Report> = reports.iter().collect();
             sorted.sort_by_key(|r| std::cmp::Reverse(effective_score(r, opts.ruleset_v1)));
@@ -817,14 +911,13 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         }
     }
 
-    let mut regression = false;
-    if let Some(path) = &opts.baseline {
-        match print_baseline_diff(&reports[0], path, opts.lang, opts.ruleset_v1) {
-            Ok(r) => regression = r,
-            Err(e) => {
-                eprintln!("error: {}", e);
-                return ExitCode::from(2);
-            }
+    let regression = baseline_diff
+        .as_ref()
+        .map(|d| d.regressed())
+        .unwrap_or(false);
+    if !opts.json {
+        if let Some(diff) = &baseline_diff {
+            print_baseline_diff(diff, opts.lang);
         }
     }
 

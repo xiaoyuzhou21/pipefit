@@ -11,6 +11,19 @@ version.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-27
+
+### Fixed
+
+- `--json --baseline <file>` no longer corrupts stdout: the diff
+  used to be appended as plain text after the JSON document, so
+  the output no longer parsed. The diff is now embedded in the
+  report as a `baseline` object (`score`, `delta`, `regressed`,
+  `check_changes`); the human-readable report is unchanged.
+- An unreadable or invalid baseline (including a score that is
+  not an integer in 0-100) now fails as a usage error (exit 2)
+  before any report reaches stdout, instead of after it.
+
 ## [0.2.3] - 2026-12-26
 
 ### Fixed
@@ -160,7 +173,8 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.4
 [0.2.3]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.3
 [0.2.2]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.1
