@@ -12,7 +12,7 @@ mod sha256;
 mod skill;
 mod zipstore;
 
-use probe::{probe_cli, sanitize, Report, Status, RULESET};
+use probe::{grade, probe_cli, sanitize, Report, Status, RULESET};
 use skill::{pack_skill, validate_skill, verify_pack, Severity};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -45,7 +45,7 @@ macro_rules! out {
 const HELP: &str = "pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
 Read-only probing: never prompts for input, never phones home.
 
-Usage: pipefit [OPTIONS] <command> [args]
+Usage: pipefit <command> [OPTIONS] [args]
 
 Commands:
   probe <cli>...      Score one or more CLIs 0-100 (leaderboard if many)
@@ -172,7 +172,7 @@ fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, rulese
             "pipefit probe: {}  ->  {}/100  (grade {}, ruleset v{}; v1 score {})",
             report.target,
             score,
-            report.grade,
+            grade(score),
             ruleset,
             report.score_v1
         ),
@@ -180,7 +180,7 @@ fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, rulese
             "pipefit 体检: {}  ->  {}/100  (等级 {}, 评分口径 v{}; v1 分数 {})",
             report.target,
             score,
-            report.grade,
+            grade(score),
             ruleset,
             report.score_v1
         ),
@@ -211,9 +211,9 @@ fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, rulese
     }
 }
 
-fn badge_endpoint_json(report: &Report) -> String {
+fn badge_endpoint_json(report: &Report, score: u32) -> String {
     // shields.io endpoint schema: https://shields.io/badges/endpoint-badge
-    let color = match report.score {
+    let color = match score {
         90..=100 => "brightgreen",
         75..=89 => "green",
         60..=74 => "yellow",
@@ -225,7 +225,7 @@ fn badge_endpoint_json(report: &Report) -> String {
     }
     format!(
         "{{\"schemaVersion\":1,\"label\":\"agent-friendly\",\"message\":\"{}/100 {}\",\"color\":\"{}\",\"cacheSeconds\":3600}}\n",
-        report.score, report.grade, color
+        score, grade(score), color
     )
 }
 
@@ -236,8 +236,8 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn badge_svg(report: &Report) -> String {
-    let color = match report.score {
+fn badge_svg(score: u32) -> String {
+    let color = match score {
         90..=100 => "#4c1",
         75..=89 => "#97ca00",
         60..=74 => "#dfb317",
@@ -245,7 +245,7 @@ fn badge_svg(report: &Report) -> String {
         _ => "#e05d44",
     };
     let label = "agent-friendly";
-    let value = format!("{}/100 {}", report.score, report.grade);
+    let value = format!("{}/100 {}", score, grade(score));
     // Rough text widths (Verdana 11px ≈ 6.5px/char) — good enough for a badge.
     let label_w = (label.len() as u32 * 7) + 12;
     let value_w = (value.len() as u32 * 7) + 12;
@@ -285,6 +285,7 @@ struct Opts {
     ruleset_v1: bool,
     quiet: bool,
     help: bool,
+    seen: Vec<&'static str>,
 }
 
 /// Value for an option given either inline (`--lang=zh`) or as the
@@ -324,6 +325,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         ruleset_v1: false,
         quiet: false,
         help: false,
+        seen: Vec::new(),
     };
     let mut i = 0;
     let mut positional_only = false;
@@ -347,6 +349,31 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 None => Ok(()),
             }
         };
+        // Remember every option actually given so each command can
+        // reject options it would otherwise silently ignore.
+        let canonical: Option<&'static str> = match name {
+            "-h" | "--help" => Some("--help"),
+            "--file" => Some("--file"),
+            "--json" => Some("--json"),
+            "--fix" => Some("--fix"),
+            "--fail-on-regression" => Some("--fail-on-regression"),
+            "--quiet" => Some("--quiet"),
+            "--verbose" => Some("--verbose"),
+            "--no-color" => Some("--no-color"),
+            "--fail-under" => Some("--fail-under"),
+            "--badge" => Some("--badge"),
+            "--endpoint" => Some("--endpoint"),
+            "--baseline" => Some("--baseline"),
+            "--lang" => Some("--lang"),
+            "--ruleset" => Some("--ruleset"),
+            "--out" | "-o" => Some("--out"),
+            _ => None,
+        };
+        if let Some(c) = canonical {
+            if !opts.seen.contains(&c) {
+                opts.seen.push(c);
+            }
+        }
         match name {
             "--" => positional_only = true,
             "-h" | "--help" => {
@@ -436,6 +463,18 @@ fn usage_error(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// An option the command does not implement must be a usage error,
+/// never silently ignored — an agent that passed `--fail-under` to
+/// `badge` must not believe a gate ran.
+fn reject_unsupported(opts: &Opts, cmd: &str, allowed: &[&str]) -> Result<(), String> {
+    for flag in &opts.seen {
+        if !allowed.contains(flag) {
+            return Err(format!("{} does not support {}", cmd, flag));
+        }
+    }
+    Ok(())
+}
+
 fn effective_score(report: &Report, ruleset_v1: bool) -> u32 {
     if ruleset_v1 {
         report.score_v1
@@ -445,7 +484,12 @@ fn effective_score(report: &Report, ruleset_v1: bool) -> u32 {
 }
 
 /// Compare against a previous --json report. Returns true on regression.
-fn print_baseline_diff(report: &Report, baseline_path: &Path, lang: Lang) -> Result<bool, String> {
+fn print_baseline_diff(
+    report: &Report,
+    baseline_path: &Path,
+    lang: Lang,
+    ruleset_v1: bool,
+) -> Result<bool, String> {
     let text = std::fs::read_to_string(baseline_path)
         .map_err(|e| format!("cannot read baseline {}: {}", baseline_path.display(), e))?;
     let base = json::parse(&text).map_err(|e| {
@@ -469,19 +513,18 @@ fn print_baseline_diff(report: &Report, baseline_path: &Path, lang: Lang) -> Res
     } else {
         return Err("baseline JSON has no numeric \"score\"".to_string());
     };
+    // Compare like with like: a v1 run diffs against the baseline's
+    // score_v1 when present, not its v2 score.
     let base_score = base
-        .get("score")
+        .get(if ruleset_v1 { "score_v1" } else { "score" })
+        .or_else(|| base.get("score"))
         .and_then(json::Json::as_f64)
         .ok_or("baseline JSON has no numeric \"score\"")? as i64;
-    let delta = report.score as i64 - base_score;
+    let now = effective_score(report, ruleset_v1);
+    let delta = now as i64 - base_score;
     match lang {
-        Lang::En => outln!("baseline: {} -> {} ({:+})", base_score, report.score, delta),
-        Lang::Zh => outln!(
-            "与上次对比: {} -> {} ({:+})",
-            base_score,
-            report.score,
-            delta
-        ),
+        Lang::En => outln!("baseline: {} -> {} ({:+})", base_score, now, delta),
+        Lang::Zh => outln!("与上次对比: {} -> {} ({:+})", base_score, now, delta),
     }
     if let Some(base_checks) = base.get("checks").and_then(json::Json::as_arr) {
         for c in &report.checks {
@@ -516,6 +559,46 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     if opts.help {
         out!("{}", HELP);
         return ExitCode::SUCCESS;
+    }
+    let (cmd, allowed): (&str, &[&str]) = if badge_only {
+        (
+            "badge",
+            &[
+                "--help",
+                "--file",
+                "--endpoint",
+                "--out",
+                "--lang",
+                "--ruleset",
+                "--no-color",
+            ],
+        )
+    } else {
+        (
+            "probe",
+            &[
+                "--help",
+                "--file",
+                "--json",
+                "--fix",
+                "--fail-on-regression",
+                "--quiet",
+                "--verbose",
+                "--no-color",
+                "--fail-under",
+                "--badge",
+                "--endpoint",
+                "--baseline",
+                "--lang",
+                "--ruleset",
+            ],
+        )
+    };
+    if let Err(e) = reject_unsupported(&opts, cmd, allowed) {
+        return usage_error(&e);
+    }
+    if opts.fail_on_regression && opts.baseline.is_none() {
+        return usage_error("--fail-on-regression needs --baseline <file>");
     }
     // Resolve target list: positional + --file lines, deduped.
     let mut targets: Vec<String> = Vec::new();
@@ -556,6 +639,19 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     if badge_only && targets.len() > 1 {
         return usage_error("badge takes exactly one command");
     }
+    // Single-target options are usage errors up front, not after a
+    // leaderboard has already been printed.
+    if targets.len() != 1 {
+        for (flag, present) in [
+            ("--badge", opts.badge.is_some()),
+            ("--endpoint", opts.endpoint.is_some()),
+            ("--baseline", opts.baseline.is_some()),
+        ] {
+            if present {
+                return usage_error(&format!("{} needs exactly one target", flag));
+            }
+        }
+    }
     let reports: Vec<Report> = targets.iter().map(|t| probe_cli(t)).collect();
 
     if badge_only {
@@ -563,41 +659,67 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         let target = &targets[0];
         if let Some(err) = &report.spawn_error {
             if let Some(path) = &opts.endpoint {
-                let _ = std::fs::write(path, badge_endpoint_json(report));
+                let _ = std::fs::write(
+                    path,
+                    badge_endpoint_json(report, effective_score(report, opts.ruleset_v1)),
+                );
             }
             eprintln!("error: cannot run `{}`: {}", target, err);
             return ExitCode::from(2);
         }
+        let score = effective_score(report, opts.ruleset_v1);
+        // --endpoint and --out are independent outputs; honor both
+        // instead of letting one silently swallow the other.
         if let Some(path) = &opts.endpoint {
-            if let Err(e) = std::fs::write(path, badge_endpoint_json(report)) {
+            if let Err(e) = std::fs::write(path, badge_endpoint_json(report, score)) {
                 eprintln!("error: cannot write {}: {}", path.display(), e);
                 return ExitCode::from(1);
             }
-            outln!(
-                "shields endpoint for {} ({}/100 {}) written to {}",
-                target,
-                report.score,
-                report.grade,
-                path.display()
-            );
-            return ExitCode::SUCCESS;
+            match opts.lang {
+                Lang::En => outln!(
+                    "shields endpoint for {} ({}/100 {}) written to {}",
+                    target,
+                    score,
+                    grade(score),
+                    path.display()
+                ),
+                Lang::Zh => outln!(
+                    "{} 的 shields endpoint ({}/100 {}) 已写入 {}",
+                    target,
+                    score,
+                    grade(score),
+                    path.display()
+                ),
+            }
         }
-        let svg = badge_svg(report);
+        let svg = badge_svg(score);
         match &opts.out {
             Some(path) => {
                 if let Err(e) = std::fs::write(path, &svg) {
                     eprintln!("error: cannot write {}: {}", path.display(), e);
                     return ExitCode::from(1);
                 }
-                outln!(
-                    "badge for {} ({}/100 {}) written to {}",
-                    target,
-                    report.score,
-                    report.grade,
-                    path.display()
-                );
+                match opts.lang {
+                    Lang::En => outln!(
+                        "badge for {} ({}/100 {}) written to {}",
+                        target,
+                        score,
+                        grade(score),
+                        path.display()
+                    ),
+                    Lang::Zh => outln!(
+                        "{} 的徽章 ({}/100 {}) 已写入 {}",
+                        target,
+                        score,
+                        grade(score),
+                        path.display()
+                    ),
+                }
             }
-            None => out!("{}", svg),
+            // With an endpoint written, stdout already carried the
+            // confirmation; only stream the SVG when it is the output.
+            None if opts.endpoint.is_none() => out!("{}", svg),
+            None => {}
         }
         return ExitCode::SUCCESS;
     }
@@ -656,7 +778,7 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
                     i + 1,
                     r.target,
                     effective_score(r, opts.ruleset_v1),
-                    r.grade
+                    grade(effective_score(r, opts.ruleset_v1))
                 ),
             }
         }
@@ -680,19 +802,16 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     }
 
     if let Some(path) = &opts.badge {
-        if reports.len() != 1 {
-            return usage_error("--badge needs exactly one target");
-        }
-        if let Err(e) = std::fs::write(path, badge_svg(&reports[0])) {
+        let svg = badge_svg(effective_score(&reports[0], opts.ruleset_v1));
+        if let Err(e) = std::fs::write(path, svg) {
             eprintln!("error: cannot write badge {}: {}", path.display(), e);
             return ExitCode::from(1);
         }
     }
     if let Some(path) = &opts.endpoint {
-        if reports.len() != 1 {
-            return usage_error("--endpoint needs exactly one target");
-        }
-        if let Err(e) = std::fs::write(path, badge_endpoint_json(&reports[0])) {
+        let endpoint =
+            badge_endpoint_json(&reports[0], effective_score(&reports[0], opts.ruleset_v1));
+        if let Err(e) = std::fs::write(path, endpoint) {
             eprintln!("error: cannot write endpoint {}: {}", path.display(), e);
             return ExitCode::from(1);
         }
@@ -700,10 +819,7 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
 
     let mut regression = false;
     if let Some(path) = &opts.baseline {
-        if reports.len() != 1 {
-            return usage_error("--baseline needs exactly one target");
-        }
-        match print_baseline_diff(&reports[0], path, opts.lang) {
+        match print_baseline_diff(&reports[0], path, opts.lang, opts.ruleset_v1) {
             Ok(r) => regression = r,
             Err(e) => {
                 eprintln!("error: {}", e);
@@ -817,6 +933,14 @@ fn cmd_skill(args: &[String]) -> ExitCode {
     if opts.help {
         out!("{}", HELP);
         return ExitCode::SUCCESS;
+    }
+    let allowed: &[&str] = if sub == "pack" {
+        &["--help", "--json", "--out", "--no-color"]
+    } else {
+        &["--help", "--json", "--no-color"]
+    };
+    if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed) {
+        return usage_error(&e);
     }
     let Some(target) = opts.positional.first() else {
         return usage_error(&format!("skill {} needs a path", sub));
@@ -958,7 +1082,14 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..], false),
         Some("badge") => cmd_probe(&args[1..], true),
         Some("skill") => cmd_skill(&args[1..]),
-        Some("mcp") => ExitCode::from(mcp::serve() as u8),
+        Some("mcp") => match args.get(1).map(|s| s.as_str()) {
+            None => ExitCode::from(mcp::serve() as u8),
+            Some("-h") | Some("--help") | Some("help") if args.len() == 2 => {
+                out!("{}", HELP);
+                ExitCode::SUCCESS
+            }
+            Some(other) => usage_error(&format!("mcp takes no arguments, got `{}`", other)),
+        },
         Some(other) => usage_error(&format!("unknown command `{}`", other)),
     }
 }
@@ -974,7 +1105,7 @@ mod tests {
     #[test]
     fn badge_contains_score() {
         let report = probe_cli("ls");
-        let svg = badge_svg(&report);
+        let svg = badge_svg(report.score);
         assert!(svg.contains("<svg"));
         assert!(svg.contains(&format!("{}/100", report.score)));
     }

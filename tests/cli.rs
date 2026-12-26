@@ -340,3 +340,80 @@ fn skill_rejects_extra_path_and_unknown_subcommand() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown skill subcommand"));
 }
+
+#[test]
+fn unsupported_options_are_usage_errors_not_silently_ignored() {
+    // Each of these used to exit 0 while doing nothing with the flag:
+    // an agent passing --fail-under to badge believed a gate had run.
+    for args in [
+        vec!["probe", "ls", "--out", "x.svg"],
+        vec!["badge", "ls", "--json"],
+        vec!["badge", "ls", "--fail-under", "100"],
+        vec!["probe", "ls", "--fail-on-regression"],
+        vec![
+            "skill",
+            "validate",
+            "examples/sample-skill",
+            "--fail-under",
+            "100",
+        ],
+        vec!["skill", "verify", "x.zip", "--out", "y.zip"],
+        vec!["mcp", "--bogus"],
+    ] {
+        let out = pipefit().args(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?} must be a usage error, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{args:?} must not print a report before failing"
+        );
+    }
+}
+
+#[test]
+fn single_target_options_fail_before_any_report() {
+    let out = pipefit()
+        .args(["probe", "ls", "git", "--baseline", "nope.json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        out.stdout.is_empty(),
+        "no leaderboard before the usage error"
+    );
+}
+
+#[test]
+fn badge_endpoint_and_out_are_both_written() {
+    let dir = std::env::temp_dir().join(format!("pipefit-badge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let svg = dir.join("badge.svg");
+    let endpoint = dir.join("endpoint.json");
+    let out = pipefit()
+        .args([
+            "badge",
+            "ls",
+            "--out",
+            svg.to_str().unwrap(),
+            "--endpoint",
+            endpoint.to_str().unwrap(),
+            "--ruleset",
+            "v1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "badge failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
+    assert!(std::fs::read_to_string(&endpoint)
+        .unwrap()
+        .contains("\"schemaVersion\":1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -11,6 +11,25 @@ version.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-26
+
+### Fixed
+
+- No silently ignored options: each command now rejects options it
+  does not implement as a usage error (exit 2) instead of exiting 0
+  while doing nothing with them — e.g. `badge --fail-under`,
+  `probe --out`, `skill validate --fail-under`, `mcp --bogus`.
+  `--fail-on-regression` without `--baseline` is likewise an error,
+  and single-target options (`--badge`/`--endpoint`/`--baseline`)
+  fail before any probing or report output instead of after a
+  leaderboard has printed.
+- `badge --endpoint` and `--out` are independent outputs and both
+  are written when both are given; `badge` honors `--ruleset` and
+  `--lang`. Grade and `--baseline` diff now follow the selected
+  ruleset (a v1 run compares against the baseline's `score_v1`).
+- `mcp --help` prints help and exits 0 instead of starting the
+  server; help usage line now reads `pipefit <command> [OPTIONS]`.
+
 ### Added
 
 - Multi-platform prebuilt binaries on the v0.1.0 GitHub Release:
@@ -141,7 +160,8 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.3
 [0.2.2]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0
