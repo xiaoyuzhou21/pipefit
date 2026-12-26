@@ -17,6 +17,25 @@ version.
   Linux x86_64 / arm64, macOS arm64 / x86_64, and Windows x86_64
   (assets backfilled for the existing v0.1.0 tag; no code change).
 
+## [0.2.1] - 2026-12-26
+
+### Fixed / hardened (expert cross-review)
+- MCP: legacy protocol-version negotiation with counter-offer,
+  modern-era `server/discover` envelope (`resultType`, `ttlMs`,
+  `cacheScope`, `supportedVersions`), unsupported modern version
+  returns `-32022`, unknown tool / missing argument returns
+  `-32602`, tool annotations, `skill_validate` findings no longer
+  marked `isError`.
+- GitHub Action: `version` defaults to the action tag (binary and
+  action stay in lockstep); Windows ARM64 falls back to x86_64
+  with a warning.
+- Shields endpoint JSON gains `cacheSeconds`; spawn failure writes
+  an `isError` endpoint badge instead of leaving a stale score.
+- Batch: `--file <list>` target lists (one per line, `#` comments,
+  `-` for stdin), `--` separator, duplicate targets deduped.
+- JSON checks gain `fix_en` alongside `fix`/`fix_zh`; `--lang zh-CN`
+  accepted as alias.
+
 ## [0.2.0] - 2026-12-26
 
 Dense upgrade release. **Scoring rubric changes: ruleset v2.**
@@ -106,6 +125,7 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0

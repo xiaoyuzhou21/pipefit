@@ -18,7 +18,9 @@ use crate::skill::validate_skill;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
+const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MODERN_VERSION: &str = "2026-07-28";
+const INSTRUCTIONS: &str = "Probe CLIs for agent-friendliness and validate agent skills. probe_cli executes the target binary with safe probes only (--help/--version/one invalid flag).";
 
 fn result(id: Json, value: Json) -> Json {
     Json::obj(vec![
@@ -37,6 +39,21 @@ fn error(id: Json, code: i64, message: &str) -> Json {
             Json::obj(vec![
                 ("code", Json::Num(code as f64)),
                 ("message", Json::Str(message.into())),
+            ]),
+        ),
+    ])
+}
+
+fn error_data(id: Json, code: i64, message: &str, data: Json) -> Json {
+    Json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".into())),
+        ("id", id),
+        (
+            "error",
+            Json::obj(vec![
+                ("code", Json::Num(code as f64)),
+                ("message", Json::Str(message.into())),
+                ("data", data),
             ]),
         ),
     ])
@@ -84,6 +101,15 @@ fn tools_list() -> Json {
                         Json::Obj(props.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
                     ),
                     ("required", Json::Arr(vec![Json::Str(required.into())])),
+                    ("additionalProperties", Json::Bool(false)),
+                ]),
+            ),
+            (
+                "annotations",
+                Json::obj(vec![
+                    ("readOnlyHint", Json::Bool(name == "skill_validate")),
+                    ("destructiveHint", Json::Bool(name != "skill_validate")),
+                    ("openWorldHint", Json::Bool(name == "probe_cli")),
                 ]),
             ),
         ])
@@ -113,17 +139,20 @@ fn tools_list() -> Json {
     )])
 }
 
-fn call_tool(params: &Json) -> Json {
+fn call_tool(params: &Json) -> Result<Json, String> {
     let name = params.get("name").and_then(Json::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(Json::Null);
     match name {
         "probe_cli" => {
             let Some(command) = args.get("command").and_then(Json::as_str) else {
-                return text_content("missing required argument: command".into(), true);
+                return Err("missing required argument: command".into());
             };
             let report = probe_cli(command);
             if let Some(err) = &report.spawn_error {
-                return text_content(format!("cannot run `{}`: {}", command, err), true);
+                return Ok(text_content(
+                    format!("cannot run `{}`: {}", command, err),
+                    true,
+                ));
             }
             let checks: Vec<Json> = report
                 .checks
@@ -147,11 +176,11 @@ fn call_tool(params: &Json) -> Json {
                 ("ruleset", Json::Num(RULESET as f64)),
                 ("checks", Json::Arr(checks)),
             ]);
-            structured_content(payload, false)
+            Ok(structured_content(payload, false))
         }
         "skill_validate" => {
             let Some(dir) = args.get("dir").and_then(Json::as_str) else {
-                return text_content("missing required argument: dir".into(), true);
+                return Err("missing required argument: dir".into());
             };
             let v = validate_skill(Path::new(dir));
             let findings: Vec<Json> = v
@@ -182,10 +211,10 @@ fn call_tool(params: &Json) -> Json {
                 ("files", Json::Num(v.files.len() as f64)),
                 ("findings", Json::Arr(findings)),
             ]);
-            let is_error = !v.ok();
-            structured_content(payload, is_error)
+            // Validation findings are the product, not a tool failure.
+            Ok(structured_content(payload, false))
         }
-        other => text_content(format!("unknown tool: {}", other), true),
+        other => Err(format!("unknown tool: {}", other)),
     }
 }
 
@@ -199,20 +228,41 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
     }
     let id = id.unwrap();
     let params = msg.get("params").cloned().unwrap_or(Json::Null);
+    // Modern-era requests carry protocol version in params._meta.
+    let modern_version = params
+        .get("_meta")
+        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+        .and_then(Json::as_str)
+        .map(str::to_string);
+    if let Some(v) = &modern_version {
+        if v != MODERN_VERSION {
+            return Some(error_data(
+                id,
+                -32022,
+                "unsupported protocol version",
+                Json::obj(vec![
+                    (
+                        "supported",
+                        Json::Arr(vec![Json::Str(MODERN_VERSION.into())]),
+                    ),
+                    ("requested", Json::Str(v.clone())),
+                ]),
+            ));
+        }
+    }
+    let modern = modern_version.is_some() || method == "server/discover";
     Some(match method {
         "initialize" => result(
             id,
             Json::obj(vec![
                 (
                     "protocolVersion",
-                    Json::Str(
-                        params
-                            .get("protocolVersion")
-                            .and_then(Json::as_str)
-                            .unwrap_or(PROTOCOL_VERSION)
-                            .into(),
-                    ),
+                    Json::Str(match params.get("protocolVersion").and_then(Json::as_str) {
+                        Some(v) if LEGACY_VERSIONS.contains(&v) => v.to_string(),
+                        _ => LEGACY_VERSIONS[0].to_string(),
+                    }),
                 ),
+                ("instructions", Json::Str(INSTRUCTIONS.into())),
                 (
                     "capabilities",
                     Json::obj(vec![("tools", Json::obj(vec![]))]),
@@ -230,10 +280,14 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
         "server/discover" => result(
             id,
             Json::obj(vec![
+                ("resultType", Json::Str("complete".into())),
                 (
-                    "protocolVersions",
-                    Json::Arr(vec![Json::Str(PROTOCOL_VERSION.into())]),
+                    "supportedVersions",
+                    Json::Arr(vec![Json::Str(MODERN_VERSION.into())]),
                 ),
+                ("instructions", Json::Str(INSTRUCTIONS.into())),
+                ("ttlMs", Json::Num(3_600_000.0)),
+                ("cacheScope", Json::Str("public".into())),
                 (
                     "capabilities",
                     Json::obj(vec![("tools", Json::obj(vec![]))]),
@@ -247,8 +301,28 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
                 ),
             ]),
         ),
-        "tools/list" => result(id, tools_list()),
-        "tools/call" => result(id, call_tool(&params)),
+        "tools/list" => {
+            let mut list = tools_list();
+            if modern {
+                if let Json::Obj(fields) = &mut list {
+                    fields.push(("resultType".into(), Json::Str("complete".into())));
+                    fields.push(("ttlMs".into(), Json::Num(3_600_000.0)));
+                    fields.push(("cacheScope".into(), Json::Str("public".into())));
+                }
+            }
+            result(id, list)
+        }
+        "tools/call" => match call_tool(&params) {
+            Ok(mut value) => {
+                if modern {
+                    if let Json::Obj(fields) = &mut value {
+                        fields.push(("resultType".into(), Json::Str("complete".into())));
+                    }
+                }
+                result(id, value)
+            }
+            Err(message) => error(id, -32602, &message),
+        },
         _ => error(id, -32601, &format!("method not found: {}", method)),
     })
 }
@@ -260,7 +334,7 @@ pub fn serve() -> i32 {
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
-        let line = line.trim();
+        let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             continue;
         }

@@ -17,9 +17,9 @@ inputs:
     required: false
     default: ""
   version:
-    description: "pipefit release version to download (without leading v)."
+    description: "pipefit release version to download (with or without leading v). Empty = follow the action tag."
     required: false
-    default: "0.2.0"
+    default: ""
   badge-path:
     description: "Also write an SVG score badge to this path (single command only)."
     required: false
@@ -47,14 +47,28 @@ runs:
       shell: bash
       env:
         PIPEFIT_VERSION: ${{ inputs.version }}
+        PIPEFIT_ACTION_REF: ${{ github.action_ref }}
       run: |
         set -euo pipefail
+        ver="${PIPEFIT_VERSION}"
+        if [ -z "${ver}" ]; then
+          case "${PIPEFIT_ACTION_REF}" in
+            v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
+            *) ver="v0.2.1" ;;
+          esac
+        fi
+        ver="${ver#v}"
+        case "${ver}" in
+          *[!0-9.]*) echo "::error::invalid version '${ver}'"; exit 2 ;;
+        esac
+        PIPEFIT_VERSION="${ver}"
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
           Linux-X64)   target="x86_64-unknown-linux-gnu";  ext="tar.gz" ;;
           Linux-ARM64) target="aarch64-unknown-linux-gnu"; ext="tar.gz" ;;
           macOS-ARM64) target="aarch64-apple-darwin";      ext="tar.gz" ;;
           macOS-X64)   target="x86_64-apple-darwin";       ext="tar.gz" ;;
           Windows-X64) target="x86_64-pc-windows-msvc";    ext="zip" ;;
+          Windows-ARM64) echo "::warning::no native Windows ARM64 build; using x86_64 under emulation"; target="x86_64-pc-windows-msvc"; ext="zip" ;;
           *) echo "::error::unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
         esac
         base="https://github.com/xiaoyuzhou21/pipefit/releases/download/v${PIPEFIT_VERSION}"

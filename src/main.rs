@@ -58,6 +58,7 @@ Commands:
 Options:
   --json              Machine-readable JSON report on stdout
   --fail-under <n>    CI gate: exit 1 if any score is below n
+  --file <list>       Read targets from a file, one per line (# comments)
   --baseline <file>   Compare against a previous --json report (diff)
   --fail-on-regression  With --baseline: exit 1 if the score dropped
   --fix               Print copy-pasteable fix snippets for lost points
@@ -117,13 +118,14 @@ fn report_json(report: &Report) -> String {
     ));
     for (i, c) in report.checks.iter().enumerate() {
         s.push_str(&format!(
-            "    {{\"id\": \"{}\", \"name\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
+            "    {{\"id\": \"{}\", \"name\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"fix\": \"{}\", \"fix_en\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
             c.id,
             json_escape(c.name),
             c.score,
             c.max,
             c.status.as_str(),
             json_escape(&sanitize(&c.detail)),
+            json_escape(c.fix),
             json_escape(c.fix),
             json_escape(c.fix_zh),
             json_escape(c.snippet),
@@ -218,8 +220,11 @@ fn badge_endpoint_json(report: &Report) -> String {
         40..=59 => "orange",
         _ => "red",
     };
+    if report.spawn_error.is_some() {
+        return "{\"schemaVersion\":1,\"label\":\"agent-friendly\",\"message\":\"error\",\"color\":\"red\",\"isError\":true,\"cacheSeconds\":300}\n".to_string();
+    }
     format!(
-        "{{\"schemaVersion\":1,\"label\":\"agent-friendly\",\"message\":\"{}/100 {}\",\"color\":\"{}\"}}\n",
+        "{{\"schemaVersion\":1,\"label\":\"agent-friendly\",\"message\":\"{}/100 {}\",\"color\":\"{}\",\"cacheSeconds\":3600}}\n",
         report.score, report.grade, color
     )
 }
@@ -267,6 +272,7 @@ fn badge_svg(report: &Report) -> String {
 
 struct Opts {
     positional: Vec<String>,
+    files: Vec<PathBuf>,
     json: bool,
     fail_under: Option<u32>,
     badge: Option<PathBuf>,
@@ -283,6 +289,7 @@ struct Opts {
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut opts = Opts {
         positional: Vec::new(),
+        files: Vec::new(),
         json: false,
         fail_under: None,
         badge: None,
@@ -296,8 +303,20 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         quiet: false,
     };
     let mut i = 0;
+    let mut positional_only = false;
     while i < args.len() {
+        if positional_only {
+            opts.positional.push(args[i].clone());
+            i += 1;
+            continue;
+        }
         match args[i].as_str() {
+            "--" => positional_only = true,
+            "--file" => {
+                i += 1;
+                opts.files
+                    .push(PathBuf::from(args.get(i).ok_or("--file needs a file")?));
+            }
             "--json" => opts.json = true,
             "--fix" => opts.fix = true,
             "--fail-on-regression" => opts.fail_on_regression = true,
@@ -331,7 +350,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 i += 1;
                 match args.get(i).map(|s| s.as_str()) {
                     Some("en") => opts.lang = Lang::En,
-                    Some("zh") => opts.lang = Lang::Zh,
+                    Some("zh") | Some("zh-CN") => opts.lang = Lang::Zh,
                     _ => return Err("--lang must be en or zh".to_string()),
                 }
             }
@@ -440,18 +459,54 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         Ok(o) => o,
         Err(e) => return usage_error(&e),
     };
-    if opts.positional.is_empty() {
+    // Resolve target list: positional + --file lines, deduped.
+    let mut targets: Vec<String> = Vec::new();
+    for t in &opts.positional {
+        if !targets.contains(t) {
+            targets.push(t.clone());
+        }
+    }
+    for file in &opts.files {
+        let text = if file.as_os_str() == "-" {
+            use std::io::Read;
+            let mut buf = String::new();
+            if std::io::stdin().read_to_string(&mut buf).is_err() {
+                return usage_error("cannot read target list from stdin");
+            }
+            buf
+        } else {
+            match std::fs::read_to_string(file) {
+                Ok(t) => t,
+                Err(e) => {
+                    return usage_error(&format!("cannot read --file {}: {}", file.display(), e))
+                }
+            }
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !targets.iter().any(|t| t == line) {
+                targets.push(line.to_string());
+            }
+        }
+    }
+    if targets.is_empty() {
         return usage_error("probe needs a command, e.g. `pipefit probe git`");
     }
-    if badge_only && opts.positional.len() > 1 {
+    if badge_only && targets.len() > 1 {
         return usage_error("badge takes exactly one command");
     }
-    let reports: Vec<Report> = opts.positional.iter().map(|t| probe_cli(t)).collect();
+    let reports: Vec<Report> = targets.iter().map(|t| probe_cli(t)).collect();
 
     if badge_only {
         let report = &reports[0];
-        let target = &opts.positional[0];
+        let target = &targets[0];
         if let Some(err) = &report.spawn_error {
+            if let Some(path) = &opts.endpoint {
+                let _ = std::fs::write(path, badge_endpoint_json(report));
+            }
             eprintln!("error: cannot run `{}`: {}", target, err);
             return ExitCode::from(2);
         }
