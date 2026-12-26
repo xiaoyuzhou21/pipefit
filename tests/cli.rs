@@ -47,6 +47,8 @@ fn self_probe_scores_high() {
     );
 }
 
+// Fixtures are POSIX shell scripts; they cannot execute on Windows.
+#[cfg(not(windows))]
 #[test]
 fn bad_fixture_is_caught_and_good_fixture_passes() {
     for (name, expect_high) in [("bad-cli.sh", false), ("good-cli.sh", true)] {
@@ -120,6 +122,7 @@ fn skill_pack_verify_roundtrip() {
     let _ = std::fs::remove_file(&out_zip);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hanging_cli_times_out_instead_of_hanging_pipefit() {
     // Shell script whose child (sleep) inherits the pipes: killing only
