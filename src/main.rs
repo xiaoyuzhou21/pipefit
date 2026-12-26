@@ -284,6 +284,28 @@ struct Opts {
     lang: Lang,
     ruleset_v1: bool,
     quiet: bool,
+    help: bool,
+}
+
+/// Value for an option given either inline (`--lang=zh`) or as the
+/// next argument (`--lang zh`). An empty inline value is a usage
+/// error, not an empty filename.
+fn take_value(
+    args: &[String],
+    i: &mut usize,
+    inline: Option<&str>,
+    flag: &str,
+) -> Result<String, String> {
+    match inline {
+        Some("") => Err(format!("{} needs a value", flag)),
+        Some(v) => Ok(v.to_string()),
+        None => {
+            *i += 1;
+            args.get(*i)
+                .cloned()
+                .ok_or_else(|| format!("{} needs a value", flag))
+        }
+    }
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
@@ -301,6 +323,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         lang: Lang::En,
         ruleset_v1: false,
         quiet: false,
+        help: false,
     };
     let mut i = 0;
     let mut positional_only = false;
@@ -310,22 +333,53 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             i += 1;
             continue;
         }
-        match args[i].as_str() {
-            "--" => positional_only = true,
-            "--file" => {
-                i += 1;
-                opts.files
-                    .push(PathBuf::from(args.get(i).ok_or("--file needs a file")?));
+        // Agents and CI scripts write both `--flag value` and
+        // `--flag=value`; accept both for every value option.
+        let (name, inline) = match args[i].split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n, Some(v)),
+            _ => (args[i].as_str(), None),
+        };
+        // Boolean switches take no value: `--json=true` is a usage
+        // error with a pointer, never silently ignored.
+        let no_value = |flag: &str| -> Result<(), String> {
+            match inline {
+                Some(_) => Err(format!("{} does not take a value", flag)),
+                None => Ok(()),
             }
-            "--json" => opts.json = true,
-            "--fix" => opts.fix = true,
-            "--fail-on-regression" => opts.fail_on_regression = true,
-            "--quiet" => opts.quiet = true,
-            "--verbose" => opts.quiet = false,
-            "--no-color" => {}
+        };
+        match name {
+            "--" => positional_only = true,
+            "-h" | "--help" => {
+                no_value("--help")?;
+                opts.help = true;
+            }
+            "--file" => {
+                let v = take_value(args, &mut i, inline, "--file")?;
+                opts.files.push(PathBuf::from(v));
+            }
+            "--json" => {
+                no_value("--json")?;
+                opts.json = true;
+            }
+            "--fix" => {
+                no_value("--fix")?;
+                opts.fix = true;
+            }
+            "--fail-on-regression" => {
+                no_value("--fail-on-regression")?;
+                opts.fail_on_regression = true;
+            }
+            "--quiet" => {
+                no_value("--quiet")?;
+                opts.quiet = true;
+            }
+            "--verbose" => {
+                no_value("--verbose")?;
+                opts.quiet = false;
+            }
+            "--no-color" => no_value("--no-color")?,
             "--fail-under" => {
-                i += 1;
-                let v = args.get(i).ok_or("--fail-under needs a value")?;
+                let v = take_value(args, &mut i, inline, "--fail-under")?;
                 opts.fail_under = Some(
                     v.parse::<u32>()
                         .map_err(|_| format!("--fail-under must be 0-100, got `{}`", v))?,
@@ -335,36 +389,36 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--badge" => {
-                i += 1;
-                opts.badge = Some(PathBuf::from(args.get(i).ok_or("--badge needs a file")?));
+                let v = take_value(args, &mut i, inline, "--badge")?;
+                opts.badge = Some(PathBuf::from(v));
             }
             "--endpoint" => {
-                i += 1;
-                opts.endpoint = Some(PathBuf::from(args.get(i).ok_or("--endpoint needs a file")?));
+                let v = take_value(args, &mut i, inline, "--endpoint")?;
+                opts.endpoint = Some(PathBuf::from(v));
             }
             "--baseline" => {
-                i += 1;
-                opts.baseline = Some(PathBuf::from(args.get(i).ok_or("--baseline needs a file")?));
+                let v = take_value(args, &mut i, inline, "--baseline")?;
+                opts.baseline = Some(PathBuf::from(v));
             }
             "--lang" => {
-                i += 1;
-                match args.get(i).map(|s| s.as_str()) {
-                    Some("en") => opts.lang = Lang::En,
-                    Some("zh") | Some("zh-CN") => opts.lang = Lang::Zh,
+                let v = take_value(args, &mut i, inline, "--lang")?;
+                match v.as_str() {
+                    "en" => opts.lang = Lang::En,
+                    "zh" | "zh-CN" => opts.lang = Lang::Zh,
                     _ => return Err("--lang must be en or zh".to_string()),
                 }
             }
             "--ruleset" => {
-                i += 1;
-                match args.get(i).map(|s| s.as_str()) {
-                    Some("v2") | Some("2") => opts.ruleset_v1 = false,
-                    Some("v1") | Some("1") => opts.ruleset_v1 = true,
+                let v = take_value(args, &mut i, inline, "--ruleset")?;
+                match v.as_str() {
+                    "v2" | "2" => opts.ruleset_v1 = false,
+                    "v1" | "1" => opts.ruleset_v1 = true,
                     _ => return Err("--ruleset must be v1 or v2".to_string()),
                 }
             }
             "--out" | "-o" => {
-                i += 1;
-                opts.out = Some(PathBuf::from(args.get(i).ok_or("--out needs a file")?));
+                let v = take_value(args, &mut i, inline, "--out")?;
+                opts.out = Some(PathBuf::from(v));
             }
             other if other.starts_with("--") => {
                 return Err(format!("unknown flag `{}`. Try --help.", other));
@@ -459,6 +513,10 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         Ok(o) => o,
         Err(e) => return usage_error(&e),
     };
+    if opts.help {
+        out!("{}", HELP);
+        return ExitCode::SUCCESS;
+    }
     // Resolve target list: positional + --file lines, deduped.
     let mut targets: Vec<String> = Vec::new();
     for t in &opts.positional {
@@ -742,13 +800,35 @@ fn cmd_skill(args: &[String]) -> ExitCode {
     let Some(sub) = args.first() else {
         return usage_error("skill needs a subcommand: validate | pack | verify");
     };
+    if matches!(sub.as_str(), "-h" | "--help" | "help") {
+        out!("{}", HELP);
+        return ExitCode::SUCCESS;
+    }
+    if !matches!(sub.as_str(), "validate" | "pack" | "verify") {
+        return usage_error(&format!(
+            "unknown skill subcommand `{}` (validate | pack | verify)",
+            sub
+        ));
+    }
     let opts = match parse_opts(&args[1..]) {
         Ok(o) => o,
         Err(e) => return usage_error(&e),
     };
+    if opts.help {
+        out!("{}", HELP);
+        return ExitCode::SUCCESS;
+    }
     let Some(target) = opts.positional.first() else {
         return usage_error(&format!("skill {} needs a path", sub));
     };
+    // Never silently ignore an extra path: an agent that passed two
+    // dirs must learn only one would have been checked.
+    if let Some(extra) = opts.positional.get(1) {
+        return usage_error(&format!(
+            "skill {} takes exactly one path, got extra `{}`",
+            sub, extra
+        ));
+    }
     match sub.as_str() {
         "validate" => {
             let dir = Path::new(target);

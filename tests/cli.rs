@@ -288,3 +288,55 @@ fn ruleset_v1_flag() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("ruleset v1"));
 }
+
+#[test]
+fn equals_form_options_and_subcommand_help() {
+    // `--flag=value` is how agents and CI scripts commonly write it.
+    let out = pipefit()
+        .args(["probe", "ls", "--fail-under=10", "--lang=zh", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("体检"));
+    // Empty inline value and a value on a boolean switch are usage
+    // errors, never silently ignored.
+    for args in [
+        vec!["probe", "ls", "--fail-under="],
+        vec!["probe", "ls", "--json=true"],
+        vec!["probe", "ls", "--lang="],
+    ] {
+        let out = pipefit().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{:?}", args);
+    }
+    // Subcommand help exits 0 on stdout instead of "unknown flag".
+    for args in [
+        vec!["probe", "--help"],
+        vec!["badge", "-h"],
+        vec!["skill", "--help"],
+        vec!["skill", "validate", "--help"],
+    ] {
+        let out = pipefit().args(&args).output().unwrap();
+        assert!(out.status.success(), "{:?}", args);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Usage:"));
+    }
+}
+
+#[test]
+fn skill_rejects_extra_path_and_unknown_subcommand() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let sample = root.join("examples/sample-skill");
+    let out = pipefit()
+        .args(["skill", "validate", sample.to_str().unwrap(), "extra-junk"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("exactly one path"));
+    // Unknown subcommand is named as such even without a path.
+    let out = pipefit().args(["skill", "bogus"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown skill subcommand"));
+}

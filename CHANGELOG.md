@@ -17,6 +17,22 @@ version.
   Linux x86_64 / arm64, macOS arm64 / x86_64, and Windows x86_64
   (assets backfilled for the existing v0.1.0 tag; no code change).
 
+## [0.2.2] - 2026-12-26
+
+### Fixed
+
+- Argument parsing: every value option now accepts `--flag=value`
+  alongside `--flag value` (previously `--fail-under=80` was an
+  "unknown flag" usage error). Empty inline values (`--lang=`) and
+  values on boolean switches (`--json=true`) are usage errors with
+  a pointer, never silently ignored.
+- `probe`/`badge`/`skill` subcommands accept `-h`/`--help` and print
+  help to stdout with exit 0 instead of erroring on their own help
+  flag.
+- `skill validate|pack|verify` reject extra paths instead of
+  silently checking only the first; an unknown skill subcommand is
+  reported as such even when no path follows it.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed / hardened (expert cross-review)
@@ -125,7 +141,8 @@ First public release. Is your CLI agent-friendly? Find out in 10 seconds.
   pipefit still returns within its bounded timeout, but the detached
   process may keep running. See the Safety section of the README.
 
-[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/xiaoyuzhou21/pipefit/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.2
 [0.2.1]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.1
 [0.2.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.0
 [0.1.0]: https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.1.0

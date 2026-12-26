@@ -35,7 +35,7 @@ automation-facing surface visible, measurable, and easy to improve.
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.1 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.1),
+[v0.2.2 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.2),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -43,11 +43,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.1-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.1-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.1-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.1-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.1-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.2-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.2-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.2-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.2-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.2-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -187,12 +187,17 @@ below the threshold, so regressions fail the build:
 pipefit probe ./target/release/my-tool --fail-under 80
 ```
 
+Every value option also accepts the `--flag=value` form
+(`--fail-under=80`, `--lang=zh`, …); boolean switches reject a value
+(`--json=true` is a usage error), and extra arguments are never
+silently ignored.
+
 Or use the GitHub Action — it downloads and SHA-256-verifies the
 prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.1
+- uses: xiaoyuzhou21/pipefit@v0.2.2
   with:
     command: ./target/release/my-tool
     fail-under: "80"
