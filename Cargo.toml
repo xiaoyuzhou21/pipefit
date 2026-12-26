@@ -1,0 +1,24 @@
+[package]
+name = "pipefit"
+version = "0.1.0"
+edition = "2021"
+description = "Is your CLI agent-friendly? Find out in 10 seconds. Probe any CLI for agent-friendliness and validate/pack agent skills deterministically."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/xiaoyuzhou21/pipefit"
+keywords = ["cli", "agent", "lint", "skill"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "pipefit"
+path = "src/main.rs"
+
+# Zero external dependencies on purpose: small binary, tiny supply-chain surface.
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,44 @@
+---
+name: pipefit
+description: Check whether a CLI is agent-friendly and validate/pack agent skill folders. Use when the user asks to audit a CLI for agent or CI use, add a CI quality gate for a CLI, generate a score badge, or validate, pack, or verify a skill folder before sharing it.
+---
+
+# pipefit
+
+`pipefit` probes a CLI the way an agent experiences it (no TTY, stdin
+closed, piped output) and scores it 0-100 with concrete fixes. It also
+validates and deterministically packs agent skill folders.
+
+## Probe a CLI
+
+```sh
+pipefit probe <command>            # human-readable report
+pipefit probe <command> --json     # machine-readable; parse .score / .checks[]
+pipefit probe <command> --fail-under 80   # CI gate: exit 1 below threshold
+pipefit badge <command> --out badge.svg
+```
+
+- Only safe probes run: `--help`/`-h`, `--version`/`-V`, one invalid flag.
+  Each has a 3s timeout and capped output. Probing still executes the
+  target binary — only probe tools the user trusts.
+- Exit codes: 0 ok/gate passed, 1 check or gate failed, 2 usage error.
+- A low score means "designed for humans first", not "bad tool". Report
+  the per-check `fix` fields; do not disparage the tool or its author.
+- Do not publish scores for tools whose maintainers did not opt in.
+
+## Validate / pack / verify a skill folder
+
+```sh
+pipefit skill validate <dir> [--json]
+pipefit skill pack <dir> --out <name>.zip   # deterministic, embedded SHA-256 manifest
+pipefit skill verify <name>.zip
+```
+
+- `validate` checks SKILL.md frontmatter (`name`, `description`),
+  referenced files exist, and scans for dangerous instructions
+  (e.g. pipe-to-shell, recursive delete). Findings are a lint, not a
+  safety proof: "no findings" means no known patterns matched.
+- `pack` refuses folders with validation errors. Same input produces a
+  byte-identical ZIP; it prints the archive SHA-256.
+- `verify` re-checks CRCs and manifest hashes and rejects
+  path-traversal entries. Hash match proves integrity, not trust.

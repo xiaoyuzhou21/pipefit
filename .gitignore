@@ -1,0 +1,40 @@
+# --- Rust build artifacts ---
+/target/
+**/*.rs.bk
+# MSVC debug info emitted next to the binary
+*.pdb
+
+# NOTE: Cargo.lock is intentionally NOT ignored. pipefit is a binary crate,
+# so the lockfile is committed for reproducible builds (and CI cache keys).
+
+# --- Locally built / downloaded release artifacts ---
+/dist/
+*.tar.gz
+*.zip
+*.sha256
+SHA256SUMS.txt
+/pipefit
+/pipefit.exe
+
+# --- Editors / IDEs ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# --- Operating systems ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- Local environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Logs and scratch ---
+*.log

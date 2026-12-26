@@ -1,0 +1,168 @@
+name: Release
+
+# Cut a release by pushing a version tag, e.g. `git tag v0.1.0 && git push origin v0.1.0`.
+# The tag must match the version in Cargo.toml (checked by the verify job below).
+"on":
+  push:
+    tags: ["v*"]
+
+# Default to read-only; only the publish job gets write access.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN_NAME: pipefit
+
+jobs:
+  verify:
+    name: Verify tag matches Cargo.toml version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare tag with package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          # First `version = "..."` inside the [package] section.
+          version="$(awk '
+            /^\[package\]/ { in_package = 1; next }
+            /^\[/          { in_package = 0 }
+            in_package && /^version[[:space:]]*=/ {
+              sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+            }' Cargo.toml)"
+          echo "tag version:     ${tag}"
+          echo "Cargo.toml:      ${version}"
+          if [ -z "${version}" ] || [ "${tag}" != "${version}" ]; then
+            echo "::error::Tag v${tag} does not match Cargo.toml version ${version:-<not found>}. Bump Cargo.toml (and CHANGELOG) or retag."
+            exit 1
+          fi
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.1.0 ships a Linux x86_64 prebuilt binary only (see README);
+        # other platforms build from source. Expand this matrix only
+        # together with the README/CHANGELOG platform claims.
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable, ${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-${{ matrix.target }}-
+            ${{ runner.os }}-cargo-
+
+      # profile.release already sets strip = true; the explicit strip step
+      # below is belt-and-braces for the Unix binaries.
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          stage="${BIN_NAME}-v${version}-${{ matrix.target }}"
+          mkdir -p "dist/${stage}"
+
+          bin="target/${{ matrix.target }}/release/${BIN_NAME}"
+          # profile.release already strips at link time; don't fail the
+          # release if the host strip chokes on a cross-compiled binary.
+          strip "${bin}" || echo "::warning::strip failed for ${bin}; relying on profile.release strip"
+          cp "${bin}" "dist/${stage}/"
+          # Ship the license and readme alongside the binary when present.
+          for f in LICENSE README.md; do
+            [ -f "${f}" ] && cp "${f}" "dist/${stage}/" || true
+          done
+
+          tar -czf "dist/${stage}.tar.gz" -C dist "${stage}"
+          echo "ARCHIVE=${stage}.tar.gz" >> "${GITHUB_ENV}"
+          ls -la dist
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $stage = "$env:BIN_NAME-v$version-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force "dist/$stage" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/$env:BIN_NAME.exe" "dist/$stage/"
+          foreach ($f in 'LICENSE', 'README.md') {
+            if (Test-Path $f) { Copy-Item $f "dist/$stage/" }
+          }
+          Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip"
+          "ARCHIVE=$stage.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem dist
+
+      - name: Upload archive as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: dist/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    # The only job allowed to write: creating the release and uploading assets.
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -la
+          # One checksum file covering every archive, verifiable with
+          # `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c` on macOS).
+          sha256sum pipefit-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" > /dev/null 2>&1; then
+            # Re-run of an existing release: refresh the assets in place.
+            gh release upload "${tag}" dist/* --clobber
+          else
+            gh release create "${tag}" dist/* \
+              --title "${tag}" \
+              --generate-notes \
+              --verify-tag
+          fi
