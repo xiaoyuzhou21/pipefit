@@ -338,13 +338,21 @@ pub fn sanitize(s: &str) -> String {
     out
 }
 
-/// First `x.y.z` (digits.digits.digits) in the text, if any.
+/// First `x.y.z` (digits.digits.digits) in the text, if any. The
+/// match must be a whole dotted token: a four-part sequence such as
+/// an IPv4 address (`192.168.1.1`) or a `1.2.3.4` build stamp is not
+/// a semver, so a candidate preceded by a digit/dot or followed by
+/// `.` + digit is rejected instead of returning its first three
+/// parts. (A calver-shaped `2026.12.27` still counts — it is
+/// indistinguishable from a real version, and tools do ship it.)
 pub fn find_semver(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i].is_ascii_digit() {
             let start = i;
+            let preceded =
+                start > 0 && (bytes[start - 1].is_ascii_digit() || bytes[start - 1] == b'.');
             let mut parts = 0;
             let mut j = i;
             loop {
@@ -357,7 +365,12 @@ pub fn find_semver(text: &str) -> Option<String> {
                 }
                 parts += 1;
                 if parts == 3 {
-                    return Some(text[start..j].to_string());
+                    let followed_by_part =
+                        j + 1 < bytes.len() && bytes[j] == b'.' && bytes[j + 1].is_ascii_digit();
+                    if !preceded && !followed_by_part {
+                        return Some(text[start..j].to_string());
+                    }
+                    break;
                 }
                 if j < bytes.len() && bytes[j] == b'.' {
                     j += 1;
@@ -365,7 +378,7 @@ pub fn find_semver(text: &str) -> Option<String> {
                     break;
                 }
             }
-            i = j.max(start + 1);
+            i = start + 1;
         } else {
             i += 1;
         }
@@ -1326,6 +1339,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn semver_must_be_a_whole_dotted_token() {
+        assert_eq!(find_semver("my-tool 1.2.3").as_deref(), Some("1.2.3"));
+        assert_eq!(find_semver("v0.2.10 (stable)").as_deref(), Some("0.2.10"));
+        assert_eq!(find_semver("1.2.3-beta.1").as_deref(), Some("1.2.3"));
+        // Four-part sequences used to return their first three parts,
+        // so a --version printing only an IP / build stamp scored
+        // the parseable-version points.
+        assert_eq!(find_semver("listening on 192.168.1.1"), None);
+        assert_eq!(find_semver("build 1.2.3.4"), None);
+        assert_eq!(
+            find_semver("host 10.0.0.1, version 2.0.1").as_deref(),
+            Some("2.0.1")
+        );
+        assert_eq!(find_semver("no version here"), None);
+    }
     #[test]
     fn grades() {
         assert_eq!(grade(100), "A");

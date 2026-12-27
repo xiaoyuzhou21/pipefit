@@ -1,6 +1,6 @@
 [package]
 name = "pipefit"
-version = "0.2.10"
+version = "0.2.11"
 edition = "2021"
 description = "Is your CLI agent-friendly? Find out in 10 seconds. Probe any CLI for agent-friendliness and validate/pack agent skills deterministically."
 license = "MIT"

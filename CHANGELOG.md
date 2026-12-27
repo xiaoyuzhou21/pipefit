@@ -11,6 +11,20 @@ version.
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-27
+
+### Fixed
+
+- The version check's semver scan returned the first three parts of
+  any dotted sequence, so a `--version` printing only an IPv4
+  address (`192.168.1.1`) or a four-part build stamp (`1.2.3.4`)
+  scored the parseable-version points as `192.168.1` / `1.2.3`. A
+  candidate now has to be a whole dotted token — not preceded by a
+  digit/dot and not followed by `.` + digit. Scores for tools whose
+  only dotted number is four-part will drop by the 2 semver points
+  (the digit still earns its 1) — that is the check working as
+  documented, not a rubric change.
+
 ## [0.2.10] - 2026-12-27
 
 ### Fixed
