@@ -373,6 +373,9 @@ probes its own sibling tools with the same rubric — no special casing.
   and an acceptance report out.
 - [sendvet](https://github.com/xiaoyuzhou21/sendvet) — vet an Office file
   (docx/xlsx/pptx) for hidden content before you send it.
+- [allowvet](https://github.com/xiaoyuzhou21/allowvet) — cross-agent
+  allowlist audit: simulate 24 dangerous commands against Claude Code /
+  Codex / Cursor permission rules and score the blast radius.
 
 An agent skill for driving pipefit ships in
 [skills/pipefit/SKILL.md](skills/pipefit/SKILL.md).

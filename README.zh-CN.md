@@ -341,6 +341,9 @@ pipefit 用同一套规则体检自家兄弟项目，不搞特殊照顾。
   生成器：JSON 进，单流形 STL 底盒+上盖与验收报告出。
 - [sendvet](https://github.com/xiaoyuzhou21/sendvet)——发送 Office 文件
   （docx/xlsx/pptx）前，先查里面藏着什么。
+- [allowvet](https://github.com/xiaoyuzhou21/allowvet)——跨 agent 放行
+  规则审计：24 条危险动作语料模拟 Claude Code / Codex / Cursor 三家
+  权限规则，判定差异与爆炸半径一并算清。
 
 给 agent 用的 pipefit Skill 在
 [skills/pipefit/SKILL.md](skills/pipefit/SKILL.md)。
