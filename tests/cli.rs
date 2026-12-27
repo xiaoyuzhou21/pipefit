@@ -643,3 +643,53 @@ fn osc_hyperlinks_in_piped_help_fail_no_ansi() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn lookalike_flags_do_not_earn_structured_or_noninteractive_points() {
+    // `--jsonpath` is not `--json`, `--batch-size` is not `--batch`
+    // and `--yesterday` is not `--yes`: substring matching used to
+    // award this CLI full structured-output (12/12) and
+    // noninteractive-switch (5/5) points for flags it does not have.
+    let dir = std::env::temp_dir().join(format!("pipefit-lookalike-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("lookalike.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'Usage: demo [OPTIONS] <file>\\nOptions:\\n  --jsonpath <expr>  query JSON documents\\n  --batch-size <n>  rows per batch\\n  --yesterday  show yesterday\\nExamples:\\n  demo data.json\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'demo 1.2.3'; exit 0; fi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let check = |id: &str| {
+        text.lines()
+            .find(|l| l.contains(&format!("\"id\": \"{}\"", id)))
+            .unwrap_or_else(|| panic!("{} check in json: {}", id, text))
+            .to_string()
+    };
+    // Mentions JSON, so partial credit — but not the full 12.
+    assert!(
+        check("structured-output").contains("\"score\": 6"),
+        "lookalike --jsonpath must not earn full structured points: {}",
+        check("structured-output")
+    );
+    assert!(
+        check("noninteractive-switch").contains("\"score\": 0"),
+        "lookalike --batch-size/--yesterday must not earn noninteractive points: {}",
+        check("noninteractive-switch")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

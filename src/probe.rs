@@ -373,18 +373,64 @@ pub fn find_semver(text: &str) -> Option<String> {
     None
 }
 
+/// True when `flag` appears in `text` as a whole flag token, not as
+/// the prefix of a longer flag name: `--jsonpath` is not `--json`,
+/// `--batch-size` is not `--batch`, and `--yesterday` is not
+/// `--yes`. A substring check used to award full structured-output
+/// and noninteractive points for exactly those lookalikes. The
+/// character after the flag must not continue a flag name
+/// (alphanumeric, `-`, `_`); `=`, whitespace, brackets and
+/// punctuation all end the token, so `--json`, `[--json]` and
+/// `--color=never` still count. The character before must not be
+/// part of a longer name either (`---json` is a different token).
+pub fn flag_token_in(text: &str, flag: &str) -> bool {
+    let name_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    text.match_indices(flag).any(|(at, _)| {
+        let before_ok = text[..at].chars().next_back().is_none_or(|c| !name_char(c));
+        let after_ok = text[at + flag.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !name_char(c));
+        before_ok && after_ok
+    })
+}
+
+/// A help line that denies a capability ("does not support --yes",
+/// "no --json output") must not count as advertising it.
+fn line_is_negation(line: &str) -> bool {
+    line.contains("not support")
+        || line.contains("does not")
+        || line.contains("no longer")
+        || line.contains("unsupported")
+        || line.contains("not available")
+}
+
 /// True when one of `flags` appears on an option line of the
 /// (lowercased) help text — a line whose first non-space char is '-'
-/// — and that line is not a negation ("does not support --yes").
+/// — as a whole flag token, and that line is not a negation.
 /// Prose mentions don't count as advertising a switch.
 pub fn option_line_has(help_lower: &str, flags: &[&str]) -> bool {
     help_lower.lines().any(|line| {
         let t = line.trim_start();
-        t.starts_with('-')
-            && !t.contains("not support")
-            && !t.contains("does not")
-            && !t.contains("no longer")
-            && flags.iter().any(|f| t.contains(f))
+        t.starts_with('-') && !line_is_negation(t) && flags.iter().any(|f| flag_token_in(t, f))
+    })
+}
+
+/// The structured-output flag the (lowercased) help advertises, if
+/// any: `--json`, or its streaming equivalents `--jsonl`/`--ndjson`
+/// (which used to pass only by containing `--json` as a substring).
+/// Unlike the option-line checks this scans every line, because
+/// tools often advertise `--json` in usage/examples rather than an
+/// options list — but negated lines and lookalikes such as
+/// `--jsonpath`/`--json-schema` do not count.
+pub fn advertised_json_flag(help_lower: &str) -> Option<&'static str> {
+    ["--json", "--jsonl", "--ndjson"].into_iter().find(|flag| {
+        help_lower.lines().any(|line| {
+            flag_token_in(line, flag)
+                && !line_is_negation(line)
+                && !line.contains(&format!("no {}", flag))
+                && !line.contains(&format!("without {}", flag))
+        })
     })
 }
 
@@ -483,8 +529,9 @@ pub fn probe_cli(target: &str) -> Report {
     let has_examples = help_lower.contains("example");
     let version_ok = version.succeeded() && contains_digit(&version_text);
     let semver = find_semver(&version_text);
-    let advertises_json = help_lower.contains("--json");
-    let mentions_structured = help_lower.contains("json") || help_lower.contains("--output");
+    let json_flag = advertised_json_flag(&help_lower);
+    let advertises_json = json_flag.is_some();
+    let mentions_structured = help_lower.contains("json") || flag_token_in(&help_lower, "--output");
     let invalid_rejected = !invalid.timed_out
         && invalid.spawn_error.is_none()
         && matches!(invalid.exit_code, Some(c) if c != 0);
@@ -668,8 +715,8 @@ Examples:
         "Structured output is offered (--json or equivalent, per --help)",
         12,
         if advertises_json { 12 } else if mentions_structured { 6 } else { 0 },
-        if advertises_json {
-            "--help advertises --json".to_string()
+        if let Some(flag) = json_flag {
+            format!("--help advertises {}", flag)
         } else if mentions_structured {
             "--help mentions structured output but no --json flag".to_string()
         } else {
@@ -1054,6 +1101,66 @@ mod tests {
         assert!(!has_ansi(b"plain text\n"));
         assert!(!has_ansi(b"trailing esc\x1b"));
     }
+    #[test]
+    fn flag_tokens_are_not_prefixes_of_longer_flags() {
+        // Lookalikes that used to earn full points by substring.
+        assert!(!flag_token_in("--jsonpath <expr>", "--json"));
+        assert!(!flag_token_in("--batch-size <n>", "--batch"));
+        assert!(!flag_token_in("--yesterday", "--yes"));
+        assert!(!flag_token_in("--forceful", "--force"));
+        assert!(!flag_token_in("---json", "--json"));
+        assert!(!flag_token_in("--json_output", "--json"));
+        // Real tokens in their usual help-text surroundings.
+        assert!(flag_token_in("--json", "--json"));
+        assert!(flag_token_in("  --json   json output", "--json"));
+        assert!(flag_token_in("[--json]", "--json"));
+        assert!(flag_token_in("`--json`", "--json"));
+        assert!(flag_token_in("--color=never", "--color"));
+        assert!(flag_token_in("--color=never", "--color=never"));
+        assert!(!flag_token_in("--color=nevermore", "--color=never"));
+    }
+
+    #[test]
+    fn advertised_json_needs_a_real_token_not_a_lookalike() {
+        assert_eq!(
+            advertised_json_flag("options:\n  --jsonpath <expr>  query json\n"),
+            None
+        );
+        assert_eq!(
+            advertised_json_flag("this tool does not support --json output\n"),
+            None
+        );
+        assert_eq!(advertised_json_flag("no --json; plain text only\n"), None);
+        assert_eq!(
+            advertised_json_flag("usage: demo [--json] <file>\n"),
+            Some("--json")
+        );
+        // Streaming equivalents keep full credit on their own merit.
+        assert_eq!(
+            advertised_json_flag("  --jsonl   one json object per line\n"),
+            Some("--jsonl")
+        );
+        assert_eq!(
+            advertised_json_flag("  --ndjson  newline-delimited json\n"),
+            Some("--ndjson")
+        );
+        // A negated mention does not cancel a real advertisement.
+        assert_eq!(
+            advertised_json_flag("note: no --json for legacy mode\n  --json  json output\n"),
+            Some("--json")
+        );
+    }
+
+    #[test]
+    fn option_lines_reject_lookalike_flags() {
+        let help = "options:\n  --batch-size <n>  rows per batch\n  --yesterday  show yesterday\n";
+        assert!(!option_line_has(help, &["--batch", "--yes"]));
+        let help = "options:\n  --yes  skip confirmation prompts\n";
+        assert!(option_line_has(help, &["--yes"]));
+        let help = "options:\n  --yes  (unsupported on this platform)\n";
+        assert!(!option_line_has(help, &["--yes"]));
+    }
+
     #[test]
     fn grades() {
         assert_eq!(grade(100), "A");

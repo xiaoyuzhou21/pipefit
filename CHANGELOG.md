@@ -11,6 +11,25 @@ version.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-27
+
+### Fixed
+
+- Advertised-flag detection matched substrings, so lookalike flags
+  earned points for capabilities the tool does not have:
+  `--jsonpath` scored the full 12/12 `structured-output`,
+  `--batch-size` and `--yesterday` scored the full 5/5
+  `noninteractive-switch` (as `--batch`/`--yes`), and a help text
+  saying "does not support --json" also counted as advertising
+  it. Flags now have to appear as whole tokens on non-negated
+  lines, across every advertised-surface check. `--jsonl` and
+  `--ndjson` keep full structured-output credit on their own
+  merit instead of by containing `--json` as a substring. Scores
+  for tools whose only "structured output" was a lookalike flag
+  will drop (12 -> 6 partial for mentioning JSON; the v1 score
+  drops likewise) — that is the check working as documented, not
+  a rubric change.
+
 ## [0.2.7] - 2026-12-27
 
 ### Fixed
