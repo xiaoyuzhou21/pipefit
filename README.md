@@ -25,8 +25,8 @@ ships `pipefit skill`, a validator/packer for agent skill folders
 deterministically, and verified by hash before you share them.
 
 pipefit is a single binary with zero external dependencies — about
-594 KiB for the stripped Linux x86_64 release binary (v0.2.12 asset,
-608,680 bytes, measured 2026-12-27; local builds vary by toolchain).
+594 KiB for the stripped Linux x86_64 release binary (v0.2.13 asset,
+608,520 bytes, measured 2026-12-28; local builds vary by toolchain).
 
 A low score is not a verdict on a tool's quality. It means "designed for
 humans first" — which is a fine thing to be. pipefit just makes the
