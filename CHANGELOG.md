@@ -11,6 +11,25 @@ version.
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-28
+
+### Fixed
+
+- The prose signals behind three checks were bare substring scans,
+  so a `--help` that explicitly denies the capability earned the
+  points for the denial itself: "NO_COLOR is ignored" scored the
+  full 3/3 `color-control`, "exit codes are not documented"
+  scored the 3 documented-exit-codes points, and "there is no
+  confirmation flag" scored the full 5/5 `noninteractive-switch`
+  — 11 points for saying no. These mentions now go through the
+  same denial-aware matching as advertised flags; honest
+  statements ("NO_COLOR disables colored output", "exit codes:
+  0 ok, 2 usage error", "never prompts", "no confirmation
+  needed") keep their points, and a denied mention does not
+  cancel a real one elsewhere in the help. Scores for tools
+  whose only mention is a denial will drop — that is the checks
+  working as documented, not a rubric change.
+
 ## [0.2.13] - 2026-12-28
 
 ### Fixed

@@ -445,6 +445,9 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
         "do not have",
         "not support",
         "no support for",
+        "does not honor",
+        "do not honor",
+        "ignores",
         "unsupported",
         "not supported",
         "not available",
@@ -473,17 +476,33 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
         "no longer available",
         "is no longer supported",
         "is no longer available",
+        "ignored",
+        "is ignored",
+        "are ignored",
+        "not honored",
+        "is not honored",
+        "not documented",
+        "is not documented",
+        "are not documented",
+        "undocumented",
+        "is undocumented",
+        "are undocumented",
+        "is missing",
+        "are missing",
     ];
     if AFTER.iter().any(|p| starts_with_phrase(after, p)) {
         return true;
     }
     let mut words = after.splitn(2, char::is_whitespace);
     if let (Some(filler), Some(rest)) = (words.next(), words.next()) {
-        if matches!(filler, "flag" | "option" | "mode" | "output" | "format") {
+        if matches!(
+            filler,
+            "flag" | "option" | "mode" | "output" | "format" | "documentation"
+        ) {
             let rest = rest.trim_start();
             return AFTER
                 .iter()
-                .filter(|p| p.starts_with("is "))
+                .filter(|p| p.starts_with("is ") || p.starts_with("are "))
                 .any(|p| starts_with_phrase(rest, p));
         }
     }
@@ -563,6 +582,50 @@ pub fn mentions_structured_output(help_lower: &str) -> bool {
                 };
                 !occurrence_is_negated(line, start, &line[start..at + 4])
             })
+    })
+}
+
+/// True when one of `phrases` appears in the (lowercased) help
+/// without being denied — the prose-signal counterpart of
+/// `flag_advertised_in_line`. These signals used to be bare
+/// substring scans, so a help that explicitly denies the capability
+/// earned the points for the denial itself: "NO_COLOR is ignored"
+/// scored full color-control, "exit codes are not documented"
+/// scored the documented-exit-codes points, and "there is no
+/// confirmation flag" scored full noninteractive-switch. A denied
+/// mention does not cancel a real one elsewhere in the help.
+pub fn prose_signal(help_lower: &str, phrases: &[&str]) -> bool {
+    help_lower.lines().any(|line| {
+        phrases.iter().any(|phrase| {
+            line.match_indices(phrase).any(|(at, _)| {
+                // "exit codes are not documented": the denial
+                // attaches after the plural, so include a trailing
+                // plural `s` in the occurrence.
+                let mut end = at + phrase.len();
+                if line[end..].starts_with('s')
+                    && line[end + 1..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_ascii_alphanumeric())
+                {
+                    end += 1;
+                }
+                // "no confirmation flag/option" denies that the
+                // switch exists; "no confirmation needed/prompt"
+                // is the positive statement.
+                if *phrase == "no confirmation" {
+                    let next_word = line[end..]
+                        .trim_start()
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .next()
+                        .unwrap_or("");
+                    if matches!(next_word, "flag" | "option" | "switch" | "setting") {
+                        return false;
+                    }
+                }
+                !occurrence_is_negated(line, at, &line[at..end])
+            })
+        })
     })
 }
 
@@ -698,9 +761,8 @@ pub fn probe_cli(target: &str) -> Report {
     let invalid_rejected = !invalid.timed_out
         && invalid.spawn_error.is_none()
         && matches!(invalid.exit_code, Some(c) if c != 0);
-    let documents_exit_codes = help_lower.contains("exit code")
-        || help_lower.contains("exit status")
-        || help_lower.contains("return code");
+    let documents_exit_codes =
+        prose_signal(&help_lower, &["exit code", "exit status", "return code"]);
     let actionable = error_is_actionable(&invalid_lower);
     // Every probe, both streams: this used to enumerate streams by
     // hand and missed `version.stderr`, so a CLI printing a colored
@@ -1035,9 +1097,10 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
             "--noninteractive",
             "--batch",
         ],
-    ) || help_lower.contains("never prompts")
-        || help_lower.contains("does not prompt")
-        || help_lower.contains("no confirmation");
+    ) || prose_signal(
+        &help_lower,
+        &["never prompts", "does not prompt", "no confirmation"],
+    );
     let noninteractive_partial = option_line_has(&help_lower, &["--force", "--no-pager"]);
     push(
         "noninteractive-switch",
@@ -1067,7 +1130,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     let color_full = option_line_has(
         &help_lower,
         &["--no-color", "--color=never", "--color never"],
-    ) || help_lower.contains("no_color");
+    ) || prose_signal(&help_lower, &["no_color"]);
     let color_partial = option_line_has(&help_lower, &["--color", "--ansi"]);
     push(
         "color-control",
@@ -1406,6 +1469,74 @@ mod tests {
         ] {
             assert!(mentions_structured_output(help), "help: {:?}", help);
         }
+    }
+
+    #[test]
+    fn denied_prose_signals_earn_no_points() {
+        // The prose signals were bare substring scans, so the
+        // denial itself earned the points: full color-control for
+        // "NO_COLOR is ignored", the documented-exit-codes points
+        // for "exit codes are not documented", and full
+        // noninteractive-switch for "no confirmation flag".
+        for help in [
+            "environment:\n  no_color is ignored; colors always on\n",
+            "this tool ignores no_color\n",
+            "no_color is not honored\n",
+            "does not support no_color\n",
+        ] {
+            assert!(!prose_signal(help, &["no_color"]), "help: {:?}", help);
+        }
+        for help in [
+            "exit codes are not documented anywhere\n",
+            "exit codes: not documented\n",
+            "exit code documentation is missing\n",
+            "return codes undocumented\n",
+        ] {
+            assert!(
+                !prose_signal(help, &["exit code", "exit status", "return code"]),
+                "help: {:?}",
+                help
+            );
+        }
+        for help in [
+            "there is no confirmation flag; answer prompts interactively\n",
+            "no confirmation option is provided\n",
+        ] {
+            assert!(
+                !prose_signal(
+                    help,
+                    &["never prompts", "does not prompt", "no confirmation"]
+                ),
+                "help: {:?}",
+                help
+            );
+        }
+        // Honest statements keep the points, and a denied mention
+        // does not cancel a real one elsewhere in the help.
+        assert!(prose_signal(
+            "environment:\n  no_color   disable colored output\n",
+            &["no_color"]
+        ));
+        assert!(prose_signal(
+            "note: no_color is ignored in legacy mode\n  no_color   disable colors\n",
+            &["no_color"]
+        ));
+        assert!(prose_signal(
+            "exit codes:\n  0  ok\n  2  usage error\n",
+            &["exit code", "exit status", "return code"]
+        ));
+        assert!(prose_signal(
+            "read-only probing: never prompts for input\n",
+            &["never prompts", "does not prompt", "no confirmation"]
+        ));
+        assert!(prose_signal(
+            "runs unattended: no confirmation needed\n",
+            &["never prompts", "does not prompt", "no confirmation"]
+        ));
+        assert!(prose_signal(
+            "this tool does not prompt for confirmation\n",
+            &["never prompts", "does not prompt", "no confirmation"]
+        ));
     }
 
     #[test]

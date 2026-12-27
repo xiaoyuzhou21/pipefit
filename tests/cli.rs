@@ -831,3 +831,54 @@ fn denied_json_earns_no_structured_output_points() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn denied_prose_signals_earn_no_points() {
+    // The prose signals (NO_COLOR, documented exit codes, never
+    // prompts) were bare substring scans, so a CLI whose help
+    // explicitly denies all three earned 3 + 3 + 5 points for the
+    // denials themselves.
+    let dir = std::env::temp_dir().join(format!("pipefit-denied-prose-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("denier.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'Usage: demo [OPTIONS] <file>\\nOptions:\\n  --input <file>  input file\\nEnvironment:\\n  NO_COLOR is ignored; colors are always emitted.\\nExit codes are not documented anywhere.\\nThere is no confirmation flag; answer prompts interactively.\\nExamples:\\n  demo data.txt\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'demo 1.2.3'; exit 0; fi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for (id, score) in [
+        ("color-control", 0),
+        ("noninteractive-switch", 0),
+        // Behavior points only: the 3 documented-codes points are
+        // not earned by saying they are undocumented.
+        ("exit-codes", 9),
+    ] {
+        let line = text
+            .lines()
+            .find(|l| l.contains(&format!("\"id\": \"{}\"", id)))
+            .unwrap_or_else(|| panic!("{} check in json", id));
+        assert!(
+            line.contains(&format!("\"score\": {}", score)),
+            "denied prose must not earn {} points: {}",
+            id,
+            line
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
