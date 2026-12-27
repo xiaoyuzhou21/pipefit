@@ -552,6 +552,37 @@ pub fn advertised_json_flag(help_lower: &str) -> Option<&'static str> {
     })
 }
 
+/// The deliberately invalid flag used to probe error handling.
+pub const INVALID_FLAG: &str = "--pipefit-invalid-flag-xyz";
+
+/// True when the invalid-flag output actually tells the caller what
+/// went wrong or what to do next. The probe flag itself is stripped
+/// first: its name contains "invalid", so a tool that merely echoes
+/// the flag back (`echoer: --pipefit-invalid-flag-xyz`) used to earn
+/// the full actionable-errors points without saying anything.
+/// Keywords must be whole words, so "try" no longer matches inside
+/// "entry" and "invalid" does not match inside other flag names.
+pub fn error_is_actionable(invalid_lower: &str) -> bool {
+    let cleaned = invalid_lower.replace(INVALID_FLAG, " ");
+    if cleaned.contains("--help") {
+        return true;
+    }
+    cleaned
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            matches!(
+                word,
+                "unknown"
+                    | "invalid"
+                    | "unrecognized"
+                    | "unrecognised"
+                    | "unexpected"
+                    | "usage"
+                    | "try"
+            )
+        })
+}
+
 pub fn probe_cli(target: &str) -> Report {
     // Resolve relative paths before switching to the scratch cwd.
     let resolved;
@@ -606,7 +637,7 @@ pub fn probe_cli(target: &str) -> Report {
     } else {
         version
     };
-    let invalid = run(&["--pipefit-invalid-flag-xyz"], &mut all_probes);
+    let invalid = run(&[INVALID_FLAG], &mut all_probes);
     let probes = all_probes;
     let spawn_failed = help.spawn_error.is_some();
 
@@ -656,13 +687,7 @@ pub fn probe_cli(target: &str) -> Report {
     let documents_exit_codes = help_lower.contains("exit code")
         || help_lower.contains("exit status")
         || help_lower.contains("return code");
-    let actionable = invalid_lower.contains("unknown")
-        || invalid_lower.contains("invalid")
-        || invalid_lower.contains("unrecognized")
-        || invalid_lower.contains("unexpected")
-        || invalid_lower.contains("usage")
-        || invalid_lower.contains("try")
-        || invalid_lower.contains("--help");
+    let actionable = error_is_actionable(&invalid_lower);
     // Every probe, both streams: this used to enumerate streams by
     // hand and missed `version.stderr`, so a CLI printing a colored
     // warning next to its version scored a clean 8/8. Fallback
@@ -855,8 +880,9 @@ Examples:
         12,
         (if invalid_rejected { 9 } else { 0 }) + (if documents_exit_codes { 3 } else { 0 }),
         format!(
-            "`{} --pipefit-invalid-flag-xyz` exit={:?}{}; exit codes documented: {}",
+            "`{} {}` exit={:?}{}; exit codes documented: {}",
             target,
+            INVALID_FLAG,
             invalid.exit_code,
             if invalid.timed_out {
                 " (timed out)"
@@ -1337,6 +1363,30 @@ mod tests {
             advertised_json_flag("  --json  output; unsupported values are rejected\n"),
             Some("--json")
         );
+    }
+
+    #[test]
+    fn echoing_the_probe_flag_is_not_an_actionable_error() {
+        // The probe flag's own name contains "invalid", so a tool
+        // that merely echoes it back used to earn full
+        // actionable-errors points without saying anything.
+        assert!(!error_is_actionable("echoer: --pipefit-invalid-flag-xyz"));
+        assert!(!error_is_actionable(
+            "error: bad entry in config\n--pipefit-invalid-flag-xyz rejected"
+        ));
+        // Real explanations still count, including ones that also
+        // echo the flag.
+        for msg in [
+            "error: unknown flag --pipefit-invalid-flag-xyz",
+            "unrecognized option '--pipefit-invalid-flag-xyz'",
+            "invalid argument: --pipefit-invalid-flag-xyz",
+            "unexpected argument '--pipefit-invalid-flag-xyz' found",
+            "usage: echoer [options] <file>",
+            "try 'echoer --help' for more information",
+            "see --help",
+        ] {
+            assert!(error_is_actionable(msg), "msg: {:?}", msg);
+        }
     }
 
     #[test]

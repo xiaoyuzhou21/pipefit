@@ -11,6 +11,21 @@ version.
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-27
+
+### Fixed
+
+- The actionable-errors check searched the invalid-flag output for
+  keywords including "invalid" — but the probe flag itself is
+  `--pipefit-invalid-flag-xyz`, so a tool that merely echoed the
+  flag back (`echoer: --pipefit-invalid-flag-xyz`) earned the full
+  8/8 without explaining anything. The probe flag is now stripped
+  before scanning, and keywords must be whole words ("try" no
+  longer matches inside "entry"). Tools whose error only echoes
+  the flag will drop from 8 to the 3 partial points for non-empty
+  output — that is the check working as documented, not a rubric
+  change.
+
 ## [0.2.11] - 2026-12-27
 
 ### Fixed
