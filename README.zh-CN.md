@@ -27,6 +27,26 @@ pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
 分数低不代表工具不好，只代表它「先为人类设计」——这完全没问题。
 pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
+## 安装（一键 / 让 AI 装 / 手动）
+
+macOS / Linux 一行搞定（自动识别系统、校验 SHA256、装到 `~/.local/bin`，不用 sudo）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.sh | sh
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | iex
+```
+
+> 不放心 `curl | sh` 很正常：脚本很短，先打开 [install.sh](install.sh) 看完再跑，或者到 [Releases](https://github.com/xiaoyuzhou21/pipefit/releases) 手动下载对应系统的包并核对 `SHA256SUMS.txt`。装好后运行 `pipefit --version` 验证。
+
+**让 AI 帮你装**——把这一句话复制给你的 AI agent：
+
+> 请帮我安装 pipefit：从 https://github.com/xiaoyuzhou21/pipefit 的最新 Release 下载适合我系统的版本，校验 SHA256，装到 PATH 并运行 `pipefit --version` 验证，装好告诉我怎么用（一句话：给 CLI 打 agent 友好分：`pipefit <命令>`）。
+
 ## 快速开始
 
 从 [v0.2.12 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.12)

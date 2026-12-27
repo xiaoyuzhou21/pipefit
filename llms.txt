@@ -1,0 +1,20 @@
+# pipefit
+
+> Agent-readable install instructions. score how agent-friendly a CLI is: `pipefit <command>`
+> 中文：给 CLI 打 agent 友好分：`pipefit <命令>`
+
+## Install for a human on this machine
+
+- macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.sh | sh`
+  (detects OS/arch, downloads latest Release asset from
+  https://github.com/xiaoyuzhou21/pipefit/releases, verifies SHA256
+  against SHA256SUMS.txt, installs to ~/.local/bin, prints version)
+- Windows PowerShell: `irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | iex`
+  (installs to %LOCALAPPDATA%\Programs\pipefit, adds user PATH)
+- Manual: download the asset matching the OS/arch from the latest
+  Release, verify SHA256SUMS.txt, unpack, put the `pipefit` binary on PATH.
+- Verify: `pipefit --version` must exit 0 and print a version.
+- If the platform has no prebuilt binary, say so plainly and link the
+  Releases page; do not claim success. Building from source needs Rust:
+  `cargo build --release` in a clone of the repo.
+- Docs: README.md (English), README.zh-CN.md (简体中文).

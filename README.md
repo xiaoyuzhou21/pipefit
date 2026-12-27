@@ -32,6 +32,26 @@ A low score is not a verdict on a tool's quality. It means "designed for
 humans first" — which is a fine thing to be. pipefit just makes the
 automation-facing surface visible, measurable, and easy to improve.
 
+## Install (one line / let your AI do it / manual)
+
+macOS / Linux, one line (detects OS/arch, verifies SHA256, installs to `~/.local/bin`, no sudo):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | iex
+```
+
+> Wary of `curl | sh`? Fair. The script is short — read [install.sh](install.sh) first, or grab the package for your OS from [Releases](https://github.com/xiaoyuzhou21/pipefit/releases) and check it against `SHA256SUMS.txt`. Verify with `pipefit --version`.
+
+**Let your AI install it** — paste this one sentence to your AI agent:
+
+> Please install pipefit for me: download the build for my OS from the latest Release at https://github.com/xiaoyuzhou21/pipefit, verify its SHA256, put it on my PATH, run `pipefit --version` to verify, then tell me how to use it (in one line: score how agent-friendly a CLI is: `pipefit <command>`).
+
 ## Quick start
 
 Download the prebuilt binary for your platform from the
