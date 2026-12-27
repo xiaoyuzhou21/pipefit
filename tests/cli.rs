@@ -693,3 +693,56 @@ fn lookalike_flags_do_not_earn_structured_or_noninteractive_points() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn does_not_descriptions_earn_color_and_verbosity_points() {
+    // "--quiet  does not print progress" advertises --quiet; it does
+    // not deny it. A blanket line-level negation test used to score
+    // this CLI 0/3 on color-control and 2/3 on verbosity-control.
+    let dir = std::env::temp_dir().join(format!("pipefit-negation-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("honest.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'Usage: demo [OPTIONS] <file>\\nOptions:\\n  --json  machine-readable output; does not include banners\\n  --quiet  does not print progress output\\n  --verbose  print extra detail\\n  --no-color  does not emit ANSI colors\\nExamples:\\n  demo data.txt\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'demo 1.2.3'; exit 0; fi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let check = |id: &str| {
+        text.lines()
+            .find(|l| l.contains(&format!("\"id\": \"{}\"", id)))
+            .unwrap_or_else(|| panic!("{} check in json: {}", id, text))
+            .to_string()
+    };
+    assert!(
+        check("structured-output").contains("\"score\": 12"),
+        "{}",
+        check("structured-output")
+    );
+    assert!(
+        check("color-control").contains("\"score\": 3"),
+        "{}",
+        check("color-control")
+    );
+    assert!(
+        check("verbosity-control").contains("\"score\": 3"),
+        "{}",
+        check("verbosity-control")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -29,18 +29,18 @@ pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 ## 快速开始
 
-从 [v0.2.8 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.8)
+从 [v0.2.9 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.9)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.8-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.8-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.8-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.8-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.8-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.9-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.9-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.9-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.9-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.9-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -96,7 +96,7 @@ pipefit 绝不运行被测工具的真实子命令。规则是启发式的——
 | `help` | `--help` 可用：以 0 退出且有真实内容 | 12 | 运行 `--help`（回退 `-h`）；有内容但退出非 0 给部分分 |
 | `help-quality` | 帮助写清用法、选项与示例 | 4 | 帮助文本含 usage 行、选项和示例 |
 | `version` | `--version` 可被机器校验 | 8 | 以 0 退出（4）+ 可解析 semver（2）+ 走 stdout（2） |
-| `structured-output` | 提供结构化输出（`--json`/`--jsonl`/`--ndjson`） | 12 | 依据 `--help` 是否宣传完整开关判定（`--jsonpath` 不算），绝不裸跑 `--json`；只提 JSON/`--output` 给部分分 |
+| `structured-output` | 提供结构化输出（`--json`/`--jsonl`/`--ndjson`） | 12 | 依据 `--help` 是否宣传完整开关判定（`--jsonpath` 不算，`does not support --json` 这类紧贴开关的否定也不算；但 `--quiet` does not print progress 这类描述仍算宣传了 `--quiet`），绝不裸跑 `--json`；只提 JSON/`--output` 给部分分 |
 | `exit-codes` | 用法错误明确失败且退出码有文档 | 12 | 坏开关非 0 退出（9）+ `--help` 写明退出码（3） |
 | `actionable-errors` | 错误信息告诉调用方下一步 | 8 | 报错指明问题/指向 `--help` |
 | `no-ansi` | 非 TTY 时无 ANSI 转义码 | 8 | 管道捕获输出不含转义序列 |
@@ -186,7 +186,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.8
+- uses: xiaoyuzhou21/pipefit@v0.2.9
   with:
     command: ./target/release/my-tool
     fail-under: "80"

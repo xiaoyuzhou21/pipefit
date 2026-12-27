@@ -11,6 +11,24 @@ version.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-27
+
+### Fixed
+
+- Advertised-flag negation was a blanket line test: any option line
+  containing "does not", "unsupported" or "no longer" was treated as
+  denying the flag it lists, so honest descriptions scored as if the
+  flag were absent — `--quiet  does not print progress` lost the
+  verbosity points and `--no-color  does not emit ANSI colors` lost
+  all 3 color-control points. A denial now has to attach to the flag
+  occurrence itself ("does not support --json", "no --json",
+  "--yes (unsupported on this platform)", "--json is not
+  available"); descriptions of what a flag suppresses count as
+  advertising it, and a denial of a different flag on the same line
+  no longer cancels the advertised one. Scores for tools whose help
+  describes flags this way will rise — that is the check working as
+  documented, not a rubric change.
+
 ## [0.2.8] - 2026-12-27
 
 ### Fixed

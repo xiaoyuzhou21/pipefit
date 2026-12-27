@@ -395,24 +395,132 @@ pub fn flag_token_in(text: &str, flag: &str) -> bool {
     })
 }
 
-/// A help line that denies a capability ("does not support --yes",
-/// "no --json output") must not count as advertising it.
-fn line_is_negation(line: &str) -> bool {
-    line.contains("not support")
-        || line.contains("does not")
-        || line.contains("no longer")
-        || line.contains("unsupported")
-        || line.contains("not available")
+/// True when `text` ends with `phrase` as whole words, not as the
+/// tail of a longer word (`casino` does not end with the word `no`).
+fn ends_with_phrase(text: &str, phrase: &str) -> bool {
+    text == phrase
+        || text
+            .strip_suffix(phrase)
+            .is_some_and(|head| !head.ends_with(|c: char| c.is_ascii_alphanumeric()))
+}
+
+/// True when `text` starts with `phrase` as whole words.
+fn starts_with_phrase(text: &str, phrase: &str) -> bool {
+    text == phrase
+        || text.strip_prefix(phrase).is_some_and(|tail| {
+            !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
+
+/// True when the flag occurrence at `at` in `line` is denied rather
+/// than advertised: "does not support --json", "no --json",
+/// "--yes (unsupported on this platform)", "--json is not
+/// available". The denial has to attach to this occurrence — a
+/// blanket "line contains `does not`" test also rejected honest
+/// descriptions of what a flag does ("--quiet  does not print
+/// progress", "--no-color  does not emit ANSI colors"), costing
+/// those tools their color-control and verbosity points.
+fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
+    // Denial before the flag, allowing filler words in between
+    // ("does not support the --json flag", "unsupported flags: --json").
+    let mut before = line[..at].trim_end();
+    loop {
+        let stripped = before.trim_end_matches([':', ';', ',', '(', '[']);
+        let word_start = stripped
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        if matches!(
+            &stripped[word_start..],
+            "the" | "a" | "an" | "flag" | "flags" | "option" | "options"
+        ) {
+            before = stripped[..word_start].trim_end();
+        } else {
+            before = stripped;
+            break;
+        }
+    }
+    const BEFORE: &[&str] = &[
+        "does not support",
+        "do not support",
+        "doesn't support",
+        "does not offer",
+        "do not offer",
+        "does not provide",
+        "do not provide",
+        "does not have",
+        "do not have",
+        "not support",
+        "no support for",
+        "unsupported",
+        "not supported",
+        "not available",
+        "without",
+        "no",
+    ];
+    if BEFORE.iter().any(|p| ends_with_phrase(before, p)) {
+        return true;
+    }
+    // Denial right after the flag ("--json unsupported",
+    // "--json (not available on Windows)"), or after one filler
+    // noun ("--json output is not supported"). A description that
+    // merely mentions unsupported values later is not a denial.
+    let after = line[at + flag.len()..]
+        .trim_start()
+        .trim_start_matches([':', ';', ',', '(', '[', '-'])
+        .trim_start();
+    const AFTER: &[&str] = &[
+        "unsupported",
+        "not supported",
+        "not available",
+        "is unsupported",
+        "is not supported",
+        "is not available",
+        "no longer supported",
+        "no longer available",
+        "is no longer supported",
+        "is no longer available",
+    ];
+    if AFTER.iter().any(|p| starts_with_phrase(after, p)) {
+        return true;
+    }
+    let mut words = after.splitn(2, char::is_whitespace);
+    if let (Some(filler), Some(rest)) = (words.next(), words.next()) {
+        if matches!(filler, "flag" | "option" | "mode" | "output" | "format") {
+            let rest = rest.trim_start();
+            return AFTER
+                .iter()
+                .filter(|p| p.starts_with("is "))
+                .any(|p| starts_with_phrase(rest, p));
+        }
+    }
+    false
+}
+
+/// True when `flag` appears in `line` as a whole token that is
+/// advertised, not denied (see `occurrence_is_negated`).
+fn flag_advertised_in_line(line: &str, flag: &str) -> bool {
+    let name_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    line.match_indices(flag).any(|(at, _)| {
+        let before_ok = line[..at].chars().next_back().is_none_or(|c| !name_char(c));
+        let after_ok = line[at + flag.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !name_char(c));
+        before_ok && after_ok && !occurrence_is_negated(line, at, flag)
+    })
 }
 
 /// True when one of `flags` appears on an option line of the
 /// (lowercased) help text — a line whose first non-space char is '-'
-/// — as a whole flag token, and that line is not a negation.
-/// Prose mentions don't count as advertising a switch.
+/// — as an advertised whole flag token. Prose mentions don't count
+/// as advertising a switch.
 pub fn option_line_has(help_lower: &str, flags: &[&str]) -> bool {
     help_lower.lines().any(|line| {
         let t = line.trim_start();
-        t.starts_with('-') && !line_is_negation(t) && flags.iter().any(|f| flag_token_in(t, f))
+        t.starts_with('-') && flags.iter().any(|f| flag_advertised_in_line(t, f))
     })
 }
 
@@ -421,16 +529,13 @@ pub fn option_line_has(help_lower: &str, flags: &[&str]) -> bool {
 /// (which used to pass only by containing `--json` as a substring).
 /// Unlike the option-line checks this scans every line, because
 /// tools often advertise `--json` in usage/examples rather than an
-/// options list — but negated lines and lookalikes such as
+/// options list — but denied mentions and lookalikes such as
 /// `--jsonpath`/`--json-schema` do not count.
 pub fn advertised_json_flag(help_lower: &str) -> Option<&'static str> {
     ["--json", "--jsonl", "--ndjson"].into_iter().find(|flag| {
-        help_lower.lines().any(|line| {
-            flag_token_in(line, flag)
-                && !line_is_negation(line)
-                && !line.contains(&format!("no {}", flag))
-                && !line.contains(&format!("without {}", flag))
-        })
+        help_lower
+            .lines()
+            .any(|line| flag_advertised_in_line(line, flag))
     })
 }
 
@@ -1159,6 +1264,63 @@ mod tests {
         assert!(option_line_has(help, &["--yes"]));
         let help = "options:\n  --yes  (unsupported on this platform)\n";
         assert!(!option_line_has(help, &["--yes"]));
+    }
+
+    #[test]
+    fn does_not_descriptions_are_not_negations() {
+        // Describing what a flag suppresses is advertising it, not
+        // denying it: a blanket "line contains `does not`" test used
+        // to strip these tools of their color/verbosity points.
+        let help = "options:\n  --quiet  does not print progress output\n  \
+                    --verbose  print extra detail\n  \
+                    --no-color  does not emit ansi colors\n  \
+                    --yes  does not prompt for confirmation\n  \
+                    --force  does not ask before overwriting\n";
+        assert!(option_line_has(help, &["--quiet"]));
+        assert!(option_line_has(help, &["--no-color"]));
+        assert!(option_line_has(help, &["--yes"]));
+        assert!(option_line_has(help, &["--force"]));
+        assert_eq!(
+            advertised_json_flag("  --json  machine-readable output; does not include banners\n"),
+            Some("--json")
+        );
+        // A denial of a different flag on the same line does not
+        // cancel the flag the line actually advertises.
+        assert!(option_line_has(
+            "  --quiet  does not support --json banners\n",
+            &["--quiet"]
+        ));
+        assert_eq!(
+            advertised_json_flag("  --quiet  does not support --json banners\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn denied_flags_still_do_not_count() {
+        for help in [
+            "this tool does not support --json output\n",
+            "this tool does not support the --json flag\n",
+            "no --json; plain text only\n",
+            "runs without --json\n",
+            "unsupported flags: --json\n",
+            "  --json  unsupported on this platform\n",
+            "  --json  (not available in the lite build)\n",
+            "  --json is not supported\n",
+            "  --json output is not supported\n",
+            "  --json  no longer supported; use --yaml\n",
+        ] {
+            assert_eq!(advertised_json_flag(help), None, "help: {:?}", help);
+        }
+        assert!(!option_line_has(
+            "options:\n  --yes is not available on windows\n",
+            &["--yes"]
+        ));
+        // But a later, unrelated "unsupported" is not a denial.
+        assert_eq!(
+            advertised_json_flag("  --json  output; unsupported values are rejected\n"),
+            Some("--json")
+        );
     }
 
     #[test]
