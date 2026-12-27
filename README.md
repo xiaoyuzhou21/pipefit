@@ -55,7 +55,7 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.12 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.12),
+[v0.2.13 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.13),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -63,11 +63,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.12-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.12-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.12-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.12-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.12-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.13-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.13-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.13-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.13-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.13-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -133,7 +133,7 @@ so you can judge for yourself.
 | `help` | `--help` exits 0 with real content | 12 | Runs `--help` (fallback `-h`); partial if content prints but exit is non-zero |
 | `help-quality` | Help documents usage, options, examples | 4 | Help text contains a usage line, options, and an example |
 | `version` | `--version` machine-checkable | 8 | Exit 0 (4) + parseable semver (2) + on stdout (2) |
-| `structured-output` | Structured output offered (`--json`/`--jsonl`/`--ndjson`) | 12 | Judged from `--help` advertising a whole flag token (`--jsonpath` doesn't count, and neither does a denial attached to the flag like `does not support --json`; a description like `--quiet` does not print progress still advertises `--quiet`) — pipefit never executes a bare `--json`; partial for mentioning JSON/`--output` |
+| `structured-output` | Structured output offered (`--json`/`--jsonl`/`--ndjson`) | 12 | Judged from `--help` advertising a whole flag token (`--jsonpath` doesn't count, and neither does a denial attached to the flag like `does not support --json`; a description like `--quiet` does not print progress still advertises `--quiet`) — pipefit never executes a bare `--json`; partial for a non-denied mention of JSON/`--output` (a denial like `does not support --json` earns nothing) |
 | `exit-codes` | Invalid usage fails loudly; codes documented | 12 | Invalid flag must exit non-zero (9); exit codes documented in `--help` (3) |
 | `actionable-errors` | Errors say what to do next | 8 | Invalid-flag message names the problem / points at `--help` |
 | `no-ansi` | No ANSI codes when stdout is not a TTY | 8 | No escape sequences on stdout or stderr of any probe (help, version, invalid flag, fallbacks) |
@@ -220,7 +220,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.12
+- uses: xiaoyuzhou21/pipefit@v0.2.13
   with:
     command: ./target/release/my-tool
     fail-under: "80"

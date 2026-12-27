@@ -790,3 +790,44 @@ fn ansi_on_version_stderr_fails_no_ansi() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn denied_json_earns_no_structured_output_points() {
+    // The partial-credit scan was a bare substring test, so a CLI
+    // whose help only says it does NOT support JSON earned the 6
+    // structured-output points for the denial itself.
+    let dir = std::env::temp_dir().join(format!("pipefit-denied-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("denied.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'Usage: demo [OPTIONS] <file>\\nOptions:\\n  --quiet  suppress progress\\nNote: this tool does not support --json output; plain text only.\\nExamples:\\n  demo data.txt\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'demo 1.2.3'; exit 0; fi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let structured = text
+        .lines()
+        .find(|l| l.contains("\"id\": \"structured-output\""))
+        .expect("structured-output check in json");
+    assert!(
+        structured.contains("\"score\": 0"),
+        "denied --json must earn no structured points: {}",
+        structured
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

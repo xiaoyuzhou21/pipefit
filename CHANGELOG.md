@@ -11,6 +11,21 @@ version.
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-28
+
+### Fixed
+
+- The structured-output partial credit was a bare substring scan,
+  so a CLI whose `--help` only says it does not support JSON
+  (`does not support --json`, `json output is not supported`)
+  earned the 6 partial points for the denial itself. Partial
+  credit now requires a non-denied mention of JSON or `--output`;
+  a non-denied lookalike mention (`--jsonpath` querying JSON
+  documents) still earns it, and a denied mention does not cancel
+  a real one elsewhere in the help. Scores for tools whose only
+  JSON mention is a denial will drop by the 6 partial points —
+  that is the check working as documented, not a rubric change.
+
 ## [0.2.12] - 2026-12-27
 
 ### Fixed

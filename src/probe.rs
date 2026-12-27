@@ -386,28 +386,6 @@ pub fn find_semver(text: &str) -> Option<String> {
     None
 }
 
-/// True when `flag` appears in `text` as a whole flag token, not as
-/// the prefix of a longer flag name: `--jsonpath` is not `--json`,
-/// `--batch-size` is not `--batch`, and `--yesterday` is not
-/// `--yes`. A substring check used to award full structured-output
-/// and noninteractive points for exactly those lookalikes. The
-/// character after the flag must not continue a flag name
-/// (alphanumeric, `-`, `_`); `=`, whitespace, brackets and
-/// punctuation all end the token, so `--json`, `[--json]` and
-/// `--color=never` still count. The character before must not be
-/// part of a longer name either (`---json` is a different token).
-pub fn flag_token_in(text: &str, flag: &str) -> bool {
-    let name_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    text.match_indices(flag).any(|(at, _)| {
-        let before_ok = text[..at].chars().next_back().is_none_or(|c| !name_char(c));
-        let after_ok = text[at + flag.len()..]
-            .chars()
-            .next()
-            .is_none_or(|c| !name_char(c));
-        before_ok && after_ok
-    })
-}
-
 /// True when `text` ends with `phrase` as whole words, not as the
 /// tail of a longer word (`casino` does not end with the word `no`).
 fn ends_with_phrase(text: &str, phrase: &str) -> bool {
@@ -512,8 +490,18 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
     false
 }
 
-/// True when `flag` appears in `line` as a whole token that is
-/// advertised, not denied (see `occurrence_is_negated`).
+/// True when `flag` appears in `line` as a whole flag token that
+/// is advertised, not denied (see `occurrence_is_negated`). Whole
+/// token, not the prefix of a longer flag name: `--jsonpath` is
+/// not `--json`, `--batch-size` is not `--batch`, and
+/// `--yesterday` is not `--yes` — a substring check used to award
+/// full structured-output and noninteractive points for exactly
+/// those lookalikes. The character after the flag must not
+/// continue a flag name (alphanumeric, `-`, `_`); `=`, whitespace,
+/// brackets and punctuation all end the token, so `--json`,
+/// `[--json]` and `--color=never` still count. The character
+/// before must not be part of a longer name either (`---json` is
+/// a different token).
 fn flag_advertised_in_line(line: &str, flag: &str) -> bool {
     let name_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     line.match_indices(flag).any(|(at, _)| {
@@ -549,6 +537,32 @@ pub fn advertised_json_flag(help_lower: &str) -> Option<&'static str> {
         help_lower
             .lines()
             .any(|line| flag_advertised_in_line(line, flag))
+    })
+}
+
+/// True when the (lowercased) help mentions structured output
+/// without denying it — the partial-credit signal behind
+/// `advertised_json_flag`. A bare substring scan used to award
+/// those 6 points to a tool whose help says "does not support
+/// --json" or "json output is not supported": the denial itself
+/// was the only mention. A non-denied mention still counts even
+/// when it is only a lookalike such as `--jsonpath` querying JSON
+/// documents, and a denied mention does not cancel a real one
+/// elsewhere in the help.
+pub fn mentions_structured_output(help_lower: &str) -> bool {
+    help_lower.lines().any(|line| {
+        flag_advertised_in_line(line, "--output")
+            || line.match_indices("json").any(|(at, _)| {
+                // For `--json`/`--jsonpath` the denial attaches
+                // before the dashes ("does not support --json"),
+                // so anchor the occurrence there.
+                let start = if line[..at].ends_with("--") {
+                    at - 2
+                } else {
+                    at
+                };
+                !occurrence_is_negated(line, start, &line[start..at + 4])
+            })
     })
 }
 
@@ -680,7 +694,7 @@ pub fn probe_cli(target: &str) -> Report {
     let semver = find_semver(&version_text);
     let json_flag = advertised_json_flag(&help_lower);
     let advertises_json = json_flag.is_some();
-    let mentions_structured = help_lower.contains("json") || flag_token_in(&help_lower, "--output");
+    let mentions_structured = mentions_structured_output(&help_lower);
     let invalid_rejected = !invalid.timed_out
         && invalid.spawn_error.is_none()
         && matches!(invalid.exit_code, Some(c) if c != 0);
@@ -1251,20 +1265,23 @@ mod tests {
     #[test]
     fn flag_tokens_are_not_prefixes_of_longer_flags() {
         // Lookalikes that used to earn full points by substring.
-        assert!(!flag_token_in("--jsonpath <expr>", "--json"));
-        assert!(!flag_token_in("--batch-size <n>", "--batch"));
-        assert!(!flag_token_in("--yesterday", "--yes"));
-        assert!(!flag_token_in("--forceful", "--force"));
-        assert!(!flag_token_in("---json", "--json"));
-        assert!(!flag_token_in("--json_output", "--json"));
+        assert!(!flag_advertised_in_line("--jsonpath <expr>", "--json"));
+        assert!(!flag_advertised_in_line("--batch-size <n>", "--batch"));
+        assert!(!flag_advertised_in_line("--yesterday", "--yes"));
+        assert!(!flag_advertised_in_line("--forceful", "--force"));
+        assert!(!flag_advertised_in_line("---json", "--json"));
+        assert!(!flag_advertised_in_line("--json_output", "--json"));
         // Real tokens in their usual help-text surroundings.
-        assert!(flag_token_in("--json", "--json"));
-        assert!(flag_token_in("  --json   json output", "--json"));
-        assert!(flag_token_in("[--json]", "--json"));
-        assert!(flag_token_in("`--json`", "--json"));
-        assert!(flag_token_in("--color=never", "--color"));
-        assert!(flag_token_in("--color=never", "--color=never"));
-        assert!(!flag_token_in("--color=nevermore", "--color=never"));
+        assert!(flag_advertised_in_line("--json", "--json"));
+        assert!(flag_advertised_in_line("  --json   json output", "--json"));
+        assert!(flag_advertised_in_line("[--json]", "--json"));
+        assert!(flag_advertised_in_line("`--json`", "--json"));
+        assert!(flag_advertised_in_line("--color=never", "--color"));
+        assert!(flag_advertised_in_line("--color=never", "--color=never"));
+        assert!(!flag_advertised_in_line(
+            "--color=nevermore",
+            "--color=never"
+        ));
     }
 
     #[test]
@@ -1363,6 +1380,32 @@ mod tests {
             advertised_json_flag("  --json  output; unsupported values are rejected\n"),
             Some("--json")
         );
+    }
+
+    #[test]
+    fn denied_json_mentions_earn_no_partial_credit() {
+        // The partial-credit scan was a bare substring test, so the
+        // denial itself earned the 6 structured-output points.
+        for help in [
+            "this tool does not support --json output\n",
+            "no --json; plain text only\n",
+            "json output is not supported\n",
+            "no json output; plain text only\n",
+            "  --output is not supported\n",
+            "  --json  unsupported on this platform\n",
+        ] {
+            assert!(!mentions_structured_output(help), "help: {:?}", help);
+        }
+        // Non-denied mentions keep the partial credit, including a
+        // lookalike flag and a real mention after a denied one.
+        for help in [
+            "  --jsonpath <expr>  query json documents\n",
+            "output formats include json and yaml\n",
+            "  --output <format>  text or yaml\n",
+            "note: no --json for legacy mode\n  --json  json output\n",
+        ] {
+            assert!(mentions_structured_output(help), "help: {:?}", help);
+        }
     }
 
     #[test]
