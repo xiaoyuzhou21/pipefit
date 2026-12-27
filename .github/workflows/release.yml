@@ -295,8 +295,34 @@ jobs:
           if gh release view "${tag}" > /dev/null 2>&1; then
             gh release upload "${tag}" dist/* --clobber
           else
+            # Bilingual notes, Chinese first, with a download table.
+            {
+              echo "## pipefit ${tag}"
+              echo ""
+              echo "给 CLI 做 agent 友好度体检：16 项检查、100 分、零依赖单二进制，另带 skill 校验/打包/验证。界面默认跟随语言环境（含 zh 即中文），也可用 --lang zh|en 切换。"
+              echo ""
+              echo "### 下载"
+              echo ""
+              echo "| 文件 | 说明 |"
+              echo "|---|---|"
+              for f in dist/*; do
+                echo "| $(basename "$f") | 见下方 SHA256SUMS.txt 校验 |"
+              done
+              echo ""
+              echo "下载对应平台的包，校验 SHA256SUMS.txt 后把 pipefit 放进 PATH，运行 pipefit --version 验证，pipefit probe <命令> 开始体检。"
+              echo ""
+              echo "---"
+              echo ""
+              echo "## pipefit ${tag} (English)"
+              echo ""
+              echo "Score how agent-friendly a CLI is: 16 checks, 100 points, zero-dependency single binary, plus skill validate/pack/verify. The interface follows your locale by default; --lang zh|en overrides it."
+              echo ""
+              echo "Download the package for your platform, verify it against SHA256SUMS.txt, put pipefit on your PATH, check pipefit --version, then run pipefit probe <command>."
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GH_REPO}/releases"
+            } > release-notes.md
             gh release create "${tag}" dist/* \
-              --title "${tag}" \
-              --generate-notes \
+              --title "${tag} · pipefit 体检 / agent-friendly CLI checkup" \
+              --notes-file release-notes.md \
               --verify-tag
           fi

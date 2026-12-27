@@ -230,10 +230,12 @@ pub const RULESET: u32 = 2;
 pub struct Check {
     pub id: &'static str,
     pub name: &'static str,
+    pub name_zh: &'static str,
     pub max: u32,
     pub score: u32,
     pub status: Status,
     pub detail: String,
+    pub detail_zh: String,
     pub fix: &'static str,
     pub fix_zh: &'static str,
     /// Copy-pasteable remediation snippet (generic, stack-neutral).
@@ -660,6 +662,14 @@ pub fn error_is_actionable(invalid_lower: &str) -> bool {
         })
 }
 
+fn yn(b: bool) -> &'static str {
+    if b {
+        "是"
+    } else {
+        "否"
+    }
+}
+
 pub fn probe_cli(target: &str) -> Report {
     // Resolve relative paths before switching to the scratch cwd.
     let resolved;
@@ -725,26 +735,29 @@ pub fn probe_cli(target: &str) -> Report {
     let invalid_lower = invalid_text.to_lowercase();
 
     let mut checks: Vec<Check> = Vec::new();
-    let mut push = |id, name, max, score, detail: String, fix, fix_zh, snippet| {
-        let status = if score == max {
-            Status::Pass
-        } else if score == 0 {
-            Status::Fail
-        } else {
-            Status::Partial
+    let mut push =
+        |id, name, name_zh, max, score, detail: String, detail_zh: String, fix, fix_zh, snippet| {
+            let status = if score == max {
+                Status::Pass
+            } else if score == 0 {
+                Status::Fail
+            } else {
+                Status::Partial
+            };
+            checks.push(Check {
+                id,
+                name,
+                name_zh,
+                max,
+                score,
+                status,
+                detail,
+                detail_zh,
+                fix,
+                fix_zh,
+                snippet,
+            });
         };
-        checks.push(Check {
-            id,
-            name,
-            max,
-            score,
-            status,
-            detail,
-            fix,
-            fix_zh,
-            snippet,
-        });
-    };
 
     // Evidence shared by v1/v2 scoring.
     let help_ok = help.succeeded() && help_text.trim().len() >= 40;
@@ -838,6 +851,7 @@ pub fn probe_cli(target: &str) -> Report {
     push(
         "help",
         "Help is available (--help exits 0 with real content)",
+        "有帮助可用（--help 以 0 退出并输出真实内容）",
         12,
         if help_ok {
             12
@@ -860,6 +874,20 @@ pub fn probe_cli(target: &str) -> Report {
                 String::new()
             }
         ),
+        format!(
+            "`{} {}` 退出码={:?}，输出 {} 字节{}",
+            target,
+            help.args.join(" "),
+            help.exit_code,
+            help_text.len(),
+            if help.timed_out {
+                "，超时".to_string()
+            } else if let Some(e) = &help.spawn_error {
+                format!("，启动失败：{}", e)
+            } else {
+                String::new()
+            }
+        ),
         "Support --help/-h, print usage to stdout, exit 0.",
         "支持 --help/-h，帮助打到 stdout 并以 0 退出。",
         r#"match args.first().map(String::as_str) {
@@ -873,11 +901,18 @@ pub fn probe_cli(target: &str) -> Report {
     push(
         "help-quality",
         "Help documents usage, options and examples",
+        "帮助写清用法、选项与示例",
         4,
         quality.min(4),
         format!(
             "usage section: {}, options listed: {}, examples: {}",
             has_usage, has_options, has_examples
+        ),
+        format!(
+            "用法段：{}，列出选项：{}，示例：{}",
+            yn(has_usage),
+            yn(has_options),
+            yn(has_examples)
         ),
         "Include a Usage line, an options list and at least one example in --help.",
         "--help 里包含 Usage 行、选项清单和至少一个示例。",
@@ -912,6 +947,7 @@ Examples:
     push(
         "version",
         "Version is machine-checkable (--version, semver, stdout)",
+        "版本可机读（--version、语义版本、stdout）",
         8,
         version_score,
         format!(
@@ -920,6 +956,17 @@ Examples:
             version.args.join(" "),
             version.exit_code,
             semver.as_deref().unwrap_or("none"),
+            sanitize(version_text.trim())
+                .chars()
+                .take(80)
+                .collect::<String>()
+        ),
+        format!(
+            "`{} {}` 退出码={:?}，语义版本：{}，输出：{}",
+            target,
+            version.args.join(" "),
+            version.exit_code,
+            semver.as_deref().unwrap_or("无"),
             sanitize(version_text.trim())
                 .chars()
                 .take(80)
@@ -935,6 +982,7 @@ Examples:
     push(
         "structured-output",
         "Structured output is offered (--json or equivalent, per --help)",
+        "提供结构化输出（--json 或等价方式，见 --help）",
         12,
         if advertises_json { 12 } else if mentions_structured { 6 } else { 0 },
         if let Some(flag) = json_flag {
@@ -944,6 +992,13 @@ Examples:
         } else {
             "no --json / structured output mentioned in --help".to_string()
         },
+        if let Some(flag) = json_flag {
+                    format!("--help 宣传了 {}", flag)
+                } else if mentions_structured {
+                    "--help 提到了结构化输出，但没有 --json 开关".to_string()
+                } else {
+                    "--help 未提及 --json / 结构化输出".to_string()
+                },
         "Add --json (or --output json) so agents parse data, not prose. Keep stdout pure JSON in that mode.",
         "加 --json（或 --output json），让 agent 解析数据而不是散文；该模式下 stdout 保持纯 JSON。",
         r#"if json { println!("{{\"ok\":true,\"items\":[]}}") } else { println!("ok: 0 items") }"#,
@@ -953,6 +1008,7 @@ Examples:
     push(
         "exit-codes",
         "Invalid usage fails loudly and exit codes are documented",
+        "无效用法响亮失败且退出码有说明",
         12,
         (if invalid_rejected { 9 } else { 0 }) + (if documents_exit_codes { 3 } else { 0 }),
         format!(
@@ -969,6 +1025,20 @@ Examples:
             },
             documents_exit_codes
         ),
+        format!(
+            "`{} {}` 退出码={:?}{}；退出码有说明：{}",
+            target,
+            INVALID_FLAG,
+            invalid.exit_code,
+            if invalid.timed_out {
+                "（超时）"
+            } else if invalid.exit_code == Some(0) {
+                " —— 静默成功：agent 无法察觉失败"
+            } else {
+                ""
+            },
+            yn(documents_exit_codes)
+        ),
         "Exit non-zero (2 for usage errors) on unknown flags, and document exit codes in --help.",
         "未知参数以非零退出（用法错误用 2），并在 --help 里写明退出码含义。",
         r#"other => { eprintln!("error: unknown flag `{other}`"); exit(2) }
@@ -983,6 +1053,7 @@ Exit codes:
     push(
         "actionable-errors",
         "Error messages tell the caller what to do next",
+        "错误信息告诉调用方下一步怎么做",
         8,
         if actionable && invalid_rejected {
             8
@@ -995,6 +1066,10 @@ Exit codes:
             "invalid-flag output: {}",
             sanitize(invalid_text.trim()).chars().take(120).collect::<String>()
         ),
+        format!(
+                    "无效参数输出：{}",
+                    sanitize(invalid_text.trim()).chars().take(120).collect::<String>()
+                ),
         "On error, name the problem and point to --help, e.g. `error: unknown flag --x. Try --help.`",
         "出错时说清问题并指向 --help，如 `error: unknown flag --x. Try --help.`。",
         r#"eprintln!("error: unknown flag `{flag}`. Try `my-tool --help`.");
@@ -1005,12 +1080,18 @@ exit(2);"#,
     push(
         "no-ansi",
         "No ANSI color/escape codes when stdout is not a TTY",
+        "stdout 非 TTY 时无 ANSI 颜色/转义码",
         8,
         if ansi || spawn_failed { 0 } else { 8 },
         if ansi {
             "escape sequences found in piped output".to_string()
         } else {
             "piped output is clean plain text".to_string()
+        },
+        if ansi {
+            "管道输出中发现转义序列".to_string()
+        } else {
+            "管道输出是干净的纯文本".to_string()
         },
         "Disable colors when not a TTY; honor NO_COLOR and --no-color.",
         "非 TTY 时关闭颜色；尊重 NO_COLOR 并提供 --no-color。",
@@ -1022,6 +1103,7 @@ exit(2);"#,
     push(
         "headless",
         "Headless-safe: probes finish with stdin closed, no prompts",
+        "无头安全：stdin 关闭时探测也能完成、不弹提示",
         8,
         if any_timeout || spawn_failed {
             0
@@ -1037,6 +1119,13 @@ exit(2);"#,
         } else {
             "all probes completed headlessly".to_string()
         },
+        if any_timeout {
+            "stdin 关闭时有探测超时挂起".to_string()
+        } else if prompt_like {
+            "探测输出中发现疑似交互提示的文字".to_string()
+        } else {
+            "全部探测均在无头模式下完成".to_string()
+        },
         "Never prompt when stdin/stdout is not a TTY; provide --yes/--force flags instead.",
         "stdin/stdout 非 TTY 时绝不弹交互提示；改用 --yes/--force 开关。",
         r#"if !yes && !std::io::stdin().is_terminal() {
@@ -1048,11 +1137,17 @@ exit(2);"#,
     push(
         "stream-hygiene",
         "Help goes to stdout, errors go to stderr",
+        "帮助走 stdout、错误走 stderr",
         4,
         (help_on_stdout as u32) * 2 + (error_on_stderr as u32) * 2,
         format!(
             "help on stdout: {}, error on stderr: {}",
             help_on_stdout, error_on_stderr
+        ),
+        format!(
+            "帮助在 stdout：{}，错误在 stderr：{}",
+            yn(help_on_stdout),
+            yn(error_on_stderr)
         ),
         "Print --help/--version/results to stdout; diagnostics and errors to stderr.",
         "--help/--version/结果打到 stdout；诊断与错误打到 stderr。",
@@ -1064,6 +1159,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "speed",
         "Starts fast (--help under 1s)",
+        "启动快（--help 1 秒内）",
         4,
         if spawn_failed {
             0
@@ -1075,6 +1171,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
             0
         },
         format!("--help took {} ms", help_ms),
+        format!("--help 用时 {} 毫秒", help_ms),
         "Keep startup lean; agents call CLIs in loops.",
         "保持启动轻量；agent 会在循环里反复调用 CLI。",
         r#"// Defer heavy init (config, network, indexing) until after
@@ -1105,6 +1202,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "noninteractive-switch",
         "Unattended use is documented (--yes/--no-input or never prompts)",
+        "无人值守用法有说明（--yes/--no-input 或从不弹提示）",
         5,
         if noninteractive_full {
             5
@@ -1120,6 +1218,13 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
         } else {
             "no --yes/--no-input/non-interactive story in --help".to_string()
         },
+        if noninteractive_full {
+                    "--help 说明了无人值守运行方式".to_string()
+                } else if noninteractive_partial {
+                    "只说明了 --force/--no-pager".to_string()
+                } else {
+                    "--help 没有 --yes/--no-input/非交互说明".to_string()
+                },
         "Add --yes/--no-input (or state in --help that the tool never prompts) so agents cannot hang on a confirmation prompt.",
         "加 --yes/--no-input（或在 --help 声明从不弹提示），避免 agent 卡在确认提示上。",
         r#"Options:
@@ -1135,6 +1240,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "color-control",
         "Color can be turned off (--no-color / NO_COLOR documented)",
+        "颜色可关闭（--no-color / NO_COLOR 有说明）",
         3,
         if color_full {
             3
@@ -1150,6 +1256,13 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
         } else {
             "no --no-color / NO_COLOR documented".to_string()
         },
+        if color_full {
+            "--help 说明了关闭颜色的方法".to_string()
+        } else if color_partial {
+            "提到了颜色开关，但没说明怎么关".to_string()
+        } else {
+            "未说明 --no-color / NO_COLOR".to_string()
+        },
         "Support --no-color / NO_COLOR and advertise it in --help so agents get parseable output.",
         "支持 --no-color / NO_COLOR 并在 --help 写明，让 agent 拿到可解析输出。",
         r#"Options:
@@ -1163,6 +1276,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "verbosity-control",
         "Output volume is controllable (--quiet and --verbose)",
+        "输出量可控（--quiet 与 --verbose）",
         3,
         if quiet && verbose {
             3
@@ -1174,6 +1288,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
             0
         },
         format!("quiet switch: {}, verbose switch: {}", quiet, verbose),
+        format!("安静开关：{}，详细开关：{}", yn(quiet), yn(verbose)),
         "Advertise --quiet/--silent and --verbose so agents can control output volume.",
         "提供 --quiet/--silent 与 --verbose，让 agent 控制输出量。",
         r#"Options:
@@ -1199,6 +1314,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "command-surface",
         "Command surface is discoverable (subcommands or usage operand)",
+        "命令面可发现（子命令或用法操作数）",
         3,
         if commands_section || (usage_operand && has_options) {
             3
@@ -1211,6 +1327,11 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
             "commands section: {}, usage operand: {}",
             commands_section, usage_operand
         ),
+        format!(
+                    "命令段：{}，用法操作数：{}",
+                    yn(commands_section),
+                    yn(usage_operand)
+                ),
         "List subcommands with one-line descriptions in --help, or show the operand in the Usage line.",
         "在 --help 列出带一行说明的子命令，或在 Usage 行写清操作数。",
         r#"Commands:
@@ -1233,6 +1354,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     push(
         "docs-discoverability",
         "Docs are discoverable (examples, env/config, links)",
+        "文档可发现（示例、环境/配置、链接）",
         3,
         if doc_count >= 2 {
             3
@@ -1244,6 +1366,13 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
         format!(
             "examples: {}, environment: {}, config: {}, external docs: {}",
             doc_classes[0], doc_classes[1], doc_classes[2], doc_classes[3]
+        ),
+        format!(
+            "示例：{}，环境变量：{}，配置：{}，外部文档：{}",
+            yn(doc_classes[0]),
+            yn(doc_classes[1]),
+            yn(doc_classes[2]),
+            yn(doc_classes[3])
         ),
         "Add Examples plus environment/config or documentation links to --help.",
         "在 --help 加示例，以及环境变量/配置或文档链接。",
@@ -1258,6 +1387,7 @@ Docs: https://example.com/my-tool"#,
     push(
         "help-economy",
         "Help is token-lean (summary, not a manual)",
+        "帮助省 token（是摘要，不是手册）",
         3,
         if spawn_failed || help_chars == 0 {
             0
@@ -1276,6 +1406,12 @@ Docs: https://example.com/my-tool"#,
             help_chars / 4,
             help_lines
         ),
+        format!(
+                    "--help 共 {} 字符（约 {} token），{} 行",
+                    help_chars,
+                    help_chars / 4,
+                    help_lines
+                ),
         "Trim default --help (move detail to subcommand help or --help-all); agents pay tokens for every line.",
         "精简默认 --help（细节下沉到子命令帮助或 --help-all）；每行都烧 agent 的 token。",
         r#"// --help: usage + options + one example (<= ~4.5k chars).

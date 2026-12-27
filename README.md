@@ -1,4 +1,4 @@
-[简体中文](README.zh-CN.md) | English
+🌐 **语言 / Language: [简体中文](README.zh-CN.md) | English**
 
 # pipefit
 
@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
 
-**16 checks · 100 points · ~597 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
+**16 checks · 100 points · ~634 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 Coding agents, CI scripts, and shell pipelines all drive CLIs the same way:
 no TTY, no human watching, output piped into a parser. Plenty of excellent
@@ -25,8 +25,8 @@ ships `pipefit skill`, a validator/packer for agent skill folders
 deterministically, and verified by hash before you share them.
 
 pipefit is a single binary with zero external dependencies — about
-597 KiB for the stripped Linux x86_64 release binary (v0.2.14 asset,
-611,288 bytes, measured 2026-12-28; local builds vary by toolchain).
+634 KiB for the stripped Linux x86_64 binary (local release
+build, 649,024 bytes, measured 2026-12-28; builds vary by toolchain).
 
 A low score is not a verdict on a tool's quality. It means "designed for
 humans first" — which is a fine thing to be. pipefit just makes the
@@ -55,7 +55,7 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.14 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.14),
+[v0.2.15 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.15),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -63,11 +63,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.14-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.14-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.14-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.14-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.14-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.15-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.15-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.15-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.15-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.15-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -104,7 +104,10 @@ pipefit probe: git  ->  70/100  (grade C, ruleset v2; v1 score 84)
 ```
 
 Probe many at once for a leaderboard, diff against last time, or get
-copy-pasteable fixes (also in Chinese with `--lang zh`):
+copy-pasteable fixes. The interface follows your locale by default
+(`LC_ALL` > `LC_MESSAGES` > `LANG`; containing `zh` means Chinese
+help/reports/errors), and `--lang zh|en` anywhere overrides it.
+JSON field names always stay English:
 
 ```sh
 pipefit probe git curl ls jq          # leaderboard, best first
@@ -220,7 +223,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.14
+- uses: xiaoyuzhou21/pipefit@v0.2.15
   with:
     command: ./target/release/my-tool
     fail-under: "80"

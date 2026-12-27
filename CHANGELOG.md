@@ -11,6 +11,23 @@ version.
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-28
+
+### Added
+
+- 界面中文化：帮助、体检报告、错误信息、skill 校验/打包/验证与
+  MCP 工具说明全双语。默认跟随语言环境
+  （`LC_ALL` > `LC_MESSAGES` > `LANG`，含 `zh` 即中文），任意位置的
+  `--lang zh|en` 显式优先；JSON 字段名保持英文，新增
+  `name_zh` / `detail_zh` / `message_zh` / `problems_zh` 值。
+- Full Chinese interface: help, probe reports, errors, skill
+  validate/pack/verify and MCP tool descriptions are bilingual.
+  Language follows the locale by default (`LC_ALL` > `LC_MESSAGES`
+  > `LANG`, containing `zh` means Chinese); an explicit
+  `--lang zh|en` anywhere wins. JSON field names stay English,
+  with additive `name_zh` / `detail_zh` / `message_zh` /
+  `problems_zh` values. Scoring is unchanged.
+
 ## [0.2.14] - 2026-12-28
 
 ### Fixed

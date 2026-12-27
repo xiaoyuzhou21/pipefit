@@ -1,4 +1,4 @@
-[English](README.md) | 简体中文
+🌐 **语言 / Language: 简体中文 | [English](README.md)**
 
 # pipefit
 
@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
 
-**16 项检查 · 100 分 · 约 597 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
+**16 项检查 · 100 分 · 约 634 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 编码 Agent、CI 脚本、Shell 管线驱动 CLI 的方式都一样：没有 TTY、没有人
 盯着、输出被管道送进解析器。很多优秀工具是先为终端前的人设计的——交互
@@ -22,7 +22,7 @@
 （`SKILL.md` + 附带文件），分享前可以先校验、确定性打包、按哈希验证。
 
 pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
-二进制约 597 KiB（v0.2.14 Release 资产 611,288 字节，2026-12-28 实测；本地构建随工具链略有差异）。
+二进制约 634 KiB（本地 release 构建 649,024 字节，2026-12-28 实测；构建随工具链略有差异）。
 
 分数低不代表工具不好，只代表它「先为人类设计」——这完全没问题。
 pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
@@ -49,18 +49,18 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 ## 快速开始
 
-从 [v0.2.14 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.14)
+从 [v0.2.15 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.15)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.14-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.14-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.14-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.14-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.14-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.15-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.15-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.15-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.15-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.15-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -96,8 +96,10 @@ pipefit probe: git  ->  70/100  (grade C, ruleset v2; v1 score 84)
 ...
 ```
 
-一次测多个出排行榜、与上次对比、或拿可复制的修复片段
-（`--lang zh` 中文报告）：
+一次测多个出排行榜、与上次对比、或拿可复制的修复片段。
+界面默认跟随语言环境（`LC_ALL` > `LC_MESSAGES` > `LANG`，含 `zh`
+即中文帮助/报告/错误），任意位置的 `--lang zh|en` 可覆盖；
+JSON 字段名始终保持英文：
 
 ```sh
 pipefit probe git curl ls jq          # 排行榜
@@ -206,7 +208,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.14
+- uses: xiaoyuzhou21/pipefit@v0.2.15
   with:
     command: ./target/release/my-tool
     fail-under: "80"

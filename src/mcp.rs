@@ -12,6 +12,7 @@
 //! (see probe.rs). The MCP client is responsible for only asking
 //! about tools the user trusts, same as the CLI.
 
+use crate::i18n::Lang;
 use crate::json::{parse, Json};
 use crate::probe::{probe_cli, sanitize, RULESET};
 use crate::skill::validate_skill;
@@ -21,6 +22,7 @@ use std::path::Path;
 const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MODERN_VERSION: &str = "2026-07-28";
 const INSTRUCTIONS: &str = "Probe CLIs for agent-friendliness and validate agent skills. probe_cli executes the target binary with safe probes only (--help/--version/one invalid flag).";
+const INSTRUCTIONS_ZH: &str = "给 CLI 做 agent 友好度体检，并校验 agent skill。probe_cli 只用安全探测运行目标二进制（--help/--version/一个无效参数）。";
 
 fn result(id: Json, value: Json) -> Json {
     Json::obj(vec![
@@ -87,7 +89,7 @@ fn text_content(text: String, is_error: bool) -> Json {
     ])
 }
 
-fn tools_list() -> Json {
+fn tools_list(lang: Lang) -> Json {
     let tool = |name: &str, description: &str, props: Vec<(&str, Json)>, required: &str| {
         Json::obj(vec![
             ("name", Json::Str(name.into())),
@@ -125,32 +127,79 @@ fn tools_list() -> Json {
         Json::Arr(vec![
             tool(
                 "probe_cli",
-                "Probe a CLI for agent-friendliness (safe probes only: --help/--version/one invalid flag) and return a 0-100 score with per-check fixes.",
-                vec![("command", string_prop("Command name on PATH or path to a binary"))],
+                lang.pick(
+                    "Probe a CLI for agent-friendliness (safe probes only: --help/--version/one invalid flag) and return a 0-100 score with per-check fixes.",
+                    "给 CLI 做 agent 友好度体检（只用安全探测：--help/--version/一个无效参数），返回 0-100 分与逐项修复建议。",
+                ),
+                vec![
+                    (
+                        "command",
+                        string_prop(lang.pick(
+                            "Command name on PATH or path to a binary",
+                            "PATH 上的命令名或二进制路径",
+                        )),
+                    ),
+                    (
+                        "lang",
+                        string_prop(lang.pick(
+                            "Report language: zh or en (default: server language)",
+                            "报告语言：zh 或 en（默认跟随服务器语言）",
+                        )),
+                    ),
+                ],
                 "command",
             ),
             tool(
                 "skill_validate",
-                "Validate an agent skill folder (SKILL.md frontmatter, referenced files, dangerous-instruction scan). Read-only.",
-                vec![("dir", string_prop("Path to the skill folder"))],
+                lang.pick(
+                    "Validate an agent skill folder (SKILL.md frontmatter, referenced files, dangerous-instruction scan). Read-only.",
+                    "校验 agent skill 文件夹（SKILL.md frontmatter、引用文件、危险指令扫描）。只读。",
+                ),
+                vec![
+                    (
+                        "dir",
+                        string_prop(lang.pick("Path to the skill folder", "skill 文件夹路径")),
+                    ),
+                    (
+                        "lang",
+                        string_prop(lang.pick(
+                            "Report language: zh or en (default: server language)",
+                            "报告语言：zh 或 en（默认跟随服务器语言）",
+                        )),
+                    ),
+                ],
                 "dir",
             ),
         ]),
     )])
 }
 
-fn call_tool(params: &Json) -> Result<Json, String> {
+fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
+    let lang = params
+        .get("arguments")
+        .and_then(|a| a.get("lang"))
+        .and_then(Json::as_str)
+        .and_then(Lang::parse)
+        .unwrap_or(default_lang);
     let name = params.get("name").and_then(Json::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(Json::Null);
     match name {
         "probe_cli" => {
             let Some(command) = args.get("command").and_then(Json::as_str) else {
-                return Err("missing required argument: command".into());
+                return Err(lang
+                    .pick(
+                        "missing required argument: command",
+                        "缺少必填参数：command",
+                    )
+                    .into());
             };
             let report = probe_cli(command);
             if let Some(err) = &report.spawn_error {
                 return Ok(text_content(
-                    format!("cannot run `{}`: {}", command, err),
+                    match lang {
+                        Lang::Zh => format!("无法运行 `{}`：{}", command, err),
+                        Lang::En => format!("cannot run `{}`: {}", command, err),
+                    },
                     true,
                 ));
             }
@@ -163,8 +212,12 @@ fn call_tool(params: &Json) -> Result<Json, String> {
                         ("score", Json::Num(c.score as f64)),
                         ("max", Json::Num(c.max as f64)),
                         ("status", Json::Str(c.status.as_str().into())),
+                        ("name", Json::Str(c.name.into())),
+                        ("name_zh", Json::Str(c.name_zh.into())),
                         ("detail", Json::Str(sanitize(&c.detail))),
+                        ("detail_zh", Json::Str(sanitize(&c.detail_zh))),
                         ("fix", Json::Str(c.fix.into())),
+                        ("fix_zh", Json::Str(c.fix_zh.into())),
                     ])
                 })
                 .collect();
@@ -180,7 +233,9 @@ fn call_tool(params: &Json) -> Result<Json, String> {
         }
         "skill_validate" => {
             let Some(dir) = args.get("dir").and_then(Json::as_str) else {
-                return Err("missing required argument: dir".into());
+                return Err(lang
+                    .pick("missing required argument: dir", "缺少必填参数：dir")
+                    .into());
             };
             let v = validate_skill(Path::new(dir));
             let findings: Vec<Json> = v
@@ -200,6 +255,7 @@ fn call_tool(params: &Json) -> Result<Json, String> {
                         ),
                         ("file", Json::Str(f.file.clone())),
                         ("message", Json::Str(f.message.clone())),
+                        ("message_zh", Json::Str(f.message_zh.clone())),
                     ])
                 })
                 .collect();
@@ -214,13 +270,21 @@ fn call_tool(params: &Json) -> Result<Json, String> {
             // Validation findings are the product, not a tool failure.
             Ok(structured_content(payload, false))
         }
-        other => Err(format!("unknown tool: {}", other)),
+        other => Err(match lang {
+            Lang::Zh => format!("未知工具：{}", other),
+            Lang::En => format!("unknown tool: {}", other),
+        }),
     }
 }
 
 /// Handle one JSON-RPC message; returns the response to write, or
 /// None for notifications (no id / notifications/* methods).
+#[cfg(test)]
 pub fn handle_message(msg: &Json) -> Option<Json> {
+    handle_message_lang(msg, Lang::detect())
+}
+
+pub fn handle_message_lang(msg: &Json, lang: Lang) -> Option<Json> {
     let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
     let id = msg.get("id").cloned();
     if method.starts_with("notifications/") || id.is_none() {
@@ -239,7 +303,7 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
             return Some(error_data(
                 id,
                 -32022,
-                "unsupported protocol version",
+                lang.pick("unsupported protocol version", "不支持的协议版本"),
                 Json::obj(vec![
                     (
                         "supported",
@@ -262,7 +326,10 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
                         _ => LEGACY_VERSIONS[0].to_string(),
                     }),
                 ),
-                ("instructions", Json::Str(INSTRUCTIONS.into())),
+                (
+                    "instructions",
+                    Json::Str(lang.pick(INSTRUCTIONS, INSTRUCTIONS_ZH).into()),
+                ),
                 (
                     "capabilities",
                     Json::obj(vec![("tools", Json::obj(vec![]))]),
@@ -285,7 +352,10 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
                     "supportedVersions",
                     Json::Arr(vec![Json::Str(MODERN_VERSION.into())]),
                 ),
-                ("instructions", Json::Str(INSTRUCTIONS.into())),
+                (
+                    "instructions",
+                    Json::Str(lang.pick(INSTRUCTIONS, INSTRUCTIONS_ZH).into()),
+                ),
                 ("ttlMs", Json::Num(3_600_000.0)),
                 ("cacheScope", Json::Str("public".into())),
                 (
@@ -302,7 +372,7 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
             ]),
         ),
         "tools/list" => {
-            let mut list = tools_list();
+            let mut list = tools_list(lang);
             if modern {
                 if let Json::Obj(fields) = &mut list {
                     fields.push(("resultType".into(), Json::Str("complete".into())));
@@ -312,7 +382,7 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
             }
             result(id, list)
         }
-        "tools/call" => match call_tool(&params) {
+        "tools/call" => match call_tool(&params, lang) {
             Ok(mut value) => {
                 if modern {
                     if let Json::Obj(fields) = &mut value {
@@ -323,13 +393,20 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
             }
             Err(message) => error(id, -32602, &message),
         },
-        _ => error(id, -32601, &format!("method not found: {}", method)),
+        _ => error(
+            id,
+            -32601,
+            &match lang {
+                Lang::Zh => format!("方法不存在：{}", method),
+                Lang::En => format!("method not found: {}", method),
+            },
+        ),
     })
 }
 
 /// Serve MCP on stdin/stdout until EOF. Logs go to stderr only;
 /// stdout carries protocol messages exclusively.
-pub fn serve() -> i32 {
+pub fn serve(lang: Lang) -> i32 {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -339,8 +416,15 @@ pub fn serve() -> i32 {
             continue;
         }
         let response = match parse(line) {
-            Ok(msg) => handle_message(&msg),
-            Err(e) => Some(error(Json::Null, -32700, &format!("parse error: {}", e))),
+            Ok(msg) => handle_message_lang(&msg, lang),
+            Err(e) => Some(error(
+                Json::Null,
+                -32700,
+                &match lang {
+                    Lang::Zh => format!("解析错误：{}", crate::json::localize_error(&e)),
+                    Lang::En => format!("parse error: {}", e),
+                },
+            )),
         };
         if let Some(response) = response {
             if writeln!(stdout, "{}", response.to_string_compact()).is_err() {

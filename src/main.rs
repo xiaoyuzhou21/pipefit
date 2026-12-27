@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod i18n;
 mod json;
 mod mcp;
 mod probe;
@@ -12,6 +13,7 @@ mod sha256;
 mod skill;
 mod zipstore;
 
+use i18n::Lang;
 use probe::{grade, probe_cli, sanitize, Report, Status, RULESET};
 use skill::{pack_skill, validate_skill, verify_pack, Severity};
 use std::path::{Path, PathBuf};
@@ -42,7 +44,7 @@ macro_rules! out {
     }};
 }
 
-const HELP: &str = "pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
+const HELP_EN: &str = "pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
 Read-only probing: never prompts for input, never phones home.
 
 Usage: pipefit <command> [OPTIONS] [args]
@@ -62,7 +64,7 @@ Options:
   --baseline <file>   Compare against a previous --json report (diff)
   --fail-on-regression  With --baseline: exit 1 if the score dropped
   --fix               Print copy-pasteable fix snippets for lost points
-  --lang <en|zh>      Report language (default en)
+  --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
   --badge <file.svg>  Also write an SVG badge (probe, single target)
   --endpoint <file>   Write shields.io endpoint JSON (badge/probe)
@@ -85,6 +87,8 @@ Examples:
   pipefit skill pack ./my-skill --out my-skill.zip
 
 Environment:
+  LANG / LC_ALL / LC_MESSAGES
+             Locale; containing zh means Chinese (unless --lang given)
   NO_COLOR   Accepted; output is always plain text, never colored
 
 Exit codes:
@@ -94,6 +98,65 @@ Exit codes:
 
 Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
+
+const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分晓。
+只读探测：从不弹交互提示（never prompts），从不联网回传。
+
+用法 Usage: pipefit <命令> [选项] [参数]
+
+命令 Commands:
+  probe <cli>...      给一个或多个 CLI 打 0-100 分（多个时出排行榜）
+  badge <cli>         输出 SVG 分数徽章（或 shields endpoint JSON）
+  mcp                 通过 MCP 提供 probe/skill 工具（stdio JSON-RPC）
+  skill validate <目录>  体检 skill 文件夹（SKILL.md + 引用文件）
+  skill pack <目录>      确定性打包 skill（SHA-256 清单）
+  skill verify <zip>    按清单验证打包好的 skill
+
+选项 Options:
+  --json              在 stdout 输出机读 JSON 报告
+  --fail-under <n>    CI 门禁：任一分数低于 n 时以 1 退出
+  --file <清单>       从文件读目标，每行一个（# 为注释）
+  --baseline <文件>   与之前的 --json 报告对比（diff）
+  --fail-on-regression  配合 --baseline：分数下降时以 1 退出
+  --fix               打印可直接复制的修复片段（补回丢的分）
+  --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
+  --ruleset <v1|v2>   评分口径版本（默认 v2）
+  --badge <文件.svg>  另写一份 SVG 徽章（probe，单目标）
+  --endpoint <文件>   写 shields.io endpoint JSON（badge/probe）
+  --out <文件>        badge/pack 的输出文件
+  --quiet             只打印分数行
+  --verbose           打印逐项检查详情（默认报告）
+  --no-color          关闭彩色输出（输出本来就是纯文本）
+  -h, --help          显示本帮助
+  -V, --version       显示版本
+
+只运行安全探测（--help/-h、--version/-V、一个无效参数），
+每次 3 秒超时、stdin 关闭、输出有上限。
+
+示例 Examples:
+  pipefit probe git
+  pipefit probe git curl ls --json
+  pipefit probe ./my-cli --fail-under 80 --fix --lang zh
+  pipefit probe ./my-cli --baseline last.json --fail-on-regression
+  pipefit badge ./my-cli --out badge.svg
+  pipefit skill pack ./my-skill --out my-skill.zip
+
+环境变量 Environment:
+  LANG / LC_ALL / LC_MESSAGES
+             语言环境；含 zh 即中文（给了 --lang 时以 --lang 为准）
+  NO_COLOR   接受；输出始终是纯文本，从不上色
+
+退出码 Exit codes:
+  0  正常 / 门禁通过
+  1  检查或门禁未通过（分数低于 --fail-under、出现回归等）
+  2  用法错误，或目标无法启动
+
+文档 Docs: https://github.com/xiaoyuzhou21/pipefit
+";
+
+fn help_text(lang: Lang) -> &'static str {
+    lang.pick(HELP_EN, HELP_ZH)
+}
 
 fn json_escape(s: &str) -> String {
     json::escape(s)
@@ -162,13 +225,15 @@ fn report_json_with_baseline(report: &Report, baseline: Option<&BaselineDiff>) -
     ));
     for (i, c) in report.checks.iter().enumerate() {
         s.push_str(&format!(
-            "    {{\"id\": \"{}\", \"name\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"fix\": \"{}\", \"fix_en\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
+             "    {{\"id\": \"{}\", \"name\": \"{}\", \"name_zh\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"detail_zh\": \"{}\", \"fix\": \"{}\", \"fix_en\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
             c.id,
             json_escape(c.name),
+            json_escape(c.name_zh),
             c.score,
             c.max,
             c.status.as_str(),
             json_escape(&sanitize(&c.detail)),
+            json_escape(&sanitize(&c.detail_zh)),
             json_escape(c.fix),
             json_escape(c.fix),
             json_escape(c.fix_zh),
@@ -203,12 +268,6 @@ fn report_json_with_baseline(report: &Report, baseline: Option<&BaselineDiff>) -
     s
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Lang {
-    En,
-    Zh,
-}
-
 fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, ruleset_v1: bool) {
     let (score, ruleset) = if ruleset_v1 {
         (report.score_v1, 1)
@@ -238,17 +297,26 @@ fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, rulese
     }
     outln!();
     for c in &report.checks {
-        let mark = match c.status {
-            Status::Pass => "PASS",
-            Status::Partial => "PART",
-            Status::Fail => "FAIL",
+        let mark = match (lang, &c.status) {
+            (Lang::Zh, Status::Pass) => "通过",
+            (Lang::Zh, Status::Partial) => "部分",
+            (Lang::Zh, Status::Fail) => "未通过",
+            (_, Status::Pass) => "PASS",
+            (_, Status::Partial) => "PART",
+            (_, Status::Fail) => "FAIL",
         };
-        outln!("[{}] {:>3}/{:<3} {}", mark, c.score, c.max, c.name);
-        outln!("       {}", sanitize(&c.detail));
+        outln!(
+            "[{}] {:>3}/{:<3} {}",
+            mark,
+            c.score,
+            c.max,
+            lang.pick(c.name, c.name_zh)
+        );
+        outln!("       {}", sanitize(lang.pick(&c.detail, &c.detail_zh)));
         if c.status != Status::Pass {
             match lang {
                 Lang::En => outln!("       fix: {}", c.fix),
-                Lang::Zh => outln!("       修复: {}", c.fix_zh),
+                Lang::Zh => outln!("       修复建议: {}", c.fix_zh),
             }
             if show_fix {
                 for line in c.snippet.lines() {
@@ -349,27 +417,39 @@ fn take_value(
     i: &mut usize,
     inline: Option<&str>,
     flag: &str,
+    lang: Lang,
 ) -> Result<String, String> {
+    let needs = |flag: &str| match lang {
+        Lang::Zh => format!("{} 需要一个值", flag),
+        Lang::En => format!("{} needs a value", flag),
+    };
     match inline {
-        Some("") => Err(format!("{} needs a value", flag)),
+        Some("") => Err(needs(flag)),
         Some(v) => Ok(v.to_string()),
         None => {
             *i += 1;
-            let v = args
-                .get(*i)
-                .ok_or_else(|| format!("{} needs a value", flag))?;
+            let v = args.get(*i).ok_or_else(|| needs(flag))?;
             if v.len() > 1 && v.starts_with('-') {
-                return Err(format!(
-                    "{} needs a value, got `{}` (use {}=<value> if that is really the value)",
-                    flag, v, flag
-                ));
+                return Err(match lang {
+                    Lang::Zh => format!(
+                        "{} 需要一个值，拿到的是 `{}`（如果那真是值，请用 {}=<值>）",
+                        flag, v, flag
+                    ),
+                    Lang::En => format!(
+                        "{} needs a value, got `{}` (use {}=<value> if that is really the value)",
+                        flag, v, flag
+                    ),
+                });
             }
             Ok(v.clone())
         }
     }
 }
 
-fn parse_opts(args: &[String]) -> Result<Opts, String> {
+fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
+    // Explicit --lang anywhere wins (even for errors before it);
+    // otherwise the caller's language (leading --lang / locale).
+    let lang = Lang::scan_args(args).unwrap_or(initial_lang);
     let mut opts = Opts {
         positional: Vec::new(),
         files: Vec::new(),
@@ -381,7 +461,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         baseline: None,
         fail_on_regression: false,
         fix: false,
-        lang: Lang::En,
+        lang,
         ruleset_v1: false,
         quiet: false,
         help: false,
@@ -415,7 +495,10 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         // error with a pointer, never silently ignored.
         let no_value = |flag: &str| -> Result<(), String> {
             match inline {
-                Some(_) => Err(format!("{} does not take a value", flag)),
+                Some(_) => Err(match lang {
+                    Lang::Zh => format!("{} 不接受值", flag),
+                    Lang::En => format!("{} does not take a value", flag),
+                }),
                 None => Ok(()),
             }
         };
@@ -451,7 +534,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 opts.help = true;
             }
             "--file" => {
-                let v = take_value(args, &mut i, inline, "--file")?;
+                let v = take_value(args, &mut i, inline, "--file", lang)?;
                 opts.files.push(PathBuf::from(v));
             }
             "--json" => {
@@ -476,59 +559,77 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             }
             "--no-color" => no_value("--no-color")?,
             "--fail-under" => {
-                let v = take_value(args, &mut i, inline, "--fail-under")?;
-                opts.fail_under = Some(
-                    v.parse::<u32>()
-                        .map_err(|_| format!("--fail-under must be 0-100, got `{}`", v))?,
-                );
+                let v = take_value(args, &mut i, inline, "--fail-under", lang)?;
+                opts.fail_under = Some(v.parse::<u32>().map_err(|_| match lang {
+                    Lang::Zh => format!("--fail-under 必须是 0-100，拿到的是 `{}`", v),
+                    Lang::En => format!("--fail-under must be 0-100, got `{}`", v),
+                })?);
                 if opts.fail_under.unwrap() > 100 {
-                    return Err("--fail-under must be 0-100".to_string());
+                    return Err(lang
+                        .pick("--fail-under must be 0-100", "--fail-under 必须是 0-100")
+                        .to_string());
                 }
             }
             "--badge" => {
-                let v = take_value(args, &mut i, inline, "--badge")?;
+                let v = take_value(args, &mut i, inline, "--badge", lang)?;
                 opts.badge = Some(PathBuf::from(v));
             }
             "--endpoint" => {
-                let v = take_value(args, &mut i, inline, "--endpoint")?;
+                let v = take_value(args, &mut i, inline, "--endpoint", lang)?;
                 opts.endpoint = Some(PathBuf::from(v));
             }
             "--baseline" => {
-                let v = take_value(args, &mut i, inline, "--baseline")?;
+                let v = take_value(args, &mut i, inline, "--baseline", lang)?;
                 opts.baseline = Some(PathBuf::from(v));
             }
             "--lang" => {
-                let v = take_value(args, &mut i, inline, "--lang")?;
-                match v.as_str() {
-                    "en" => opts.lang = Lang::En,
-                    "zh" | "zh-CN" => opts.lang = Lang::Zh,
-                    _ => return Err("--lang must be en or zh".to_string()),
+                let v = take_value(args, &mut i, inline, "--lang", lang)?;
+                match Lang::parse(&v) {
+                    Some(parsed) => opts.lang = parsed,
+                    None => {
+                        return Err(lang
+                            .pick("--lang must be en or zh", "--lang 只能是 en 或 zh")
+                            .to_string())
+                    }
                 }
             }
             "--ruleset" => {
-                let v = take_value(args, &mut i, inline, "--ruleset")?;
+                let v = take_value(args, &mut i, inline, "--ruleset", lang)?;
                 match v.as_str() {
                     "v2" | "2" => opts.ruleset_v1 = false,
                     "v1" | "1" => opts.ruleset_v1 = true,
-                    _ => return Err("--ruleset must be v1 or v2".to_string()),
+                    _ => {
+                        return Err(lang
+                            .pick("--ruleset must be v1 or v2", "--ruleset 只能是 v1 或 v2")
+                            .to_string())
+                    }
                 }
             }
             "--out" | "-o" => {
-                let v = take_value(args, &mut i, inline, "--out")?;
+                let v = take_value(args, &mut i, inline, "--out", lang)?;
                 opts.out = Some(PathBuf::from(v));
             }
             other if other.starts_with("--") => {
-                return Err(format!("unknown flag `{}`. Try --help.", other));
+                return Err(match lang {
+                    Lang::Zh => format!("未知参数 `{}`。请试 --help（Try --help）。", other),
+                    Lang::En => format!("unknown flag `{}`. Try --help.", other),
+                });
             }
             // An unknown short flag is a usage error too, not a
             // probe target: `probe -x` used to score a nonexistent
             // command named `-x` instead of naming the typo. A
             // target that really starts with `-` goes after `--`.
             other if other.len() > 1 && other.starts_with('-') => {
-                return Err(format!(
-                    "unknown flag `{}`. Try --help (use `--` before a target that starts with `-`).",
-                    other
-                ));
+                return Err(match lang {
+                    Lang::Zh => format!(
+                        "未知参数 `{}`。请试 --help（目标以 `-` 开头时请放在 `--` 之后）。",
+                        other
+                    ),
+                    Lang::En => format!(
+                        "unknown flag `{}`. Try --help (use `--` before a target that starts with `-`).",
+                        other
+                    ),
+                });
             }
             other => opts.positional.push(other.to_string()),
         }
@@ -544,19 +645,28 @@ fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-fn usage_error(msg: &str) -> ExitCode {
-    eprintln!("error: {}", msg);
-    eprintln!("Try `pipefit --help`.");
+fn usage_error(msg: &str, lang: Lang) -> ExitCode {
+    eprintln!("{}: {}", lang.pick("error", "错误"), msg);
+    eprintln!(
+        "{}",
+        lang.pick(
+            "Try `pipefit --help`.",
+            "请试 `pipefit --help`（Try --help）。"
+        )
+    );
     ExitCode::from(2)
 }
 
 /// An option the command does not implement must be a usage error,
 /// never silently ignored — an agent that passed `--fail-under` to
 /// `badge` must not believe a gate ran.
-fn reject_unsupported(opts: &Opts, cmd: &str, allowed: &[&str]) -> Result<(), String> {
+fn reject_unsupported(opts: &Opts, cmd: &str, allowed: &[&str], lang: Lang) -> Result<(), String> {
     for flag in &opts.seen {
         if !allowed.contains(flag) {
-            return Err(format!("{} does not support {}", cmd, flag));
+            return Err(match lang {
+                Lang::Zh => format!("{} 不支持 {}", cmd, flag),
+                Lang::En => format!("{} does not support {}", cmd, flag),
+            });
         }
     }
     Ok(())
@@ -576,15 +686,23 @@ fn compute_baseline_diff(
     report: &Report,
     baseline_path: &Path,
     ruleset_v1: bool,
+    lang: Lang,
 ) -> Result<BaselineDiff, String> {
-    let text = std::fs::read_to_string(baseline_path)
-        .map_err(|e| format!("cannot read baseline {}: {}", baseline_path.display(), e))?;
-    let base = json::parse(strip_bom(&text)).map_err(|e| {
-        format!(
+    let text = std::fs::read_to_string(baseline_path).map_err(|e| match lang {
+        Lang::Zh => format!("无法读取基线 {}：{}", baseline_path.display(), e),
+        Lang::En => format!("cannot read baseline {}: {}", baseline_path.display(), e),
+    })?;
+    let base = json::parse(strip_bom(&text)).map_err(|e| match lang {
+        Lang::Zh => format!(
+            "基线 {} 不是有效的 JSON：{}",
+            baseline_path.display(),
+            json::localize_error(&e)
+        ),
+        Lang::En => format!(
             "baseline {} is not valid JSON: {}",
             baseline_path.display(),
             e
-        )
+        ),
     })?;
     // Accept a single report or a batch report (results[]); for the
     // latter pick the entry for this target (else the first).
@@ -596,9 +714,17 @@ fn compute_baseline_diff(
             .find(|r| r.get("target").and_then(json::Json::as_str) == Some(report.target.as_str()))
             .or_else(|| results.first())
             .cloned()
-            .ok_or("baseline results[] is empty")?
+            .ok_or_else(|| {
+                lang.pick("baseline results[] is empty", "基线 results[] 为空")
+                    .to_string()
+            })?
     } else {
-        return Err("baseline JSON has no numeric \"score\"".to_string());
+        return Err(lang
+            .pick(
+                "baseline JSON has no numeric \"score\"",
+                "基线 JSON 没有数值型 \"score\"",
+            )
+            .to_string());
     };
     // Compare like with like: a v1 run diffs against the baseline's
     // score_v1 when present, not its v2 score.
@@ -606,14 +732,20 @@ fn compute_baseline_diff(
         .get(if ruleset_v1 { "score_v1" } else { "score" })
         .or_else(|| base.get("score"))
         .and_then(json::Json::as_f64)
-        .ok_or("baseline JSON has no numeric \"score\"")?;
+        .ok_or_else(|| {
+            lang.pick(
+                "baseline JSON has no numeric \"score\"",
+                "基线 JSON 没有数值型 \"score\"",
+            )
+            .to_string()
+        })?;
     // A hand-edited or foreign baseline must not silently diff
     // against 9999 or 76.5: scores are integers in 0..=100.
     if base_score.fract() != 0.0 || !(0.0..=100.0).contains(&base_score) {
-        return Err(format!(
-            "baseline score {} is not an integer in 0-100",
-            base_score
-        ));
+        return Err(match lang {
+            Lang::Zh => format!("基线分数 {} 不是 0-100 的整数", base_score),
+            Lang::En => format!("baseline score {} is not an integer in 0-100", base_score),
+        });
     }
     let base_score = base_score as i64;
     let now = effective_score(report, ruleset_v1);
@@ -670,13 +802,15 @@ fn print_baseline_diff(diff: &BaselineDiff, lang: Lang) {
     }
 }
 
-fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
-    let opts = match parse_opts(args) {
+fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode {
+    let lang = Lang::scan_args(args).unwrap_or(initial_lang);
+    let opts = match parse_opts(args, initial_lang) {
         Ok(o) => o,
-        Err(e) => return usage_error(&e),
+        Err(e) => return usage_error(&e, lang),
     };
+    let lang = opts.lang;
     if opts.help {
-        out!("{}", HELP);
+        out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
     let (cmd, allowed): (&str, &[&str]) = if badge_only {
@@ -713,11 +847,17 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
             ],
         )
     };
-    if let Err(e) = reject_unsupported(&opts, cmd, allowed) {
-        return usage_error(&e);
+    if let Err(e) = reject_unsupported(&opts, cmd, allowed, lang) {
+        return usage_error(&e, lang);
     }
     if opts.fail_on_regression && opts.baseline.is_none() {
-        return usage_error("--fail-on-regression needs --baseline <file>");
+        return usage_error(
+            lang.pick(
+                "--fail-on-regression needs --baseline <file>",
+                "--fail-on-regression 需要 --baseline <文件>",
+            ),
+            lang,
+        );
     }
     // Resolve target list: positional + --file lines, deduped.
     let mut targets: Vec<String> = Vec::new();
@@ -731,14 +871,28 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
             use std::io::Read;
             let mut buf = String::new();
             if std::io::stdin().read_to_string(&mut buf).is_err() {
-                return usage_error("cannot read target list from stdin");
+                return usage_error(
+                    lang.pick(
+                        "cannot read target list from stdin",
+                        "无法从 stdin 读取目标清单",
+                    ),
+                    lang,
+                );
             }
             buf
         } else {
             match std::fs::read_to_string(file) {
                 Ok(t) => t,
                 Err(e) => {
-                    return usage_error(&format!("cannot read --file {}: {}", file.display(), e))
+                    return usage_error(
+                        &match lang {
+                            Lang::Zh => format!("无法读取 --file {}：{}", file.display(), e),
+                            Lang::En => {
+                                format!("cannot read --file {}: {}", file.display(), e)
+                            }
+                        },
+                        lang,
+                    )
                 }
             }
         };
@@ -764,10 +918,19 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         }
     }
     if targets.is_empty() {
-        return usage_error("probe needs a command, e.g. `pipefit probe git`");
+        return usage_error(
+            lang.pick(
+                "probe needs a command, e.g. `pipefit probe git`",
+                "probe 需要一个命令，如 `pipefit probe git`",
+            ),
+            lang,
+        );
     }
     if badge_only && targets.len() > 1 {
-        return usage_error("badge takes exactly one command");
+        return usage_error(
+            lang.pick("badge takes exactly one command", "badge 只接受一个命令"),
+            lang,
+        );
     }
     // Single-target options are usage errors up front, not after a
     // leaderboard has already been printed.
@@ -778,7 +941,13 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
             ("--baseline", opts.baseline.is_some()),
         ] {
             if present {
-                return usage_error(&format!("{} needs exactly one target", flag));
+                return usage_error(
+                    &match lang {
+                        Lang::Zh => format!("{} 需要恰好一个目标", flag),
+                        Lang::En => format!("{} needs exactly one target", flag),
+                    },
+                    lang,
+                );
             }
         }
     }
@@ -794,7 +963,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
                     badge_endpoint_json(report, effective_score(report, opts.ruleset_v1)),
                 );
             }
-            eprintln!("error: cannot run `{}`: {}", target, err);
+            eprintln!(
+                "{}: {}",
+                lang.pick("error", "错误"),
+                match lang {
+                    Lang::Zh => format!("无法运行 `{}`：{}", target, err),
+                    Lang::En => format!("cannot run `{}`: {}", target, err),
+                }
+            );
             return ExitCode::from(2);
         }
         let score = effective_score(report, opts.ruleset_v1);
@@ -802,7 +978,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         // instead of letting one silently swallow the other.
         if let Some(path) = &opts.endpoint {
             if let Err(e) = std::fs::write(path, badge_endpoint_json(report, score)) {
-                eprintln!("error: cannot write {}: {}", path.display(), e);
+                eprintln!(
+                    "{}: {}",
+                    lang.pick("error", "错误"),
+                    match lang {
+                        Lang::Zh => format!("无法写入 {}：{}", path.display(), e),
+                        Lang::En => format!("cannot write {}: {}", path.display(), e),
+                    }
+                );
                 return ExitCode::from(1);
             }
             match opts.lang {
@@ -826,7 +1009,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         match &opts.out {
             Some(path) => {
                 if let Err(e) = std::fs::write(path, &svg) {
-                    eprintln!("error: cannot write {}: {}", path.display(), e);
+                    eprintln!(
+                        "{}: {}",
+                        lang.pick("error", "错误"),
+                        match lang {
+                            Lang::Zh => format!("无法写入 {}：{}", path.display(), e),
+                            Lang::En => format!("cannot write {}: {}", path.display(), e),
+                        }
+                    );
                     return ExitCode::from(1);
                 }
                 match opts.lang {
@@ -860,10 +1050,12 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     // --json mode the diff is embedded in the report (stdout must
     // stay one parseable JSON document for agents).
     let baseline_diff = match (&opts.baseline, any_spawn_error) {
-        (Some(path), false) => match compute_baseline_diff(&reports[0], path, opts.ruleset_v1) {
-            Ok(diff) => Some(diff),
-            Err(e) => return usage_error(&e),
-        },
+        (Some(path), false) => {
+            match compute_baseline_diff(&reports[0], path, opts.ruleset_v1, lang) {
+                Ok(diff) => Some(diff),
+                Err(e) => return usage_error(&e, lang),
+            }
+        }
         _ => None,
     };
     if opts.json {
@@ -916,7 +1108,13 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         }
         for (i, r) in sorted.iter().enumerate() {
             match &r.spawn_error {
-                Some(err) => outln!("{:>2}. {:<24}  ERROR  {}", i + 1, r.target, err),
+                Some(err) => outln!(
+                    "{:>2}. {:<24}  {}  {}",
+                    i + 1,
+                    r.target,
+                    lang.pick("ERROR", "错误"),
+                    err
+                ),
                 None => outln!(
                     "{:>2}. {:<24}  {:>3}/100  {}",
                     i + 1,
@@ -938,7 +1136,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
 
     for r in &reports {
         if let Some(err) = &r.spawn_error {
-            eprintln!("error: cannot run `{}`: {}", r.target, err);
+            eprintln!(
+                "{}: {}",
+                lang.pick("error", "错误"),
+                match lang {
+                    Lang::Zh => format!("无法运行 `{}`：{}", r.target, err),
+                    Lang::En => format!("cannot run `{}`: {}", r.target, err),
+                }
+            );
         }
     }
     if any_spawn_error {
@@ -948,7 +1153,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
     if let Some(path) = &opts.badge {
         let svg = badge_svg(effective_score(&reports[0], opts.ruleset_v1));
         if let Err(e) = std::fs::write(path, svg) {
-            eprintln!("error: cannot write badge {}: {}", path.display(), e);
+            eprintln!(
+                "{}: {}",
+                lang.pick("error", "错误"),
+                match lang {
+                    Lang::Zh => format!("无法写入徽章 {}：{}", path.display(), e),
+                    Lang::En => format!("cannot write badge {}: {}", path.display(), e),
+                }
+            );
             return ExitCode::from(1);
         }
     }
@@ -956,7 +1168,14 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
         let endpoint =
             badge_endpoint_json(&reports[0], effective_score(&reports[0], opts.ruleset_v1));
         if let Err(e) = std::fs::write(path, endpoint) {
-            eprintln!("error: cannot write endpoint {}: {}", path.display(), e);
+            eprintln!(
+                "{}: {}",
+                lang.pick("error", "错误"),
+                match lang {
+                    Lang::Zh => format!("无法写入 endpoint {}：{}", path.display(), e),
+                    Lang::En => format!("cannot write endpoint {}: {}", path.display(), e),
+                }
+            );
             return ExitCode::from(1);
         }
     }
@@ -978,24 +1197,38 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
             .collect();
         if !below.is_empty() {
             for r in below {
-                eprintln!(
-                    "pipefit gate: {} score {} is below --fail-under {}",
-                    r.target,
-                    effective_score(r, opts.ruleset_v1),
-                    threshold
-                );
+                match lang {
+                    Lang::Zh => eprintln!(
+                        "pipefit 门禁：{} 分数 {} 低于 --fail-under {}",
+                        r.target,
+                        effective_score(r, opts.ruleset_v1),
+                        threshold
+                    ),
+                    Lang::En => eprintln!(
+                        "pipefit gate: {} score {} is below --fail-under {}",
+                        r.target,
+                        effective_score(r, opts.ruleset_v1),
+                        threshold
+                    ),
+                }
             }
             return ExitCode::from(1);
         }
     }
     if regression && opts.fail_on_regression {
-        eprintln!("pipefit gate: score regressed against baseline");
+        eprintln!(
+            "{}",
+            lang.pick(
+                "pipefit gate: score regressed against baseline",
+                "pipefit 门禁：分数较基线下降"
+            )
+        );
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS
 }
 
-fn print_validation(dir: &Path, v: &skill::Validation, json: bool) {
+fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang) {
     if json {
         let mut s = String::new();
         s.push_str("{\n");
@@ -1013,13 +1246,14 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool) {
         ));
         for (i, f) in v.findings.iter().enumerate() {
             s.push_str(&format!(
-                "    {{\"severity\": \"{}\", \"file\": \"{}\", \"message\": \"{}\"}}{}\n",
+                "    {{\"severity\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}{}\n",
                 match f.severity {
                     Severity::Error => "error",
                     Severity::Warning => "warning",
                 },
                 json_escape(&f.file),
                 json_escape(&f.message),
+                json_escape(&f.message_zh),
                 if i + 1 == v.findings.len() { "" } else { "," }
             ));
         }
@@ -1027,80 +1261,145 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool) {
         out!("{}", s);
         return;
     }
-    outln!(
-        "pipefit skill validate: {} (name: {})",
-        dir.display(),
-        v.name.as_deref().unwrap_or("<missing>")
-    );
+    match lang {
+        Lang::Zh => outln!(
+            "pipefit skill 体检: {} (name: {})",
+            dir.display(),
+            v.name.as_deref().unwrap_or("<缺失>")
+        ),
+        Lang::En => outln!(
+            "pipefit skill validate: {} (name: {})",
+            dir.display(),
+            v.name.as_deref().unwrap_or("<missing>")
+        ),
+    }
     if let Some(d) = &v.description {
-        outln!("description: {}", sanitize(d));
+        outln!("{}: {}", lang.pick("description", "描述"), sanitize(d));
     }
     for f in &v.findings {
         outln!(
             "[{}] {}: {}",
-            match f.severity {
-                Severity::Error => "ERROR",
-                Severity::Warning => "WARN ",
+            match (lang, &f.severity) {
+                (Lang::Zh, Severity::Error) => "严重",
+                (Lang::Zh, Severity::Warning) => "警告",
+                (_, Severity::Error) => "ERROR",
+                (_, Severity::Warning) => "WARN ",
             },
             f.file,
-            f.message
+            lang.pick(&f.message, &f.message_zh)
         );
     }
-    outln!(
-        "{} files, {} errors, {} warnings -> {}",
-        v.files.len(),
-        v.errors(),
-        v.warnings(),
-        if v.ok() { "OK" } else { "FAILED" }
-    );
+    match lang {
+        Lang::Zh => outln!(
+            "{} 个文件，{} 个严重，{} 个警告 -> {}",
+            v.files.len(),
+            v.errors(),
+            v.warnings(),
+            if v.ok() { "通过" } else { "未通过" }
+        ),
+        Lang::En => outln!(
+            "{} files, {} errors, {} warnings -> {}",
+            v.files.len(),
+            v.errors(),
+            v.warnings(),
+            if v.ok() { "OK" } else { "FAILED" }
+        ),
+    }
 }
 
-fn cmd_skill(args: &[String]) -> ExitCode {
-    let Some(sub) = args.first() else {
-        return usage_error("skill needs a subcommand: validate | pack | verify");
+fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
+    let lang = Lang::scan_args(args).unwrap_or(initial_lang);
+    // `--lang` may sit before the subcommand too
+    // (`skill --lang zh validate <dir>`); strip those pairs so the
+    // subcommand is first again. Later ones go through parse_opts.
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if rest.is_empty() && args[i] == "--lang" && i + 1 < args.len() {
+            i += 2;
+            continue;
+        }
+        if rest.is_empty() && args[i].starts_with("--lang=") {
+            i += 1;
+            continue;
+        }
+        rest.push(args[i].clone());
+        i += 1;
+    }
+    let Some(sub) = rest.first().cloned() else {
+        return usage_error(
+            lang.pick(
+                "skill needs a subcommand: validate | pack | verify",
+                "skill 需要子命令：validate | pack | verify",
+            ),
+            lang,
+        );
     };
     if matches!(sub.as_str(), "-h" | "--help" | "help") {
-        out!("{}", HELP);
+        out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
     if !matches!(sub.as_str(), "validate" | "pack" | "verify") {
-        return usage_error(&format!(
-            "unknown skill subcommand `{}` (validate | pack | verify)",
-            sub
-        ));
+        return usage_error(
+            &match lang {
+                Lang::Zh => format!("未知 skill 子命令 `{}`（validate | pack | verify）", sub),
+                Lang::En => {
+                    format!(
+                        "unknown skill subcommand `{}` (validate | pack | verify)",
+                        sub
+                    )
+                }
+            },
+            lang,
+        );
     }
-    let opts = match parse_opts(&args[1..]) {
+    let opts = match parse_opts(&rest[1..], lang) {
         Ok(o) => o,
-        Err(e) => return usage_error(&e),
+        Err(e) => return usage_error(&e, lang),
     };
+    let lang = opts.lang;
     if opts.help {
-        out!("{}", HELP);
+        out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
     let allowed: &[&str] = if sub == "pack" {
-        &["--help", "--json", "--out", "--no-color"]
+        &["--help", "--json", "--out", "--no-color", "--lang"]
     } else {
-        &["--help", "--json", "--no-color"]
+        &["--help", "--json", "--no-color", "--lang"]
     };
-    if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed) {
-        return usage_error(&e);
+    if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed, lang) {
+        return usage_error(&e, lang);
     }
     let Some(target) = opts.positional.first() else {
-        return usage_error(&format!("skill {} needs a path", sub));
+        return usage_error(
+            &match lang {
+                Lang::Zh => format!("skill {} 需要一个路径", sub),
+                Lang::En => format!("skill {} needs a path", sub),
+            },
+            lang,
+        );
     };
     // Never silently ignore an extra path: an agent that passed two
     // dirs must learn only one would have been checked.
     if let Some(extra) = opts.positional.get(1) {
-        return usage_error(&format!(
-            "skill {} takes exactly one path, got extra `{}`",
-            sub, extra
-        ));
+        return usage_error(
+            &match lang {
+                Lang::Zh => format!("skill {} 只接受一个路径，多了 `{}`", sub, extra),
+                Lang::En => {
+                    format!(
+                        "skill {} takes exactly one path, got extra `{}`",
+                        sub, extra
+                    )
+                }
+            },
+            lang,
+        );
     }
     match sub.as_str() {
         "validate" => {
             let dir = Path::new(target);
             let v = validate_skill(dir);
-            print_validation(dir, &v, opts.json);
+            print_validation(dir, &v, opts.json, lang);
             if v.ok() {
                 ExitCode::SUCCESS
             } else {
@@ -1111,14 +1410,29 @@ fn cmd_skill(args: &[String]) -> ExitCode {
             let dir = Path::new(target);
             let v = validate_skill(dir);
             if !v.ok() {
-                print_validation(dir, &v, opts.json);
-                eprintln!("error: refusing to pack a skill with validation errors");
+                print_validation(dir, &v, opts.json, lang);
+                eprintln!(
+                    "{}: {}",
+                    lang.pick("error", "错误"),
+                    lang.pick(
+                        "refusing to pack a skill with validation errors",
+                        "拒绝打包有严重问题的 skill"
+                    )
+                );
                 return ExitCode::from(1);
             }
             let (zip, _manifest) = match pack_skill(dir, &v) {
                 Ok(z) => z,
                 Err(e) => {
-                    eprintln!("error: {}", e);
+                    eprintln!(
+                        "{}: {}",
+                        lang.pick("error", "错误"),
+                        if lang.is_zh() {
+                            skill::localize_problem(&e)
+                        } else {
+                            e
+                        }
+                    );
                     return ExitCode::from(1);
                 }
             };
@@ -1131,7 +1445,14 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from(default_out));
             if let Err(e) = std::fs::write(&out, &zip) {
-                eprintln!("error: cannot write {}: {}", out.display(), e);
+                eprintln!(
+                    "{}: {}",
+                    lang.pick("error", "错误"),
+                    match lang {
+                        Lang::Zh => format!("无法写入 {}：{}", out.display(), e),
+                        Lang::En => format!("cannot write {}: {}", out.display(), e),
+                    }
+                );
                 return ExitCode::from(1);
             }
             let hash = sha256::sha256_hex(&zip);
@@ -1145,13 +1466,22 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                     v.warnings()
                 );
             } else {
-                outln!(
-                    "packed {} files ({} warnings) -> {} ({} bytes)",
-                    v.files.len(),
-                    v.warnings(),
-                    out.display(),
-                    zip.len()
-                );
+                match lang {
+                    Lang::Zh => outln!(
+                        "已打包 {} 个文件（{} 个警告）-> {}（{} 字节）",
+                        v.files.len(),
+                        v.warnings(),
+                        out.display(),
+                        zip.len()
+                    ),
+                    Lang::En => outln!(
+                        "packed {} files ({} warnings) -> {} ({} bytes)",
+                        v.files.len(),
+                        v.warnings(),
+                        out.display(),
+                        zip.len()
+                    ),
+                }
                 outln!("sha256: {}", hash);
             }
             ExitCode::SUCCESS
@@ -1159,14 +1489,32 @@ fn cmd_skill(args: &[String]) -> ExitCode {
         "verify" => {
             if let Ok(meta) = std::fs::metadata(target) {
                 if meta.len() > 64 * 1024 * 1024 {
-                    eprintln!("error: pack too large ({} bytes, max 64 MiB)", meta.len());
+                    eprintln!(
+                        "{}: {}",
+                        lang.pick("error", "错误"),
+                        match lang {
+                            Lang::Zh => {
+                                format!("包太大（{} 字节，最多 64 MiB）", meta.len())
+                            }
+                            Lang::En => {
+                                format!("pack too large ({} bytes, max 64 MiB)", meta.len())
+                            }
+                        }
+                    );
                     return ExitCode::from(1);
                 }
             }
             let bytes = match std::fs::read(target) {
                 Ok(b) => b,
                 Err(e) => {
-                    eprintln!("error: cannot read {}: {}", target, e);
+                    eprintln!(
+                        "{}: {}",
+                        lang.pick("error", "错误"),
+                        match lang {
+                            Lang::Zh => format!("无法读取 {}：{}", target, e),
+                            Lang::En => format!("cannot read {}: {}", target, e),
+                        }
+                    );
                     return ExitCode::from(1);
                 }
             };
@@ -1178,24 +1526,48 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                     .iter()
                     .map(|p| format!("\"{}\"", json_escape(p)))
                     .collect();
+                let problems_zh: Vec<String> = report
+                    .problems
+                    .iter()
+                    .map(|p| format!("\"{}\"", json_escape(&skill::localize_problem(p))))
+                    .collect();
                 outln!(
-                    "{{\"tool\": \"pipefit\", \"pack\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"problems\": [{}]}}",
+                    "{{\"tool\": \"pipefit\", \"pack\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"problems\": [{}], \"problems_zh\": [{}]}}",
                     json_escape(target),
                     ok,
                     report.files_checked,
-                    problems.join(", ")
+                    problems.join(", "),
+                    problems_zh.join(", ")
                 );
             } else if ok {
-                outln!(
-                    "verify OK: {} ({} files, all hashes match)",
-                    target,
-                    report.files_checked
-                );
+                match lang {
+                    Lang::Zh => outln!(
+                        "验证通过: {}（{} 个文件，哈希全部匹配）",
+                        target,
+                        report.files_checked
+                    ),
+                    Lang::En => outln!(
+                        "verify OK: {} ({} files, all hashes match)",
+                        target,
+                        report.files_checked
+                    ),
+                }
             } else {
                 for p in &report.problems {
-                    outln!("[ERROR] {}", p);
+                    outln!(
+                        "[{}] {}",
+                        lang.pick("ERROR", "严重"),
+                        if lang.is_zh() {
+                            skill::localize_problem(p)
+                        } else {
+                            p.clone()
+                        }
+                    );
                 }
-                outln!("verify FAILED: {} problem(s)", report.problems.len());
+                match lang {
+                    Lang::Zh => outln!("验证未通过: {} 个问题", report.problems.len()),
+                    Lang::En => outln!("verify FAILED: {} problem(s)", report.problems.len()),
+                }
             }
             if ok {
                 ExitCode::SUCCESS
@@ -1203,45 +1575,163 @@ fn cmd_skill(args: &[String]) -> ExitCode {
                 ExitCode::from(1)
             }
         }
-        other => usage_error(&format!(
-            "unknown skill subcommand `{}` (validate | pack | verify)",
-            other
-        )),
+        other => usage_error(
+            &match lang {
+                Lang::Zh => format!("未知 skill 子命令 `{}`（validate | pack | verify）", other),
+                Lang::En => {
+                    format!(
+                        "unknown skill subcommand `{}` (validate | pack | verify)",
+                        other
+                    )
+                }
+            },
+            lang,
+        ),
     }
 }
 
+/// Strip leading `--lang <v>` / `--lang=<v>` pairs (explicit
+/// language may precede the command: `pipefit --lang zh probe git`).
+/// Returns (language, remaining args). An invalid leading value is
+/// reported by the caller via the returned error string.
+fn strip_leading_lang(args: &[String]) -> (Lang, Vec<String>, Option<String>) {
+    let mut lang = Lang::detect();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--lang" {
+            match args.get(i + 1) {
+                Some(v) => match Lang::parse(v) {
+                    Some(parsed) => lang = parsed,
+                    None => {
+                        return (
+                            lang,
+                            args[i..].to_vec(),
+                            Some(
+                                lang.pick("--lang must be en or zh", "--lang 只能是 en 或 zh")
+                                    .to_string(),
+                            ),
+                        )
+                    }
+                },
+                None => {
+                    return (
+                        lang,
+                        args[i..].to_vec(),
+                        Some(
+                            lang.pick("--lang needs a value", "--lang 需要一个值")
+                                .to_string(),
+                        ),
+                    )
+                }
+            }
+            i += 2;
+        } else if let Some(v) = args[i].strip_prefix("--lang=") {
+            match Lang::parse(v) {
+                Some(parsed) => lang = parsed,
+                None => {
+                    return (
+                        lang,
+                        args[i..].to_vec(),
+                        Some(
+                            lang.pick("--lang must be en or zh", "--lang 只能是 en 或 zh")
+                                .to_string(),
+                        ),
+                    )
+                }
+            }
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    (lang, args[i..].to_vec(), None)
+}
+
+/// True when every remaining arg is a `--lang` pair (so
+/// `--help --lang zh` is help, not a usage error).
+fn only_lang_args(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--lang" && i + 1 < args.len() && Lang::parse(&args[i + 1]).is_some() {
+            i += 2;
+        } else if args[i]
+            .strip_prefix("--lang=")
+            .map(|v| Lang::parse(v).is_some())
+            .unwrap_or(false)
+        {
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (lang, args, lang_error) = strip_leading_lang(&raw);
+    if let Some(e) = lang_error {
+        return usage_error(&e, lang);
+    }
+    // Explicit --lang anywhere after the command also counts for
+    // top-level help/errors (`pipefit --help --lang zh`).
+    let lang = Lang::scan_args(&args).unwrap_or(lang);
     match args.first().map(|s| s.as_str()) {
-        None => usage_error("no command given"),
+        None => usage_error(lang.pick("no command given", "没有给出命令"), lang),
         // Extra arguments are never silently ignored, including
         // after --help/--version (`pipefit --version extra` used
-        // to exit 0 as if `extra` had been understood).
+        // to exit 0 as if `extra` had been understood). `--lang`
+        // pairs are the one exception: they only pick the language.
         Some(flag @ ("--help" | "-h" | "help" | "--version" | "-V" | "version"))
-            if args.len() > 1 =>
+            if args.len() > 1 && !only_lang_args(&args[1..]) =>
         {
-            usage_error(&format!("`{}` takes no extra arguments", flag))
+            usage_error(
+                &match lang {
+                    Lang::Zh => format!("`{}` 不接受额外参数", flag),
+                    Lang::En => format!("`{}` takes no extra arguments", flag),
+                },
+                lang,
+            )
         }
         Some("--help") | Some("-h") | Some("help") => {
-            out!("{}", HELP);
+            out!("{}", help_text(lang));
             ExitCode::SUCCESS
         }
         Some("--version") | Some("-V") | Some("version") => {
             outln!("pipefit {}", VERSION);
             ExitCode::SUCCESS
         }
-        Some("probe") => cmd_probe(&args[1..], false),
-        Some("badge") => cmd_probe(&args[1..], true),
-        Some("skill") => cmd_skill(&args[1..]),
-        Some("mcp") => match args.get(1).map(|s| s.as_str()) {
-            None => ExitCode::from(mcp::serve() as u8),
-            Some("-h") | Some("--help") | Some("help") if args.len() == 2 => {
-                out!("{}", HELP);
+        Some("probe") => cmd_probe(&args[1..], false, lang),
+        Some("badge") => cmd_probe(&args[1..], true, lang),
+        Some("skill") => cmd_skill(&args[1..], lang),
+        Some("mcp") => {
+            let rest = &args[1..];
+            if rest.is_empty() || only_lang_args(rest) {
+                ExitCode::from(mcp::serve(lang) as u8)
+            } else if matches!(
+                rest.first().map(|s| s.as_str()),
+                Some("-h" | "--help" | "help")
+            ) && only_lang_args(&rest[1..])
+            {
+                out!("{}", help_text(lang));
                 ExitCode::SUCCESS
+            } else {
+                usage_error(
+                    &match lang {
+                        Lang::Zh => format!("mcp 不接受参数，拿到的是 `{}`", rest[0]),
+                        Lang::En => format!("mcp takes no arguments, got `{}`", rest[0]),
+                    },
+                    lang,
+                )
             }
-            Some(other) => usage_error(&format!("mcp takes no arguments, got `{}`", other)),
-        },
-        Some(other) => usage_error(&format!("unknown command `{}`", other)),
+        }
+        Some(other) => usage_error(
+            &match lang {
+                Lang::Zh => format!("未知命令 `{}`", other),
+                Lang::En => format!("unknown command `{}`", other),
+            },
+            lang,
+        ),
     }
 }
 
@@ -1263,16 +1753,21 @@ mod tests {
     #[test]
     fn own_help_fits_economy_budget() {
         assert!(
-            HELP.chars().count() <= 4500,
+            HELP_EN.chars().count() <= 4500,
             "help is {} chars",
-            HELP.chars().count()
+            HELP_EN.chars().count()
         );
-        assert!(HELP.lines().count() <= 100);
+        assert!(HELP_EN.lines().count() <= 100);
+        assert!(HELP_ZH.chars().count() <= 4500);
+        assert!(HELP_ZH.lines().count() <= 100);
     }
     #[test]
     fn own_help_advertises_json() {
-        assert!(HELP.contains("--json"));
-        assert!(HELP.contains("Usage:"));
-        assert!(HELP.contains("Examples:"));
+        assert!(HELP_EN.contains("--json"));
+        assert!(HELP_ZH.contains("--json"));
+        assert!(HELP_EN.contains("Usage:"));
+        assert!(HELP_ZH.contains("用法"));
+        assert!(HELP_EN.contains("Examples:"));
+        assert!(HELP_ZH.contains("示例"));
     }
 }

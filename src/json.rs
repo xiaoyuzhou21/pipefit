@@ -318,6 +318,39 @@ fn parse_hex4(bytes: &[u8], pos: &mut usize) -> Result<u16, String> {
     Ok(value)
 }
 
+/// Chinese rendering of a JSON parse error (inner technical detail
+/// of baseline parsing; English original stays available).
+pub fn localize_error(en: &str) -> String {
+    const EXACT: &[(&str, &str)] = &[
+        ("nesting too deep", "嵌套太深"),
+        ("unexpected end of input", "输入意外结束"),
+        ("object key must be a string", "对象键必须是字符串"),
+        ("expected ':' in object", "对象中应有 ':'"),
+        ("expected ',' or '}' in object", "对象中应有 ',' 或 '}'"),
+        ("expected ',' or ']' in array", "数组中应有 ',' 或 ']'"),
+        ("unterminated string", "字符串未闭合"),
+        ("unterminated escape", "转义未闭合"),
+        ("invalid escape", "无效转义"),
+        ("control character in string", "字符串中有控制字符"),
+        ("bad \\u escape", "\\u 转义错误"),
+    ];
+    for (e, z) in EXACT {
+        if en == *e {
+            return z.to_string();
+        }
+    }
+    if let Some(rest) = en.strip_prefix("trailing characters at byte ") {
+        return format!("第 {} 字节处有多余字符", rest);
+    }
+    if let Some(rest) = en.strip_prefix("invalid literal at byte ") {
+        return format!("第 {} 字节处字面量无效", rest);
+    }
+    if let Some(rest) = en.strip_prefix("unexpected byte ") {
+        return format!("意外的字节 {}", rest.replace(" at ", "，位于 "));
+    }
+    en.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,7 +2,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn pipefit() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_pipefit"))
+    // Pin an English locale so language-following output does not
+    // make the English assertions host-dependent; language tests
+    // override LANG/LC_* explicitly.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pipefit"));
+    cmd.env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env("LANG", "C.UTF-8");
+    cmd
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -272,7 +279,7 @@ fn fix_and_chinese_report() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("体检"), "{}", text);
-    assert!(text.contains("修复:"), "{}", text);
+    assert!(text.contains("修复建议:"), "{}", text);
     assert!(text.contains("       | "), "snippet lines: {}", text);
 }
 
@@ -881,4 +888,134 @@ fn denied_prose_signals_earn_no_points() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------- interface language (zh/en) ----------
+
+fn pipefit_env(lang: &str) -> Command {
+    let mut cmd = pipefit();
+    cmd.env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env("LANG", lang);
+    cmd
+}
+
+#[test]
+fn zh_locale_help_report_and_errors_are_chinese() {
+    let out = pipefit_env("zh_CN.UTF-8").arg("--help").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("用法"), "zh help: {}", text);
+    assert!(text.contains("命令"), "zh help: {}", text);
+
+    let out = pipefit_env("zh_CN.UTF-8")
+        .args(["probe", "ls"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("体检"), "zh report: {}", text);
+    assert!(
+        text.contains("通过") || text.contains("未通过"),
+        "zh report status: {}",
+        text
+    );
+
+    let out = pipefit_env("zh_CN.UTF-8")
+        .args(["probe", "ls", "--nope"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("未知参数"), "zh error: {}", err);
+}
+
+#[test]
+fn explicit_lang_wins_anywhere_and_en_does_not_regress() {
+    // Explicit --lang beats a Chinese locale, in any position.
+    for args in [
+        vec!["--lang", "en", "--help"],
+        vec!["--help", "--lang", "en"],
+        vec!["probe", "--help", "--lang=en"],
+    ] {
+        let out = pipefit_env("zh_CN.UTF-8").args(&args).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("Usage:"), "en help for {:?}: {}", args, text);
+        assert!(!text.contains("用法"), "en help for {:?}: {}", args, text);
+    }
+    // And --lang zh beats an English locale, before the command too.
+    let out = pipefit_env("en_US.UTF-8")
+        .args(["--lang", "zh", "probe", "ls", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("体检"));
+    // English locale stays English.
+    let out = pipefit_env("en_US.UTF-8")
+        .args(["probe", "ls", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("pipefit probe:"));
+}
+
+#[test]
+fn locale_priority_lc_all_over_lang() {
+    let mut cmd = pipefit();
+    cmd.env("LC_ALL", "en_US.UTF-8")
+        .env_remove("LC_MESSAGES")
+        .env("LANG", "zh_CN.UTF-8")
+        .arg("--help");
+    let out = cmd.output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Usage:"));
+
+    let mut cmd = pipefit();
+    cmd.env("LC_ALL", "")
+        .env("LC_MESSAGES", "zh_CN.UTF-8")
+        .env("LANG", "en_US.UTF-8")
+        .arg("--help");
+    let out = cmd.output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("用法"));
+}
+
+#[test]
+fn json_keys_stay_english_in_zh_locale() {
+    let out = pipefit_env("zh_CN.UTF-8")
+        .args(["probe", "ls", "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for key in [
+        "\"score\"",
+        "\"checks\"",
+        "\"name\"",
+        "\"detail\"",
+        "\"fix\"",
+    ] {
+        assert!(text.contains(key), "missing {} in {}", key, text);
+    }
+    assert!(text.contains("\"name_zh\""), "zh values present: {}", text);
+    assert!(
+        text.contains("\"detail_zh\""),
+        "zh values present: {}",
+        text
+    );
+}
+
+#[test]
+fn skill_validate_zh_and_lang_flag() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let sample = root.join("examples/sample-skill");
+    if !sample.exists() {
+        return;
+    }
+    let out = pipefit_env("en_US.UTF-8")
+        .args([
+            "skill",
+            "--lang",
+            "zh",
+            "validate",
+            sample.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("体检"), "zh skill validate: {}", text);
+    assert!(text.contains("通过"), "zh skill validate: {}", text);
 }

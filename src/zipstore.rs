@@ -450,6 +450,101 @@ pub fn validate_entry_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Chinese rendering of a zipstore error string (English originals
+/// stay in JSON; this feeds human output). Pattern-based so the
+/// error type stays a plain String everywhere.
+pub fn localize_error(en: &str) -> String {
+    // (English prefix, Chinese prefix) — remainder kept verbatim.
+    const PREFIXES: &[(&str, &str)] = &[
+        ("duplicate ", "重复条目被拒绝："),
+        ("case-colliding ", "大小写冲突的条目被拒绝："),
+        (
+            "bad local header signature at offset ",
+            "本地头签名错误，偏移 ",
+        ),
+        ("forbidden general-purpose flags ", "禁止的通用标志 "),
+        ("unsupported compression method ", "不支持的压缩方法 "),
+        ("stored entry at offset ", "存储条目偏移 "),
+        ("CRC mismatch for entry ", "条目 CRC 不匹配："),
+        ("central entry ", "中央目录条目 "),
+        (
+            "central directory does not match local headers: entry ",
+            "中央目录与本地头不一致：条目 ",
+        ),
+        ("absolute entry path rejected: ", "拒绝绝对条目路径："),
+        (
+            "backslash in entry path rejected: ",
+            "拒绝条目路径中的反斜杠：",
+        ),
+        (
+            "drive-letter entry path rejected: ",
+            "拒绝带盘符的条目路径：",
+        ),
+        ("empty path component", "拒绝空路径组件"),
+        ("path traversal rejected: ", "拒绝路径穿越："),
+        (
+            "path component ending in",
+            "拒绝以 '.' 或空格结尾的路径组件",
+        ),
+        ("colon in entry path rejected", "拒绝条目路径中的冒号"),
+        (
+            "Windows reserved device name rejected: ",
+            "拒绝 Windows 保留设备名：",
+        ),
+    ];
+    const EXACT: &[(&str, &str)] = &[
+        ("truncated header", "文件头被截断"),
+        ("truncated end record", "结束记录被截断"),
+        ("too many entries", "条目太多"),
+        ("too many central entries", "中央目录条目太多"),
+        (
+            "missing end-of-central-directory record",
+            "缺少中央目录结束记录",
+        ),
+        (
+            "end record claims a multi-disk archive (rejected)",
+            "结束记录声称是多磁盘压缩包（已拒绝）",
+        ),
+        ("end record entry count mismatch", "结束记录的条目数不匹配"),
+        (
+            "end record central directory location mismatch",
+            "结束记录的中央目录位置不匹配",
+        ),
+        (
+            "trailing data after end record rejected",
+            "拒绝结束记录之后的尾随数据",
+        ),
+        ("empty entry name", "条目名为空"),
+    ];
+    for (e, z) in EXACT {
+        if en == *e {
+            return z.to_string();
+        }
+    }
+    for (e, z) in PREFIXES {
+        if let Some(rest) = en.strip_prefix(e) {
+            let rest = rest
+                .replace("entry rejected: ", "")
+                .replace("entries rejected: ", "")
+                .replace(" conflicts with ", " 与 ")
+                .replace(
+                    " (they would overwrite each other on a case-insensitive filesystem)",
+                    " 冲突（在大小写不敏感的文件系统上会互相覆盖）",
+                )
+                .replace(
+                    " (pipefit packs are stored-only)",
+                    "（pipefit 包只用存储方式）",
+                )
+                .replace(
+                    " (encryption/data-descriptor entries are not pipefit packs)",
+                    "（加密/数据描述符条目不是 pipefit 包）",
+                );
+            return format!("{}{}", z, rest);
+        }
+    }
+    en.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
