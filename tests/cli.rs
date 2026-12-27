@@ -746,3 +746,47 @@ fn does_not_descriptions_earn_color_and_verbosity_points() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn ansi_on_version_stderr_fails_no_ansi() {
+    // The no-ansi scan used to enumerate probe streams by hand and
+    // missed `version.stderr`: a CLI printing a colored warning next
+    // to its version scored a clean 8/8. Every probe, both streams.
+    let dir = std::env::temp_dir().join(format!("pipefit-veransi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("veransi.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'Usage: demo [OPTIONS]\\nOptions:\\n  --json  json output\\nExamples:\\n  demo --json\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then\n\
+         echo 'demo 1.2.3'\n\
+         printf '\\033[31mcolored warning\\033[0m\\n' >&2\n\
+         exit 0\nfi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let no_ansi = text
+        .lines()
+        .find(|l| l.contains("\"id\": \"no-ansi\""))
+        .expect("no-ansi check in json");
+    assert!(
+        no_ansi.contains("\"score\": 0"),
+        "ANSI on --version stderr must fail no-ansi: {}",
+        no_ansi
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -650,11 +650,14 @@ pub fn probe_cli(target: &str) -> Report {
         || invalid_lower.contains("usage")
         || invalid_lower.contains("try")
         || invalid_lower.contains("--help");
-    let ansi = has_ansi(&help.stdout)
-        || has_ansi(&help.stderr)
-        || has_ansi(&version.stdout)
-        || has_ansi(&invalid.stdout)
-        || has_ansi(&invalid.stderr);
+    // Every probe, both streams: this used to enumerate streams by
+    // hand and missed `version.stderr`, so a CLI printing a colored
+    // warning next to its version scored a clean 8/8. Fallback
+    // probes (-h/-V) count too — escape codes emitted into a pipe
+    // pollute agent parsing whichever probe produced them.
+    let ansi = probes
+        .iter()
+        .any(|p| has_ansi(&p.stdout) || has_ansi(&p.stderr));
     let any_timeout = probes.iter().any(|p| p.timed_out);
     let prompt_like = ["[y/n]", "(y/n)", "press enter", "are you sure"]
         .iter()

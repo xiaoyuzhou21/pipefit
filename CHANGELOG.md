@@ -11,6 +11,19 @@ version.
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-27
+
+### Fixed
+
+- The `no-ansi` scan enumerated probe streams by hand and missed
+  `--version`'s stderr, so a CLI printing a colored warning next to
+  its version scored a clean 8/8 ("piped output is clean plain
+  text"). Every probe is now scanned on both streams, including the
+  `-h`/`-V` fallbacks. Scores for tools that emit escape codes on
+  `--version` stderr (or only in a fallback probe) will drop by the
+  8 `no-ansi` points — that is the check working as documented, not
+  a rubric change.
+
 ## [0.2.9] - 2026-12-27
 
 ### Fixed
