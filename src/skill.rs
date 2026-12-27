@@ -129,6 +129,8 @@ fn collect_files(root: &Path, findings: &mut Vec<Finding>) -> Vec<PathBuf> {
 }
 
 fn parse_frontmatter(text: &str) -> Option<Vec<(String, String)>> {
+    // A UTF-8 BOM (Windows editors) before `---` is not content.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next()?.trim() != "---" {
         return None;

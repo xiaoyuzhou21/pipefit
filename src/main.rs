@@ -537,6 +537,13 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
     Ok(opts)
 }
 
+/// Files saved by Windows editors often start with a UTF-8 BOM;
+/// it is not part of the content (`\u{feff}ls` is not a command,
+/// `\u{feff}{...}` is not invalid JSON).
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 fn usage_error(msg: &str) -> ExitCode {
     eprintln!("error: {}", msg);
     eprintln!("Try `pipefit --help`.");
@@ -572,7 +579,7 @@ fn compute_baseline_diff(
 ) -> Result<BaselineDiff, String> {
     let text = std::fs::read_to_string(baseline_path)
         .map_err(|e| format!("cannot read baseline {}: {}", baseline_path.display(), e))?;
-    let base = json::parse(&text).map_err(|e| {
+    let base = json::parse(strip_bom(&text)).map_err(|e| {
         format!(
             "baseline {} is not valid JSON: {}",
             baseline_path.display(),
@@ -735,9 +742,20 @@ fn cmd_probe(args: &[String], badge_only: bool) -> ExitCode {
                 }
             }
         };
-        for line in text.lines() {
+        for line in strip_bom(&text).lines() {
+            // Inline comments too: `curl  # the transfer tool`.
+            // A `#` only starts a comment after whitespace, so a
+            // path like `./my#cli` stays intact.
+            let comment_at = line.char_indices().find_map(|(idx, c)| {
+                (c == '#' && (idx == 0 || line[..idx].ends_with(char::is_whitespace)))
+                    .then_some(idx)
+            });
+            let line = match comment_at {
+                Some(idx) => &line[..idx],
+                None => line,
+            };
             let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+            if line.is_empty() {
                 continue;
             }
             if !targets.iter().any(|t| t == line) {

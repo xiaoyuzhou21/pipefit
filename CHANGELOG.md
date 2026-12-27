@@ -11,6 +11,21 @@ version.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-27
+
+### Fixed
+
+- Files saved by Windows editors (UTF-8 BOM, CRLF) no longer break
+  every file input: a BOM at the start of a `--file` target list
+  used to become part of the first command name, a BOM baseline
+  was rejected as invalid JSON, and a BOM before the `---` in
+  SKILL.md made `skill validate` report missing frontmatter. The
+  BOM is now stripped in all three places.
+- `--file` target lists accept inline comments: `curl  # transfer
+  tool` used to probe a command literally named `curl # transfer
+  tool`. A `#` only starts a comment after whitespace, so paths
+  like `./my#cli` stay intact.
+
 ## [0.2.5] - 2026-12-27
 
 ### Fixed

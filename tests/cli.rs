@@ -529,3 +529,71 @@ fn short_out_option_takes_attached_value() {
     assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn file_list_tolerates_bom_crlf_and_inline_comments() {
+    // A target list saved by a Windows editor: UTF-8 BOM, CRLF
+    // endings, and an inline comment. The BOM used to become part
+    // of the first command name and `ls  # comment` was probed as
+    // a command literally named that.
+    let dir = std::env::temp_dir().join(format!("pipefit-filelist-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join("targets.txt");
+    std::fs::write(&list, "\u{feff}ls  # the lister\r\n# full-line comment\r\n").unwrap();
+    let out = pipefit()
+        .args(["probe", "--file", list.to_str().unwrap(), "--quiet"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ls"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn baseline_with_bom_is_accepted() {
+    let dir = std::env::temp_dir().join(format!("pipefit-basebom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.json");
+    std::fs::write(&base, "\u{feff}{\"score\": 50}\n").unwrap();
+    let out = pipefit()
+        .args([
+            "probe",
+            "ls",
+            "--baseline",
+            base.to_str().unwrap(),
+            "--quiet",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn skill_frontmatter_with_bom_is_accepted() {
+    let dir = std::env::temp_dir().join(format!("pipefit-skillbom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "\u{feff}---\nname: bom-skill\ndescription: Saved by a Windows editor.\n---\n\n# Hi\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
