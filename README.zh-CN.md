@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
 
-**16 项检查 · 100 分 · 约 594 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
+**16 项检查 · 100 分 · 约 597 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 编码 Agent、CI 脚本、Shell 管线驱动 CLI 的方式都一样：没有 TTY、没有人
 盯着、输出被管道送进解析器。很多优秀工具是先为终端前的人设计的——交互
@@ -22,7 +22,7 @@
 （`SKILL.md` + 附带文件），分享前可以先校验、确定性打包、按哈希验证。
 
 pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
-二进制约 594 KiB（v0.2.13 Release 资产 608,520 字节，2026-12-28 实测；本地构建随工具链略有差异）。
+二进制约 597 KiB（v0.2.14 Release 资产 611,288 字节，2026-12-28 实测；本地构建随工具链略有差异）。
 
 分数低不代表工具不好，只代表它「先为人类设计」——这完全没问题。
 pipefit 只是把面向自动化的那一面变得可见、可测、好改进。

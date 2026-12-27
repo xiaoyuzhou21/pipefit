@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
 
-**16 checks · 100 points · ~594 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
+**16 checks · 100 points · ~597 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
 Coding agents, CI scripts, and shell pipelines all drive CLIs the same way:
 no TTY, no human watching, output piped into a parser. Plenty of excellent
@@ -25,8 +25,8 @@ ships `pipefit skill`, a validator/packer for agent skill folders
 deterministically, and verified by hash before you share them.
 
 pipefit is a single binary with zero external dependencies — about
-594 KiB for the stripped Linux x86_64 release binary (v0.2.13 asset,
-608,520 bytes, measured 2026-12-28; local builds vary by toolchain).
+597 KiB for the stripped Linux x86_64 release binary (v0.2.14 asset,
+611,288 bytes, measured 2026-12-28; local builds vary by toolchain).
 
 A low score is not a verdict on a tool's quality. It means "designed for
 humans first" — which is a fine thing to be. pipefit just makes the
