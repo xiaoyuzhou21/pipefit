@@ -29,18 +29,18 @@ pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 ## 快速开始
 
-从 [v0.2.6 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.6)
+从 [v0.2.7 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.7)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.6-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.6-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.6-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.6-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.6-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.7-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.7-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.7-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.7-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.7-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -186,7 +186,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.6
+- uses: xiaoyuzhou21/pipefit@v0.2.7
   with:
     command: ./target/release/my-tool
     fail-under: "80"

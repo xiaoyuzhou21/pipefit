@@ -11,6 +11,20 @@ version.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-27
+
+### Fixed
+
+- The `no-ansi` check only recognized CSI color codes (`ESC [`):
+  a CLI emitting OSC 8 hyperlinks or window-title sequences
+  (`ESC ] …`) into a pipe scored a clean 8/8, and the raw
+  `]8;;https://…` payload leaked into report details because the
+  sanitizer dropped only the ESC. All escape sequences (CSI, OSC
+  and other string sequences, charset selects) are now detected
+  and stripped. Scores for tools that emit OSC into pipes will
+  drop by the 8 `no-ansi` points — that is the check working as
+  documented, not a rubric change.
+
 ## [0.2.6] - 2026-12-27
 
 ### Fixed

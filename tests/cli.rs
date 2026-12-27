@@ -597,3 +597,49 @@ fn skill_frontmatter_with_bom_is_accepted() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(windows))]
+#[test]
+fn osc_hyperlinks_in_piped_help_fail_no_ansi() {
+    // OSC 8 hyperlinks are escape sequences too: a CLI that emits
+    // them into a pipe used to score a clean 8/8 on no-ansi, and
+    // the raw `]8;;url` leaked into report details.
+    let dir = std::env::temp_dir().join(format!("pipefit-osc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("osc.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf '\\033]8;;https://example.com\\aUsage: demo [OPTIONS]\\033]8;;\\a\\nOptions:\\n  --json  json output\\nExamples:\\n  demo --json\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'demo 1.2.3'; exit 0; fi\n\
+         echo 'error: unknown flag' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let no_ansi = text
+        .lines()
+        .find(|l| l.contains("\"id\": \"no-ansi\""))
+        .expect("no-ansi check in json");
+    assert!(
+        no_ansi.contains("\"score\": 0"),
+        "OSC in piped help must fail no-ansi: {}",
+        no_ansi
+    );
+    assert!(
+        !text.contains("]8;;"),
+        "raw OSC payload leaked into report: {}",
+        text
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

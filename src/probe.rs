@@ -263,7 +263,14 @@ pub fn grade(score: u32) -> &'static str {
 }
 
 fn has_ansi(bytes: &[u8]) -> bool {
-    bytes.windows(2).any(|w| w[0] == 0x1b && w[1] == b'[')
+    // Any escape sequence, not just CSI color codes: OSC hyperlinks
+    // (ESC ] 8 ;; url BEL) and window-title sequences in piped output
+    // pollute agent parsing just the same, and used to score a clean
+    // 8/8 here. ESC followed by an intermediate/final byte
+    // (0x20..=0x7e) starts a sequence; a lone trailing ESC is not one.
+    bytes
+        .windows(2)
+        .any(|w| w[0] == 0x1b && (0x20..=0x7e).contains(&w[1]))
 }
 
 fn contains_digit(s: &str) -> bool {
@@ -277,16 +284,50 @@ pub fn sanitize(s: &str) -> String {
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
         if c == '\u{1b}' {
-            // Skip CSI sequence: ESC [ ... final byte 0x40..=0x7e
-            let mut peek = chars.clone();
-            if peek.next() == Some('[') {
-                chars = peek;
-                for c2 in chars.by_ref() {
-                    if ('\u{40}'..='\u{7e}').contains(&c2) {
-                        break;
+            // Only an intermediate/final byte (0x20..=0x7e) makes this
+            // an escape sequence; ESC before a newline drops just the
+            // ESC and keeps the newline.
+            let next = chars
+                .clone()
+                .next()
+                .filter(|c2| ('\u{20}'..='\u{7e}').contains(c2));
+            if next.is_some() {
+                chars.next();
+            }
+            match next {
+                // CSI: ESC [ params/intermediates, final 0x40..=0x7e.
+                Some('[') => {
+                    for c2 in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&c2) {
+                            break;
+                        }
                     }
                 }
-                continue;
+                // String sequences (OSC `]`, DCS `P`, SOS `X`, PM `^`,
+                // APC `_`): run until BEL or ST (ESC \); an
+                // unterminated one swallows the rest. Dropping only
+                // the ESC used to leak `]8;;https://…` into reports.
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    let mut prev_esc = false;
+                    for c2 in chars.by_ref() {
+                        if c2 == '\u{07}' || (prev_esc && c2 == '\\') {
+                            break;
+                        }
+                        prev_esc = c2 == '\u{1b}';
+                    }
+                }
+                // Other escapes: intermediates 0x20..=0x2f, then one
+                // final byte 0x30..=0x7e (charset selects, ESC c, …).
+                Some(c2) if ('\u{20}'..='\u{2f}').contains(&c2) => {
+                    for c3 in chars.by_ref() {
+                        if ('\u{30}'..='\u{7e}').contains(&c3) {
+                            break;
+                        }
+                    }
+                }
+                // Single final byte (ESC c, ESC M, …) or lone ESC at
+                // end of input: drop it and move on.
+                _ => {}
             }
             continue;
         }
@@ -989,6 +1030,29 @@ mod tests {
     fn sanitize_strips_ansi_and_controls() {
         assert_eq!(sanitize("\u{1b}[31mred\u{1b}[0m\x07"), "red");
         assert_eq!(sanitize("a\tb\nc"), "a\tb\nc");
+    }
+    #[test]
+    fn sanitize_strips_osc_and_other_escapes() {
+        // OSC 8 hyperlink (BEL-terminated) and OSC title (ST-terminated)
+        // used to leak `]8;;https://…` into the report.
+        assert_eq!(
+            sanitize("\u{1b}]8;;https://example.com\u{07}link\u{1b}]8;;\u{07}"),
+            "link"
+        );
+        assert_eq!(sanitize("\u{1b}]0;title\u{1b}\\hi"), "hi");
+        // Charset select and single-byte escapes; unterminated OSC.
+        assert_eq!(sanitize("\u{1b}(B\u{1b}cok"), "ok");
+        assert_eq!(sanitize("ok\u{1b}]8;;https://example.com"), "ok");
+        // ESC before a newline drops only the ESC.
+        assert_eq!(sanitize("a\u{1b}\nb"), "a\nb");
+    }
+    #[test]
+    fn has_ansi_covers_osc_not_just_csi() {
+        assert!(has_ansi(b"\x1b[31mred"));
+        assert!(has_ansi(b"\x1b]8;;https://example.com\x07link"));
+        assert!(has_ansi(b"\x1b]0;title\x07"));
+        assert!(!has_ansi(b"plain text\n"));
+        assert!(!has_ansi(b"trailing esc\x1b"));
     }
     #[test]
     fn grades() {
