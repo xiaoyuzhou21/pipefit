@@ -27,7 +27,7 @@ pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 把 CLI 程序文件拖进窗口（或输入命令名如 `git`），就能看到 0-100 分的 Agent 友好度体检报告：每项检查的中文说明、丢分原因和可直接抄的修法。拖 Skill 文件夹进来则校验 SKILL.md 包。
 
-**[⬇️ 下载桌面 App（app-v0.2.16）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/app-v0.2.16)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
+**[⬇️ 下载桌面 App（v0.2.24，与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.24)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
 
 ## 安装（一键 / 让 AI 装 / 手动）
 
