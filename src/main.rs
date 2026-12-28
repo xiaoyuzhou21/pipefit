@@ -53,7 +53,7 @@ Commands:
   probe <cli>...      Score one or more CLIs 0-100 (leaderboard if many)
   badge <cli>         Emit an SVG score badge (or shields endpoint JSON)
   mcp                 Serve probe/skill tools over MCP (stdio JSON-RPC)
-  skill validate <dir>  Lint a skill folder (SKILL.md + references)
+  skill validate <dir>...  Lint skill folder(s) (SKILL.md + references)
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
 
@@ -110,7 +110,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   probe <cli>...      给一个或多个 CLI 打 0-100 分（多个时出排行榜）
   badge <cli>         输出 SVG 分数徽章（或 shields endpoint JSON）
   mcp                 通过 MCP 提供 probe/skill 工具（stdio JSON-RPC）
-  skill validate <目录>  体检 skill 文件夹（SKILL.md + 引用文件）
+  skill validate <目录>...  体检 skill 文件夹（可多个，SKILL.md + 引用文件）
   skill pack <目录>      确定性打包 skill（SHA-256 清单）
   skill verify <zip>    按清单验证打包好的 skill
 
@@ -1239,11 +1239,10 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
     ExitCode::SUCCESS
 }
 
-fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, strict: bool) {
-    if json {
-        let mut s = String::new();
-        s.push_str("{\n");
-        s.push_str(&format!(
+fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
+    let mut s = String::new();
+    s.push_str("{\n");
+    s.push_str(&format!(
             "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"files\": {},\n  \"findings\": [\n",
             json_escape(&dir.display().to_string()),
             v.name
@@ -1257,8 +1256,8 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             v.warnings(),
             v.files.len()
         ));
-        for (i, f) in v.findings.iter().enumerate() {
-            s.push_str(&format!(
+    for (i, f) in v.findings.iter().enumerate() {
+        s.push_str(&format!(
                 "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}{}\n",
                 match f.severity {
                     Severity::Error => "error",
@@ -1270,9 +1269,14 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
                 json_escape(&f.message_zh),
                 if i + 1 == v.findings.len() { "" } else { "," }
             ));
-        }
-        s.push_str("  ]\n}\n");
-        out!("{}", s);
+    }
+    s.push_str("  ]\n}");
+    s
+}
+
+fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, strict: bool) {
+    if json {
+        outln!("{}", validation_json(dir, v, strict));
         return;
     }
     match lang {
@@ -1415,28 +1419,80 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             lang,
         );
     };
-    // Never silently ignore an extra path: an agent that passed two
-    // dirs must learn only one would have been checked.
-    if let Some(extra) = opts.positional.get(1) {
-        return usage_error(
-            &match lang {
-                Lang::Zh => format!("skill {} 只接受一个路径，多了 `{}`", sub, extra),
-                Lang::En => {
-                    format!(
-                        "skill {} takes exactly one path, got extra `{}`",
-                        sub, extra
-                    )
-                }
-            },
-            lang,
-        );
+    // Never silently ignore an extra path: pack/verify take exactly
+    // one path. Validate lints every directory given (a skills repo
+    // in one CI step), so extra paths there are the point.
+    if sub != "validate" {
+        if let Some(extra) = opts.positional.get(1) {
+            return usage_error(
+                &match lang {
+                    Lang::Zh => format!("skill {} 只接受一个路径，多了 `{}`", sub, extra),
+                    Lang::En => {
+                        format!(
+                            "skill {} takes exactly one path, got extra `{}`",
+                            sub, extra
+                        )
+                    }
+                },
+                lang,
+            );
+        }
     }
     match sub.as_str() {
         "validate" => {
-            let dir = Path::new(target);
-            let v = validate_skill(dir);
-            print_validation(dir, &v, opts.json, lang, opts.strict);
-            if v.ok() && (!opts.strict || v.warnings() == 0) {
+            // One or many skill folders: `validate skills/*` lints a
+            // whole skills repo in one CI step. Single-dir output is
+            // unchanged; many dirs wrap the same per-dir objects in
+            // a results[] envelope (JSON) or per-dir blocks plus a
+            // summary line (human).
+            let results: Vec<(PathBuf, skill::Validation)> = opts
+                .positional
+                .iter()
+                .map(|t| {
+                    let dir = PathBuf::from(t);
+                    let v = validate_skill(&dir);
+                    (dir, v)
+                })
+                .collect();
+            let gate_ok = |v: &skill::Validation| v.ok() && (!opts.strict || v.warnings() == 0);
+            let all_ok = results.iter().all(|(_, v)| gate_ok(v));
+            if opts.json && results.len() > 1 {
+                let inner: Vec<String> = results
+                    .iter()
+                    .map(|(dir, v)| validation_json(dir, v, opts.strict))
+                    .collect();
+                outln!(
+                    "{{\n  \"tool\": \"pipefit\",\n  \"ok\": {},\n  \"strict\": {},\n  \"results\": [{}\n  ]\n}}",
+                    all_ok,
+                    opts.strict,
+                    inner.join(",")
+                );
+            } else {
+                for (i, (dir, v)) in results.iter().enumerate() {
+                    if i > 0 {
+                        outln!("");
+                    }
+                    print_validation(dir, v, opts.json, lang, opts.strict);
+                }
+                if results.len() > 1 {
+                    let passed = results.iter().filter(|(_, v)| gate_ok(v)).count();
+                    match lang {
+                        Lang::Zh => outln!(
+                            "汇总：{} 个 skill，{} 个通过，{} 个未通过",
+                            results.len(),
+                            passed,
+                            results.len() - passed
+                        ),
+                        Lang::En => outln!(
+                            "summary: {} skills, {} passed, {} failed",
+                            results.len(),
+                            passed,
+                            results.len() - passed
+                        ),
+                    }
+                }
+            }
+            if all_ok {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)

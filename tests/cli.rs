@@ -380,8 +380,9 @@ fn equals_form_options_and_subcommand_help() {
 fn skill_rejects_extra_path_and_unknown_subcommand() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let sample = root.join("examples/sample-skill");
+    // pack/verify still take exactly one path (validate lints many).
     let out = pipefit()
-        .args(["skill", "validate", sample.to_str().unwrap(), "extra-junk"])
+        .args(["skill", "pack", sample.to_str().unwrap(), "extra-junk"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
@@ -1200,4 +1201,62 @@ fn skill_strict_gates_on_warnings() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "verify rejects --strict");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn skill_validate_lints_many_dirs_in_one_run() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let sample = root.join("examples/sample-skill");
+    let bad = root.join("fixtures/bad-skill");
+    // Human: per-dir blocks plus a summary; any failure exits 1.
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            sample.to_str().unwrap(),
+            bad.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("summary: 2 skills, 1 passed, 1 failed"),
+        "{}",
+        text
+    );
+    // JSON: results[] envelope, overall ok false.
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            sample.to_str().unwrap(),
+            bad.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"results\":"), "{}", text);
+    assert!(text.contains("\"ok\": false"), "{}", text);
+    assert_eq!(text.matches("\"skill_dir\"").count(), 2, "{}", text);
+    // All passing exits 0; single-dir JSON stays a bare object.
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            sample.to_str().unwrap(),
+            sample.to_str().unwrap(),
+            "--strict",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let out = pipefit()
+        .args(["skill", "validate", sample.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("\"results\""), "single stays bare: {}", text);
 }

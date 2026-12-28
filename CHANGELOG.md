@@ -11,6 +11,22 @@ version.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-28
+
+### Added
+
+- `pipefit skill validate <dir>...` lints many skill folders in
+  one run (`validate skills/*` in CI): per-dir blocks plus a
+  summary line, exit 1 if any folder fails the gate; `--json`
+  wraps the unchanged per-dir objects in a `results[]` envelope
+  with overall `ok`. Single-dir output is unchanged. `pack` and
+  `verify` still take exactly one path.
+- `pipefit skill validate <目录>...` 一次 lint 多个技能文件夹
+  （CI 里 `validate skills/*`）：逐目录报告加汇总行，任一
+  未过门禁退出码 1；`--json` 把不变的单目录对象包进
+  `results[]` 并给出总 `ok`。单目录输出不变。`pack` 与
+  `verify` 仍只接受一个路径。
+
 ## [0.2.19] - 2026-12-28
 
 ### Added
