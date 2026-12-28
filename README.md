@@ -57,7 +57,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.15 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.15),
+[v0.2.16 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.16),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -65,11 +65,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.15-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.15-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.15-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.15-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.15-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.16-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.16-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.16-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.16-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.16-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -136,7 +136,7 @@ so you can judge for yourself.
 | ID | Rule | Points | How it's checked |
 |----|------|-------:|------------------|
 | `help` | `--help` exits 0 with real content | 12 | Runs `--help` (fallback `-h`); partial if content prints but exit is non-zero |
-| `help-quality` | Help documents usage, options, examples | 4 | Help text contains a usage line, options, and an example |
+| `help-quality` | Help documents usage, options, examples | 4 | Help text contains a usage line, options, and an example (denials like `no examples are provided` earn nothing) |
 | `version` | `--version` machine-checkable | 8 | Exit 0 (4) + parseable semver (2) + on stdout (2) |
 | `structured-output` | Structured output offered (`--json`/`--jsonl`/`--ndjson`) | 12 | Judged from `--help` advertising a whole flag token (`--jsonpath` doesn't count, and neither does a denial attached to the flag like `does not support --json`; a description like `--quiet` does not print progress still advertises `--quiet`) — pipefit never executes a bare `--json`; partial for a non-denied mention of JSON/`--output` (a denial like `does not support --json` earns nothing) |
 | `exit-codes` | Invalid usage fails loudly; codes documented | 12 | Invalid flag must exit non-zero (9); exit codes documented in `--help` (3; saying they are not documented earns nothing) |
@@ -149,7 +149,7 @@ so you can judge for yourself.
 | `color-control` | Color can be turned off | 3 | `--no-color` / `NO_COLOR` documented (a denial like `NO_COLOR is ignored` earns nothing) |
 | `verbosity-control` | Output volume controllable | 3 | `--quiet`/`--silent` and `--verbose` advertised |
 | `command-surface` | Command surface discoverable | 3 | Subcommands listed with descriptions, or usage line shows the operand |
-| `docs-discoverability` | Docs discoverable | 3 | Examples + environment/config/docs-link signal classes |
+| `docs-discoverability` | Docs discoverable | 3 | Examples + environment/config/docs-link signal classes (denied mentions like `environment variables are ignored` earn nothing) |
 | `help-economy` | Help is token-lean | 3 | Default `--help` ≤ ~4.5k chars full marks; agents pay tokens per line |
 
 Grades: **A** ≥ 90 · **B** ≥ 75 · **C** ≥ 60 · **D** ≥ 40 · **F** < 40.
@@ -225,7 +225,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.15
+- uses: xiaoyuzhou21/pipefit@v0.2.16
   with:
     command: ./target/release/my-tool
     fail-under: "80"

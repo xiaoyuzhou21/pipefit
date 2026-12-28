@@ -890,6 +890,50 @@ fn denied_prose_signals_earn_no_points() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(not(windows))]
+#[test]
+fn denied_help_and_docs_signals_earn_no_points() {
+    // help-quality and docs-discoverability were bare substring
+    // scans, so a CLI whose help denies usage/options/examples
+    // and every docs surface scored 4/4 + 3/3 for the denials.
+    let dir = std::env::temp_dir().join(format!("pipefit-denied-docs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("denier.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--help\" ]; then\n\
+         printf 'denier - does very little\\nNo usage information is provided and no options are supported.\\nNo examples are provided.\\nNo config file is read; environment variables are ignored.\\nThere is no man page and shell completion is not available.\\n'\n\
+         exit 0\nfi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'denier 1.0.0'; exit 0; fi\n\
+         echo 'error: unknown flag. Try --help.' >&2; exit 2\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = pipefit()
+        .args(["probe", script.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for id in ["help-quality", "docs-discoverability"] {
+        let line = text
+            .lines()
+            .find(|l| l.contains(&format!("\"id\": \"{}\"", id)))
+            .unwrap_or_else(|| panic!("{} check in json", id));
+        assert!(
+            line.contains("\"score\": 0"),
+            "denied signals must not earn {} points: {}",
+            id,
+            line
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---------- interface language (zh/en) ----------
 
 fn pipefit_env(lang: &str) -> Command {

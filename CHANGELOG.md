@@ -11,6 +11,32 @@ version.
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-28
+
+### Fixed
+
+- `help-quality` and `docs-discoverability` were still bare
+  substring scans, so a `--help` that explicitly denies everything
+  earned full marks on both for the denials themselves: "no usage
+  information is provided and no options are supported / no
+  examples are provided" scored 4/4 help-quality, and "no config
+  file is read; environment variables are ignored; there is no man
+  page" scored 3/3 docs-discoverability — 7 points for saying no.
+  These signals (plus the `commands:` heading behind
+  `command-surface`) now go through the same denial-aware matching
+  as the other prose signals; honest statements ("Usage: ...",
+  "Examples:", "Environment:", "config file: ~/.config/...") keep
+  their points, and a denied mention does not cancel a real one
+  elsewhere in the help. Scores for tools whose only mention is a
+  denial will drop — that is the checks working as documented, not
+  a rubric change.
+- 修复：`help-quality` 与 `docs-discoverability` 此前仍是裸子串
+  扫描，明确否认一切的 `--help` 靠否定句本身在两项都拿满分
+  （4/4 + 3/3，共 7 分）。这些信号（及 `command-surface` 的
+  `commands:` 标题）现与其它散文信号一样做否定感知匹配；诚实
+  声明照常得分，否定提及不抵消别处的真实提及。仅靠否定句
+  得分的工具分数会下降——这是检查按文档工作，不是规则变更。
+
 ## [0.2.15] - 2026-12-28
 
 ### Added

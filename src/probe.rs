@@ -449,6 +449,12 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
         "no support for",
         "does not honor",
         "do not honor",
+        "does not read",
+        "do not read",
+        "does not use",
+        "do not use",
+        "does not accept",
+        "do not accept",
         "ignores",
         "unsupported",
         "not supported",
@@ -483,6 +489,18 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
         "are ignored",
         "not honored",
         "is not honored",
+        "are not honored",
+        "is not read",
+        "are not read",
+        "not read",
+        "is not used",
+        "are not used",
+        "not used",
+        "is not accepted",
+        "are not accepted",
+        "is not provided",
+        "are not provided",
+        "not provided",
         "not documented",
         "is not documented",
         "are not documented",
@@ -499,7 +517,23 @@ fn occurrence_is_negated(line: &str, at: usize, flag: &str) -> bool {
     if let (Some(filler), Some(rest)) = (words.next(), words.next()) {
         if matches!(
             filler,
-            "flag" | "option" | "mode" | "output" | "format" | "documentation"
+            "flag"
+                | "option"
+                | "mode"
+                | "output"
+                | "format"
+                | "documentation"
+                | "variable"
+                | "variables"
+                | "vars"
+                | "file"
+                | "files"
+                | "page"
+                | "pages"
+                | "information"
+                | "info"
+                | "section"
+                | "sections"
         ) {
             let rest = rest.trim_start();
             return AFTER
@@ -762,10 +796,20 @@ pub fn probe_cli(target: &str) -> Report {
     // Evidence shared by v1/v2 scoring.
     let help_ok = help.succeeded() && help_text.trim().len() >= 40;
     let help_partial = help_text.trim().len() >= 40;
-    let has_usage = help_lower.contains("usage");
-    let has_options =
-        help_lower.contains("option") || help_lower.contains("flag") || help_lower.contains("--");
-    let has_examples = help_lower.contains("example");
+    // Denial-aware like the other prose signals: "no usage
+    // information", "no options are supported" and "no examples
+    // are provided" used to earn full help-quality points for the
+    // denials themselves. Options also count when real option
+    // lines (or a usage line listing [--flags]) are present, even
+    // if the words "option"/"flag" never appear.
+    let has_usage = prose_signal(&help_lower, &["usage"]);
+    let has_options = prose_signal(&help_lower, &["option", "flag"])
+        || help_lower.lines().any(|line| {
+            let t = line.trim_start();
+            (t.starts_with('-') && t.contains("--"))
+                || (t.starts_with("usage") && t.contains("[--"))
+        });
+    let has_examples = prose_signal(&help_lower, &["example"]);
     let version_ok = version.succeeded() && contains_digit(&version_text);
     let semver = find_semver(&version_text);
     let json_flag = advertised_json_flag(&help_lower);
@@ -1297,8 +1341,7 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     );
 
     // 14. command surface (3)
-    let commands_section = (help_lower.contains("commands:")
-        || help_lower.contains("subcommands:"))
+    let commands_section = prose_signal(&help_lower, &["commands:", "subcommands:"])
         && help_lower
             .lines()
             .filter(|l| {
@@ -1340,15 +1383,23 @@ eprintln!("warning: {note}");  // stderr: diagnostics"#,
     );
 
     // 15. docs discoverability (3): count distinct signal classes.
+    // Denial-aware: "no config file is read; environment
+    // variables are ignored; there is no man page" used to score
+    // full docs-discoverability for the denials themselves.
     let doc_classes = [
         has_examples,
-        help_lower.contains("environment") || help_lower.contains("env var"),
-        help_lower.contains("config file") || help_lower.contains("~/.config"),
-        help_lower.contains("http://")
-            || help_lower.contains("https://")
-            || help_lower.contains("man page")
-            || help_lower.contains("--help-all")
-            || help_lower.contains("completion"),
+        prose_signal(&help_lower, &["environment", "env var"]),
+        prose_signal(&help_lower, &["config file", "~/.config"]),
+        prose_signal(
+            &help_lower,
+            &[
+                "http://",
+                "https://",
+                "man page",
+                "--help-all",
+                "completion",
+            ],
+        ),
     ];
     let doc_count = doc_classes.iter().filter(|c| **c).count();
     push(
@@ -1672,6 +1723,56 @@ mod tests {
         assert!(prose_signal(
             "this tool does not prompt for confirmation\n",
             &["never prompts", "does not prompt", "no confirmation"]
+        ));
+    }
+
+    #[test]
+    fn denied_help_and_docs_signals_earn_no_points() {
+        // help-quality and docs-discoverability were bare substring
+        // scans: a help denying everything scored full marks on
+        // both (4/4 + 3/3) for the denials themselves.
+        for (help, phrases) in [
+            ("no usage information is provided\n", &["usage"][..]),
+            ("usage information is not provided\n", &["usage"][..]),
+            ("no options are supported\n", &["option", "flag"][..]),
+            ("no examples are provided\n", &["example"][..]),
+            ("examples are not documented\n", &["example"][..]),
+            (
+                "environment variables are ignored\n",
+                &["environment", "env var"][..],
+            ),
+            ("does not read a config file\n", &["config file"][..]),
+            ("no config file is read\n", &["config file"][..]),
+            ("there is no man page\n", &["man page", "completion"][..]),
+            (
+                "shell completion is not available\n",
+                &["man page", "completion"][..],
+            ),
+            (
+                "no commands: this tool takes no subcommands\n",
+                &["commands:"][..],
+            ),
+        ] {
+            assert!(!prose_signal(help, phrases), "help: {:?}", help);
+        }
+        // Honest statements keep the points.
+        assert!(prose_signal("usage: demo [options] <file>\n", &["usage"]));
+        assert!(prose_signal(
+            "options:\n  --json  json output\n",
+            &["option", "flag"]
+        ));
+        assert!(prose_signal("examples:\n  demo data.txt\n", &["example"]));
+        assert!(prose_signal(
+            "environment:\n  demo_home  data directory\n",
+            &["environment", "env var"]
+        ));
+        assert!(prose_signal(
+            "config file: ~/.config/demo.toml\n",
+            &["config file", "~/.config"]
+        ));
+        assert!(prose_signal(
+            "commands:\n  status  show status\n",
+            &["commands:"]
         ));
     }
 
