@@ -1,8 +1,9 @@
 name: "pipefit — is your CLI agent-friendly?"
 description: >-
   Probe a CLI for agent-friendliness (0-100, ruleset v2) and gate CI on
-  the score. Downloads the prebuilt pipefit binary for the runner,
-  verifies its SHA-256, and writes a job summary.
+  the score, or lint a Claude Code / Codex skill pack (skill-dir).
+  Downloads the prebuilt pipefit binary for the runner, verifies its
+  SHA-256, and writes a job summary.
 author: "xiaoyuzhou21"
 branding:
   icon: "check-circle"
@@ -10,8 +11,17 @@ branding:
 
 inputs:
   command:
-    description: "CLI to probe: a name on PATH or a path to a binary (e.g. ./target/release/my-tool). Space-separated for a leaderboard."
-    required: true
+    description: "CLI to probe: a name on PATH or a path to a binary (e.g. ./target/release/my-tool). Space-separated for a leaderboard. Give exactly one of command / skill-dir."
+    required: false
+    default: ""
+  skill-dir:
+    description: "Skill folder to lint instead of probing a CLI (SKILL.md + references). Error-level findings fail the step."
+    required: false
+    default: ""
+  fail-on-warning:
+    description: "Skill mode only: also fail the step when the skill lint reports warnings (true/false)."
+    required: false
+    default: "false"
   fail-under:
     description: "Fail the step if any score is below this threshold (0-100). Empty = report only."
     required: false
@@ -39,6 +49,15 @@ outputs:
   json-path:
     description: "Path to the full JSON report."
     value: ${{ steps.probe.outputs.json-path }}
+  skill-ok:
+    description: "Skill mode: true when the skill lint found no errors."
+    value: ${{ steps.probe.outputs.skill-ok }}
+  skill-errors:
+    description: "Skill mode: number of error-level skill findings."
+    value: ${{ steps.probe.outputs.skill-errors }}
+  skill-warnings:
+    description: "Skill mode: number of warning-level skill findings."
+    value: ${{ steps.probe.outputs.skill-warnings }}
 
 runs:
   using: "composite"
@@ -101,12 +120,51 @@ runs:
       shell: bash
       env:
         PIPEFIT_COMMAND: ${{ inputs.command }}
+        PIPEFIT_SKILL_DIR: ${{ inputs.skill-dir }}
+        PIPEFIT_FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
         PIPEFIT_FAIL_UNDER: ${{ inputs.fail-under }}
         PIPEFIT_BADGE: ${{ inputs.badge-path }}
         PIPEFIT_LANG: ${{ inputs.lang }}
       run: |
         set -uo pipefail
         json_path="${RUNNER_TEMP}/pipefit-report.json"
+        if [ -n "${PIPEFIT_SKILL_DIR}" ] && [ -n "${PIPEFIT_COMMAND}" ]; then
+          echo "::error::give exactly one of command / skill-dir, not both"
+          exit 2
+        fi
+        if [ -z "${PIPEFIT_SKILL_DIR}" ] && [ -z "${PIPEFIT_COMMAND}" ]; then
+          echo "::error::give exactly one of command / skill-dir"
+          exit 2
+        fi
+        if [ -n "${PIPEFIT_SKILL_DIR}" ]; then
+          # Skill lint mode: human report to log + summary, JSON to file.
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-report.txt"
+          validate_status=${PIPESTATUS[0]}
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --json > "${json_path}" || true
+          errors="$(grep -m1 '"errors":' "${json_path}" | sed -E 's/[^0-9]//g')"
+          warnings="$(grep -m1 '"warnings":' "${json_path}" | sed -E 's/[^0-9]//g')"
+          ok=true
+          [ "${validate_status}" -ne 0 ] && ok=false
+          echo "skill-ok=${ok}" >> "${GITHUB_OUTPUT}"
+          echo "skill-errors=${errors:-0}" >> "${GITHUB_OUTPUT}"
+          echo "skill-warnings=${warnings:-0}" >> "${GITHUB_OUTPUT}"
+          echo "json-path=${json_path}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "## pipefit: skill lint"
+            echo ""
+            echo '```text'
+            cat "${RUNNER_TEMP}/pipefit-report.txt"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [ "${validate_status}" -ne 0 ]; then
+            exit "${validate_status}"
+          fi
+          if [ "${PIPEFIT_FAIL_ON_WARNING}" = "true" ] && [ "${warnings:-0}" -gt 0 ]; then
+            echo "::error::skill lint reported ${warnings} warning(s) and fail-on-warning is true"
+            exit 1
+          fi
+          exit 0
+        fi
         # Human-readable leaderboard/report into the job log + summary.
         # shellcheck disable=SC2086
         "${PIPEFIT_BIN}" probe ${PIPEFIT_COMMAND} --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-report.txt"

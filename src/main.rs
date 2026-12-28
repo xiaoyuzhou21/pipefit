@@ -84,6 +84,7 @@ Examples:
   pipefit probe ./my-cli --fail-under 80 --fix --lang zh
   pipefit probe ./my-cli --baseline last.json --fail-on-regression
   pipefit badge ./my-cli --out badge.svg
+  pipefit skill validate ./my-skill --json   # lint a Claude Code / Codex skill
   pipefit skill pack ./my-skill --out my-skill.zip
 
 Environment:
@@ -139,6 +140,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   pipefit probe ./my-cli --fail-under 80 --fix --lang zh
   pipefit probe ./my-cli --baseline last.json --fail-on-regression
   pipefit badge ./my-cli --out badge.svg
+  pipefit skill validate ./my-skill --json   # 体检 Claude Code / Codex 技能包
   pipefit skill pack ./my-skill --out my-skill.zip
 
 环境变量 Environment:
@@ -1246,11 +1248,12 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang) {
         ));
         for (i, f) in v.findings.iter().enumerate() {
             s.push_str(&format!(
-                "    {{\"severity\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}{}\n",
+                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}{}\n",
                 match f.severity {
                     Severity::Error => "error",
                     Severity::Warning => "warning",
                 },
+                f.code,
                 json_escape(&f.file),
                 json_escape(&f.message),
                 json_escape(&f.message_zh),
@@ -1278,13 +1281,14 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang) {
     }
     for f in &v.findings {
         outln!(
-            "[{}] {}: {}",
+            "[{} {}] {}: {}",
             match (lang, &f.severity) {
                 (Lang::Zh, Severity::Error) => "严重",
                 (Lang::Zh, Severity::Warning) => "警告",
                 (_, Severity::Error) => "ERROR",
                 (_, Severity::Warning) => "WARN ",
             },
+            f.code,
             f.file,
             lang.pick(&f.message, &f.message_zh)
         );

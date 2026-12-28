@@ -1,0 +1,26 @@
+# 技能包 CI 示例：复制到你的仓库 .github/workflows/skill-ci.yml，
+# 把 skill-dir 改成你的技能包目录即可。
+# Skill-pack CI example: copy to .github/workflows/skill-ci.yml in
+# your repo and point skill-dir at your skill folder.
+name: skill lint
+
+on:
+  push:
+    paths:
+      - "my-skill/**"
+      - ".github/workflows/skill-ci.yml"
+  pull_request:
+    paths:
+      - "my-skill/**"
+
+jobs:
+  skill-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the skill pack with pipefit
+        uses: xiaoyuzhou21/pipefit@v0.2.16
+        with:
+          skill-dir: my-skill
+          lang: zh
+          # fail-on-warning: "true"  # 警告也让 CI 失败 / fail on warnings too

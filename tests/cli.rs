@@ -1063,3 +1063,86 @@ fn skill_validate_zh_and_lang_flag() {
     assert!(text.contains("体检"), "zh skill validate: {}", text);
     assert!(text.contains("通过"), "zh skill validate: {}", text);
 }
+
+// ---------- skill lint (Claude Code / Codex skill packs) ----------
+
+#[test]
+fn sample_skill_lints_clean_and_bad_skill_reports_codes() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let sample = root.join("examples/sample-skill");
+    let out = pipefit()
+        .args(["skill", "validate", sample.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"ok\": true"), "{}", text);
+    assert!(text.contains("\"errors\": 0"), "{}", text);
+    assert!(text.contains("\"warnings\": 0"), "{}", text);
+
+    let bad = root.join("fixtures/bad-skill");
+    let out = pipefit()
+        .args(["skill", "validate", bad.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    for code in ["PF-SKILL-E025", "PF-SKILL-E030", "PF-SKILL-E040"] {
+        assert!(text.contains(code), "missing {} in {}", code, text);
+    }
+    assert!(text.contains("\"message_zh\""), "{}", text);
+}
+
+#[test]
+fn skill_lint_warnings_pass_but_spec_errors_fail() {
+    let base = std::env::temp_dir().join(format!("pipefit-lint-{}", std::process::id()));
+    let dir = base.join("demo-skill");
+    std::fs::create_dir_all(&dir).unwrap();
+    // No trigger phrase + over the 500-line context budget: warnings, exit 0.
+    let body = format!("# Demo\n{}", "Step detail line.\n".repeat(520));
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!(
+            "---\nname: demo-skill\ndescription: A demo skill that does demo things.\n---\n{}",
+            body
+        ),
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", dir.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("PF-SKILL-W025"), "{}", text);
+    assert!(text.contains("PF-SKILL-W028"), "{}", text);
+    // Description over the 1024-char spec cap: error, exit 1, pack refuses.
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!(
+            "---\nname: demo-skill\ndescription: {}\n---\n# Demo\n\nSteps.\nMore.\nDone.\n",
+            "x".repeat(1025)
+        ),
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("PF-SKILL-E025"));
+    let out = pipefit()
+        .args(["skill", "pack", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -36,3 +36,6 @@ tags: example, template
   不要硬套本模板。
 - 引用包内文件时使用相对路径，并确保目标文件真实存在；
   引用不存在的文件会被校验器以 PF-SKILL-E030 报错。
+
+Codex 技能列表展示用的界面元数据在 `agents/openai.yaml`，
+Claude Code 会忽略它；两边共用同一份 `SKILL.md`。

@@ -11,6 +11,49 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- 技能包 lint 大扩充（对齐 Claude Code / Codex 共用的 Agent Skills
+  规范）：`skill validate` 现在逐项检查 frontmatter 完整性与格式
+  （`name` 1–64 字符小写 kebab-case、应与文件夹名一致；
+  `description` 1–1024 字符且含「做什么 + 当用户……时使用」触发语；
+  `compatibility` ≤500、`version`/`tags`/布尔字段/`allowed-tools`
+  收窄等可选字段格式；重复键、未知字段、块标量、嵌套 `metadata:`）、
+  正文与上下文预算（正文为空报错，SKILL.md 超 500 行或约 5000
+  估算 token 警告并建议拆到 `references/`）、目录结构（惯例顶层
+  条目、隐藏/构建垃圾、空目录、嵌套 SKILL.md、Codex
+  `agents/openai.yaml` 界面字段）、引用存在性（Markdown 链接 +
+  行内代码路径、大小写敏感、逃逸、孤儿 reference），以及扩充的
+  危险指令与内嵌秘密扫描。每条诊断带稳定代码 `PF-SKILL-*`
+  （人类输出与 JSON 新增 `code` 字段，JSON 字段名仍英文，
+  `message_zh` 保留）；硬规范上限为错误（退出 1、拒绝打包），
+  质量/可移植问题为警告（退出 0）。示例技能包补
+  `agents/openai.yaml`，新增 `examples/README.md` 一键 lint 说明与
+  `examples/skill-ci.yml`；GitHub Action 新增 `skill-dir` /
+  `fail-on-warning` 技能包 CI 模式与 `skill-ok` 等输出。
+- Skill-pack lint expansion (aligned with the Agent Skills format
+  shared by Claude Code and Codex): `skill validate` now checks
+  frontmatter completeness and format (`name` 1-64 chars lowercase
+  kebab-case, should match the folder; `description` 1-1024 chars
+  with a "what + use when ..." trigger phrase; `compatibility`
+  <= 500, `version`/`tags`/boolean/`allowed-tools` scoping;
+  duplicate keys, unknown fields, block scalars, nested
+  `metadata:`), body and context budget (empty body is an error;
+  SKILL.md over 500 lines or ~5,000 estimated tokens warns and
+  suggests moving detail to `references/`), directory structure
+  (conventional top level, hidden/build junk, empty directories,
+  nested SKILL.md, Codex `agents/openai.yaml` fields), reference
+  existence (Markdown links plus inline-code paths, case-sensitive,
+  escapes, orphan references), and a wider dangerous-instruction
+  and embedded-secret scan. Every finding carries a stable
+  `PF-SKILL-*` code (human output and a new JSON `code` field; JSON
+  keys stay English, `message_zh` kept). Hard spec limits are
+  errors (exit 1, pack refuses); quality/portability issues are
+  warnings (exit 0). The example skill gains `agents/openai.yaml`;
+  new `examples/README.md` one-command lint guide and
+  `examples/skill-ci.yml`; the GitHub Action gains a `skill-dir` /
+  `fail-on-warning` skill CI mode with `skill-ok` outputs.
+
 ## [0.2.16] - 2026-12-28
 
 ### Fixed

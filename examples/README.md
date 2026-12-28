@@ -1,0 +1,46 @@
+# 示例 Examples
+
+## 合格的技能包 A skill that passes lint
+
+[`sample-skill/`](sample-skill/) 是一个零错误、零警告的
+Claude Code / Codex 技能包：`SKILL.md`（frontmatter + 正文）、
+被正文链接的 `references/notes.md`、Codex 界面元数据
+`agents/openai.yaml`。照着它改名、改 `description` 即可起步——
+注意 `name` 要与文件夹名一致，`description` 要写清
+「做什么 + 当用户……时使用」。
+
+`sample-skill/` passes `pipefit skill validate` with zero errors
+and zero warnings: `SKILL.md` (frontmatter + body), a linked
+`references/notes.md`, and Codex UI metadata in
+`agents/openai.yaml`. Copy it and rename — `name` must match the
+folder name, and `description` should say what the skill does
+plus "Use when the user ...".
+
+## 一键 lint One-command lint
+
+```sh
+# 体检一个技能包（中文界面；--lang en 切英文）
+pipefit skill validate ./my-skill --lang zh
+
+# 机读 JSON（字段英文，每条诊断带稳定代码 PF-SKILL-*）
+pipefit skill validate ./my-skill --json
+
+# 校验通过后确定性打包，再验包
+pipefit skill pack ./my-skill --out my-skill.zip
+pipefit skill verify my-skill.zip
+```
+
+退出码 Exit codes: `0` 通过（可以有警告）/ pass (warnings OK)；
+`1` 有错误级诊断 / error-level findings；`2` 用法错误 / usage error。
+
+## 在 CI 里跑技能包 lint Skill lint in CI
+
+把 [`skill-ci.yml`](skill-ci.yml) 复制到你的仓库
+`.github/workflows/skill-ci.yml`，改掉 `skill-dir` 即可。
+它用 pipefit 的 GitHub Action 校验技能包，错误级诊断让流水线失败；
+把 `fail-on-warning` 设为 `"true"` 时警告也失败。
+
+Copy [`skill-ci.yml`](skill-ci.yml) to
+`.github/workflows/skill-ci.yml` in your repo and adjust
+`skill-dir`. Error-level findings fail the job; set
+`fail-on-warning: "true"` to fail on warnings too.

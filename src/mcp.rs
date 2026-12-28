@@ -253,6 +253,7 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
                                 .into(),
                             ),
                         ),
+                        ("code", Json::Str(f.code.into())),
                         ("file", Json::Str(f.file.clone())),
                         ("message", Json::Str(f.message.clone())),
                         ("message_zh", Json::Str(f.message_zh.clone())),
