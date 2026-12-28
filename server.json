@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.xiaoyuzhou21/pipefit",
+  "title": "pipefit",
+  "description": "Probe any CLI for agent-friendliness and validate/pack agent skills deterministically.",
+  "version": "0.2.16",
+  "repository": {
+    "url": "https://github.com/xiaoyuzhou21/pipefit",
+    "source": "github",
+    "id": "1512394801"
+  },
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "pipefit",
+      "version": "0.2.16",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

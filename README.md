@@ -413,3 +413,8 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## MCP Registry
+
+- MCP Registry name: `mcp-name: io.github.xiaoyuzhou21/pipefit`
+- 作为 MCP 服务器运行 / Run as an MCP server (stdio): `pipefit mcp`
