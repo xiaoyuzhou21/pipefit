@@ -665,6 +665,94 @@ pub fn prose_signal(help_lower: &str, phrases: &[&str]) -> bool {
     })
 }
 
+/// True when the (lowercased) text shows prompt-like wording that
+/// is actually presented to the user, not denied: a help that says
+/// "never asks are you sure" or "no [y/n] prompt" used to lose
+/// headless points for documenting the absence of a prompt. A
+/// denied mention does not cancel a real prompt elsewhere.
+pub fn prompt_like(lower: &str) -> bool {
+    const PROMPTS: &[&str] = &["[y/n]", "(y/n)", "press enter", "are you sure"];
+    const DENIALS: &[&str] = &[
+        "never",
+        "no prompt",
+        "no confirmation",
+        "no interactive",
+        "not prompt",
+        "n't prompt",
+        "not ask",
+        "n't ask",
+        "without prompt",
+        "without asking",
+        "without confirmation",
+        "won't ask",
+        "will not ask",
+        "non-interactive",
+        "noninteractive",
+    ];
+    lower.lines().any(|line| {
+        PROMPTS.iter().any(|prompt| {
+            line.match_indices(prompt).any(|(at, _)| {
+                // Denial in the clause before the prompt wording
+                // ("never asks 'are you sure'", "no [y/n] prompt"),
+                // or a trailing "prompt" denied right after it
+                // ("[y/n] prompts are never shown").
+                let before = &line[..at];
+                let clause_start = before.rfind(['.', ';', ',']).map(|i| i + 1).unwrap_or(0);
+                let clause = &before[clause_start..];
+                // Only a denial near the prompt wording attaches
+                // to it ("answer no to continue [y/n]" is a real
+                // prompt, not a denied one).
+                let window_start = clause
+                    .char_indices()
+                    .rev()
+                    .nth(39)
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                let clause = &clause[window_start..];
+                if DENIALS.iter().any(|d| clause.contains(d))
+                    || clause.trim_end().ends_with(" no")
+                    || clause.trim() == "no"
+                {
+                    return false;
+                }
+                let after = &line[at + prompt.len()..];
+                let after_clause = after.split(['.', ';']).next().unwrap_or("");
+                !(after_clause.contains("never")
+                    || after_clause.contains("not shown")
+                    || after_clause.contains("not displayed")
+                    || after_clause.contains("is disabled")
+                    || after_clause.contains("are disabled"))
+            })
+        })
+    })
+}
+
+/// True when a help line lists at least one advertised (not
+/// denied) long option: "--json is not supported" used to count
+/// as "options listed" for help-quality merely for starting with
+/// '-' and containing '--'.
+fn line_lists_advertised_option(line: &str) -> bool {
+    let t = line.trim_start();
+    if !t.starts_with('-') {
+        return false;
+    }
+    let mut rest = t;
+    while let Some(at) = rest.find("--") {
+        let tail = &rest[at + 2..];
+        let name_len = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(tail.len());
+        if name_len > 0 {
+            let flag = &rest[at..at + 2 + name_len];
+            if flag_advertised_in_line(t, flag) {
+                return true;
+            }
+        }
+        rest = &rest[at + 2..];
+    }
+    false
+}
+
 /// The deliberately invalid flag used to probe error handling.
 pub const INVALID_FLAG: &str = "--pipefit-invalid-flag-xyz";
 
@@ -806,8 +894,7 @@ pub fn probe_cli(target: &str) -> Report {
     let has_options = prose_signal(&help_lower, &["option", "flag"])
         || help_lower.lines().any(|line| {
             let t = line.trim_start();
-            (t.starts_with('-') && t.contains("--"))
-                || (t.starts_with("usage") && t.contains("[--"))
+            line_lists_advertised_option(line) || (t.starts_with("usage") && t.contains("[--"))
         });
     let has_examples = prose_signal(&help_lower, &["example"]);
     let version_ok = version.succeeded() && contains_digit(&version_text);
@@ -830,9 +917,7 @@ pub fn probe_cli(target: &str) -> Report {
         .iter()
         .any(|p| has_ansi(&p.stdout) || has_ansi(&p.stderr));
     let any_timeout = probes.iter().any(|p| p.timed_out);
-    let prompt_like = ["[y/n]", "(y/n)", "press enter", "are you sure"]
-        .iter()
-        .any(|p| help_lower.contains(p) || invalid_lower.contains(p));
+    let prompt_like = prompt_like(&help_lower) || prompt_like(&invalid_lower);
     let help_on_stdout = !help.stdout.is_empty();
     let error_on_stderr = !invalid.stderr.is_empty();
     let help_ms = help.elapsed_ms;
@@ -1871,6 +1956,39 @@ mod tests {
             start.elapsed()
         );
         assert!(run.timed_out);
+    }
+
+    #[test]
+    fn denied_prompt_mentions_are_not_prompt_like() {
+        // Documenting the absence of a prompt used to lose
+        // headless points for the denial itself.
+        assert!(!prompt_like("never asks are you sure; runs unattended"));
+        assert!(!prompt_like("no [y/n] prompt is ever shown"));
+        assert!(!prompt_like("does not prompt (y/n) in scripts"));
+        assert!(!prompt_like("[y/n] prompts are never shown"));
+        // Real prompts still count, including after a denial of
+        // something else, and a denied mention does not cancel one.
+        assert!(prompt_like("delete file? [y/n]"));
+        assert!(prompt_like("are you sure you want to continue?"));
+        assert!(prompt_like("press enter to continue"));
+        assert!(prompt_like("answer no to continue [y/n]"));
+        assert!(prompt_like("no color output.\ndelete? (y/n)"));
+        assert!(prompt_like(
+            "never prompts in ci; interactively it asks are you sure"
+        ));
+    }
+
+    #[test]
+    fn denied_option_line_is_not_an_options_list() {
+        assert!(!line_lists_advertised_option("  --json is not supported"));
+        assert!(!line_lists_advertised_option("  --yes (unsupported)"));
+        assert!(line_lists_advertised_option(
+            "  --json   machine-readable output"
+        ));
+        assert!(line_lists_advertised_option(
+            "  --json is not supported, use --format instead"
+        ));
+        assert!(!line_lists_advertised_option("options are listed below"));
     }
 
     #[test]
