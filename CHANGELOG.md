@@ -9,7 +9,7 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
-## [Unreleased]
+## [0.2.23] - 2026-12-28
 
 ### Added
 
@@ -22,6 +22,26 @@ version.
   the Badge and Skill sections. Docs only; no behaviour change.
   公开规范注册表 skill-lint/1 + 分数徽章规范与真实自检示例，
   中英 README 加规范/徽章入口。仅文档，行为不变。
+- pre-commit hook `pipefit-skill-lint` (`.pre-commit-hooks.yaml` +
+  `docs/pre-commit.md`, zh/en): lints the skill directories touched by
+  a commit; exits 2 with a clear message when pipefit is not on PATH
+  instead of pretending to pass. 新增 pre-commit 钩子：只 lint 本次
+  提交触及的技能目录；工具不在 PATH 时明确报 exit 2，不假装通过。
+
+### Changed
+
+- `action.yml` default-version fallback and README download tables
+  synced to v0.2.23; `server.json` version aligned with the crates.io
+  release. action.yml 默认版本兜底与 README 下载表同步 v0.2.23，
+  server.json 版本与 crates 发布一致。
+
+## [0.2.22] - 2026-12-28
+
+### Added
+
+- `pipefit describe`: skill/MCP listing-visibility audit merged in
+  from descfit. 新增 describe 子命令：技能/MCP 上架可见度审计
+  （由 descfit 并入）。
 
 ## [0.2.21] - 2026-12-28
 
