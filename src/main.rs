@@ -66,6 +66,8 @@ Commands:
   badge <cli>         Emit an SVG score badge (or shields endpoint JSON)
   mcp                 Serve probe/skill tools over MCP (stdio JSON-RPC)
   skill validate <dir>...  Lint skill folder(s) (SKILL.md + references)
+  skill fix <dir>       Preview frontmatter repairs as a diff (dry-run;
+                        --apply writes). Body is never touched
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
   describe [check|scan|simulate|mcp|stress]  Skill/MCP listing visibility bill (merged descfit)
@@ -77,6 +79,9 @@ Options:
   --baseline <file>   Compare against a previous --json report (diff)
   --fail-on-regression  With --baseline: exit 1 if the score dropped
   --fix               Print copy-pasteable fix snippets for lost points
+  --apply             skill fix only: write the previewed repairs
+                        (without it, skill fix is a dry-run diff, exit 1
+                        when repairs are pending)
   --strict            Skill validate/pack: warnings also fail (CI gate)
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
@@ -99,6 +104,7 @@ Examples:
   pipefit probe ./my-cli --baseline last.json --fail-on-regression
   pipefit badge ./my-cli --out badge.svg
   pipefit skill validate ./my-skill --json   # lint a Claude Code / Codex skill
+  pipefit skill fix ./my-skill               # dry-run diff; add --apply to write
   pipefit skill pack ./my-skill --out my-skill.zip
   pipefit describe check --lang zh   # installed but never triggers?
 
@@ -128,6 +134,8 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   badge <cli>         输出 SVG 分数徽章（或 shields endpoint JSON）
   mcp                 通过 MCP 提供 probe/skill 工具（stdio JSON-RPC）
   skill validate <目录>...  体检 skill 文件夹（可多个，SKILL.md + 引用文件）
+  skill fix <目录>      预览 frontmatter 修复 diff（默认 dry-run 不落盘；
+                        加 --apply 才写；正文永不触碰）
   skill pack <目录>      确定性打包 skill（SHA-256 清单）
   skill verify <zip>    按清单验证打包好的 skill
   describe [check|scan|simulate|mcp|stress]  技能/MCP 清单可见性账单（原 descfit 并入）
@@ -139,6 +147,8 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --baseline <文件>   与之前的 --json 报告对比（diff）
   --fail-on-regression  配合 --baseline：分数下降时以 1 退出
   --fix               打印可直接复制的修复片段（补回丢的分）
+  --apply             仅 skill fix：把预览的修复写盘（不加则只出 diff
+                        预览，有待修复项时退出码 1）
   --strict            skill validate/pack：警告也算失败（CI 门禁）
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
@@ -161,6 +171,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   pipefit probe ./my-cli --baseline last.json --fail-on-regression
   pipefit badge ./my-cli --out badge.svg
   pipefit skill validate ./my-skill --json   # 体检 Claude Code / Codex 技能包
+  pipefit skill fix ./my-skill               # dry-run 预览 diff；加 --apply 落盘
   pipefit skill pack ./my-skill --out my-skill.zip
   pipefit describe check   # 装了技能/MCP 却不触发？
 
@@ -425,6 +436,7 @@ struct Opts {
     baseline: Option<PathBuf>,
     fail_on_regression: bool,
     fix: bool,
+    apply: bool,
     strict: bool,
     lang: Lang,
     ruleset_v1: bool,
@@ -490,6 +502,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         baseline: None,
         fail_on_regression: false,
         fix: false,
+        apply: false,
         strict: false,
         lang,
         ruleset_v1: false,
@@ -539,6 +552,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--file" => Some("--file"),
             "--json" => Some("--json"),
             "--fix" => Some("--fix"),
+            "--apply" => Some("--apply"),
             "--strict" => Some("--strict"),
             "--fail-on-regression" => Some("--fail-on-regression"),
             "--quiet" => Some("--quiet"),
@@ -575,6 +589,10 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--fix" => {
                 no_value("--fix")?;
                 opts.fix = true;
+            }
+            "--apply" => {
+                no_value("--apply")?;
+                opts.apply = true;
             }
             "--strict" => {
                 no_value("--strict")?;
@@ -1417,8 +1435,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     let Some(sub) = rest.first().cloned() else {
         return usage_error(
             lang.pick(
-                "skill needs a subcommand: validate | pack | verify",
-                "skill 需要子命令：validate | pack | verify",
+                "skill needs a subcommand: validate | fix | pack | verify",
+                "skill 需要子命令：validate | fix | pack | verify",
             ),
             lang,
         );
@@ -1427,13 +1445,16 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
-    if !matches!(sub.as_str(), "validate" | "pack" | "verify") {
+    if !matches!(sub.as_str(), "validate" | "fix" | "pack" | "verify") {
         return usage_error(
             &match lang {
-                Lang::Zh => format!("未知 skill 子命令 `{}`（validate | pack | verify）", sub),
+                Lang::Zh => format!(
+                    "未知 skill 子命令 `{}`（validate | fix | pack | verify）",
+                    sub
+                ),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | pack | verify)",
+                        "unknown skill subcommand `{}` (validate | fix | pack | verify)",
                         sub
                     )
                 }
@@ -1462,6 +1483,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--strict",
         ],
         "validate" => &["--help", "--json", "--no-color", "--lang", "--strict"],
+        "fix" => &["--help", "--json", "--no-color", "--lang", "--apply"],
         _ => &["--help", "--json", "--no-color", "--lang"],
     };
     if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed, lang) {
@@ -1550,6 +1572,166 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 }
             }
             if all_ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        "fix" => {
+            // Dry-run by default: print the diff, write nothing.
+            // --apply is the explicit confirmation that writes, via
+            // a same-directory temp file + rename so a crash cannot
+            // leave a half-written SKILL.md. Exit 1 while repairs
+            // are pending (dry-run) or nothing safe can be done;
+            // 0 when clean or applied; 3 on IO failure.
+            let dir = Path::new(target);
+            let plan = match skill::plan_skill_fix(dir) {
+                Ok(plan) => plan,
+                Err(skill::FixError::Io(en, zh)) => {
+                    return internal_error(lang.pick(&en, &zh), lang);
+                }
+                Err(skill::FixError::Unfixable(en, zh)) => {
+                    if opts.json {
+                        outln!(
+                            "{{\"tool\": \"pipefit\", \"command\": \"skill fix\", \"skill_dir\": \"{}\", \"ok\": false, \"applied\": false, \"dry_run\": {}, \"changes\": [], \"notes\": [{{\"detail\": \"{}\", \"detail_zh\": \"{}\"}}], \"diff\": \"\"}}",
+                            json_escape(target),
+                            !opts.apply,
+                            json_escape(&en),
+                            json_escape(&zh)
+                        );
+                    } else {
+                        eprintln!("{}: {}", lang.pick("error", "错误"), lang.pick(&en, &zh));
+                    }
+                    return ExitCode::from(1);
+                }
+            };
+            let mut applied = false;
+            if opts.apply && plan.changed {
+                let skill_md = dir.join("SKILL.md");
+                let tmp = dir.join(format!(".SKILL.md.pipefit-tmp-{}", std::process::id()));
+                let write_result = (|| -> std::io::Result<()> {
+                    std::fs::write(&tmp, &plan.new_text)?;
+                    if let Ok(meta) = std::fs::metadata(&skill_md) {
+                        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+                    }
+                    std::fs::rename(&tmp, &skill_md)
+                })();
+                if let Err(e) = write_result {
+                    let _ = std::fs::remove_file(&tmp);
+                    return internal_error(
+                        &match lang {
+                            Lang::Zh => format!("无法写入 {}：{}", skill_md.display(), e),
+                            Lang::En => format!("cannot write {}: {}", skill_md.display(), e),
+                        },
+                        lang,
+                    );
+                }
+                applied = true;
+            }
+            if opts.json {
+                let changes: Vec<String> = plan
+                    .changes
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "{{\"kind\": \"{}\", \"code\": \"{}\", \"detail\": \"{}\", \"detail_zh\": \"{}\"}}",
+                            c.kind,
+                            c.code,
+                            json_escape(&c.detail),
+                            json_escape(&c.detail_zh)
+                        )
+                    })
+                    .collect();
+                let notes: Vec<String> = plan
+                    .notes
+                    .iter()
+                    .map(|(en, zh)| {
+                        format!(
+                            "{{\"detail\": \"{}\", \"detail_zh\": \"{}\"}}",
+                            json_escape(en),
+                            json_escape(zh)
+                        )
+                    })
+                    .collect();
+                outln!(
+                    "{{\"tool\": \"pipefit\", \"command\": \"skill fix\", \"skill_dir\": \"{}\", \"ok\": {}, \"applied\": {}, \"dry_run\": {}, \"changed\": {}, \"changes\": [{}], \"notes\": [{}], \"diff\": \"{}\"}}",
+                    json_escape(target),
+                    !plan.changed || applied,
+                    applied,
+                    !opts.apply,
+                    plan.changed,
+                    changes.join(", "),
+                    notes.join(", "),
+                    json_escape(&plan.diff)
+                );
+            } else {
+                match lang {
+                    Lang::Zh => outln!(
+                        "pipefit skill fix{}: {}",
+                        if opts.apply {
+                            ""
+                        } else {
+                            "（dry-run 预览，未落盘）"
+                        },
+                        target
+                    ),
+                    Lang::En => outln!(
+                        "pipefit skill fix{}: {}",
+                        if opts.apply {
+                            ""
+                        } else {
+                            " (dry-run preview, nothing written)"
+                        },
+                        target
+                    ),
+                }
+                for c in &plan.changes {
+                    outln!(
+                        "  [{} {}] {}",
+                        c.code,
+                        c.kind,
+                        lang.pick(&c.detail, &c.detail_zh)
+                    );
+                }
+                for (en, zh) in &plan.notes {
+                    outln!("  {}: {}", lang.pick("note", "提示"), lang.pick(en, zh));
+                }
+                if plan.changed {
+                    out!("{}", plan.diff);
+                    outln!(
+                        "{}",
+                        lang.pick(
+                            "(frontmatter only; body unchanged byte-for-byte)",
+                            "（仅 frontmatter；正文逐字节不变）"
+                        )
+                    );
+                }
+                match (lang, plan.changed, applied) {
+                    (Lang::Zh, false, _) => outln!("无需修复。"),
+                    (Lang::En, false, _) => outln!("nothing to fix."),
+                    (Lang::Zh, true, true) => {
+                        outln!(
+                            "已落盘 {} 项修复。建议再跑 skill validate 复核。",
+                            plan.changes.len()
+                        )
+                    }
+                    (Lang::En, true, true) => outln!(
+                        "applied {} repair(s). Re-run skill validate to confirm.",
+                        plan.changes.len()
+                    ),
+                    (Lang::Zh, true, false) => {
+                        outln!(
+                            "{} 项修复待确认：看过 diff 后加 --apply 落盘。",
+                            plan.changes.len()
+                        )
+                    }
+                    (Lang::En, true, false) => outln!(
+                        "{} repair(s) pending: review the diff, then re-run with --apply to write.",
+                        plan.changes.len()
+                    ),
+                }
+            }
+            if !plan.changed || applied {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -1737,7 +1919,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 Lang::Zh => format!("未知 skill 子命令 `{}`（validate | pack | verify）", other),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | pack | verify)",
+                        "unknown skill subcommand `{}` (validate | fix | pack | verify)",
                         other
                     )
                 }

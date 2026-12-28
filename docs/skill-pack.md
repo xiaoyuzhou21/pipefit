@@ -3,7 +3,7 @@
 > 状态：设计文档。v0.1.0 已实现 validate / pack / verify 的核心
 > 路径；本文与当前二进制行为不一致之处，以 README 与
 > `pipefit --help` 为准，差异清单见 §11，属后续路线而非现行宣称。
-> 适用命令：`pipefit skill validate|pack|verify`
+> 适用命令：`pipefit skill validate|fix|pack|verify`
 
 ## 0. 命名说明
 
@@ -11,6 +11,7 @@
 
 ```text
 pipefit skill validate <skill-dir>   # 校验一个 Skill 文件夹
+pipefit skill fix      <skill-dir>   # 预览 frontmatter 修复 diff（--apply 落盘，正文不动）
 pipefit skill pack     <skill-dir>   # 确定性打包为 ZIP
 pipefit skill verify   <archive.zip> # 校验打包产物完整性与安全性
 ```
@@ -108,7 +109,7 @@ my-skill/
 | `name` | 是 | 见 §3.3 |
 | `description` | 是 | 见 §3.4 |
 | `version` | 否 | 语义化版本 `MAJOR.MINOR.PATCH`（可带 `-预发布` 后缀）；缺省时打包产物名不带版本段 |
-| `license` | 否 | SPDX 标识符字符串（如 `MIT`、`Apache-2.0`）；只做格式检查，不查 SPDX 全表 |
+| `license` | 否 | SPDX 标识符字符串（如 `MIT`、`Apache-2.0`）或散文说明；只有无空格单 token 路径（如 `LICENSE.txt`）才按文件引用检查是否存在 |
 | `author` | 否 | 自由文本，≤ 128 字符 |
 | `tags` | 否 | 逗号分隔，每项满足 name 的字符集，≤ 10 项 |
 

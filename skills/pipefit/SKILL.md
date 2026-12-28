@@ -38,6 +38,7 @@ pipefit mcp                        # MCP server over stdio (probe_cli tool)
 
 ```sh
 pipefit skill validate <dir>... [--json] [--strict]   # many dirs OK; --strict: warnings also fail
+pipefit skill fix <dir> [--json] [--apply]   # dry-run diff preview; --apply writes frontmatter only
 pipefit skill pack <dir> --out <name>.zip   # deterministic, embedded SHA-256 manifest
 pipefit skill verify <name>.zip
 ```

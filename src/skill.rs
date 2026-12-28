@@ -1769,10 +1769,19 @@ pub fn validate_skill(root: &Path) -> Validation {
                 }
             }
             check_optional_fields(&fm, &mut findings);
-            // A license that names a bundled file must actually bundle it.
+            // A license that names a bundled file must actually bundle
+            // it. Only a single whitespace-free path-like token counts
+            // as a file reference: prose such as "Complete terms in
+            // LICENSE.txt" or "Apache-2.0 / MIT" is a license
+            // statement, not a path (the 2026-12-28 benchmark found
+            // 9 anthropics/skills packages failing only on this).
             if let Some(license) = fm.get("license") {
-                let looks_like_file =
-                    license.contains('/') || license.ends_with(".md") || license.ends_with(".txt");
+                let license = license.trim();
+                let looks_like_file = !license.is_empty()
+                    && !license.chars().any(char::is_whitespace)
+                    && (license.contains('/')
+                        || license.ends_with(".md")
+                        || license.ends_with(".txt"));
                 if looks_like_file && !file_set.iter().any(|f| f == license) {
                     findings.push(efind(
                         "PF-SKILL-E030",
@@ -2172,6 +2181,677 @@ pub fn verify_pack(bytes: &[u8]) -> VerifyReport {
         files_checked: checked,
         problems,
     }
+}
+
+// ---- skill fix ---------------------------------------------------
+//
+// `pipefit skill fix <dir>` plans conservative, mechanical repairs
+// to SKILL.md frontmatter only: over-long description shortened at
+// sentence boundaries (trigger sentence kept, no invented text),
+// missing trigger phrase completed from the skill's own name,
+// frontmatter reordered to the canonical field order, duplicate
+// keys dropped, `name` aligned with the folder. The body is
+// preserved byte-for-byte. Planning never writes; the caller shows
+// the diff (dry-run) and only writes on an explicit `--apply`.
+
+#[derive(Debug, Clone)]
+pub struct FixChange {
+    /// Stable machine kind, e.g. `description-shorten`.
+    pub kind: &'static str,
+    /// Diagnostic code this repair addresses.
+    pub code: &'static str,
+    pub detail: String,
+    pub detail_zh: String,
+}
+
+#[derive(Debug)]
+pub struct FixPlan {
+    pub changes: Vec<FixChange>,
+    /// (en, zh) things fix deliberately did not touch.
+    pub notes: Vec<(String, String)>,
+    /// Unified-style diff of the frontmatter (secrets redacted).
+    pub diff: String,
+    pub new_text: String,
+    pub changed: bool,
+}
+
+#[derive(Debug)]
+pub enum FixError {
+    /// Cannot read SKILL.md (exit 3).
+    Io(String, String),
+    /// No safe mechanical repair exists (exit 1).
+    Unfixable(String, String),
+}
+
+const CANONICAL_FIELD_ORDER: &[&str] = &[
+    "name",
+    "description",
+    "when_to_use",
+    "license",
+    "compatibility",
+    "allowed-tools",
+    "version",
+    "author",
+    "tags",
+    "homepage",
+    "repository",
+    "argument-hint",
+    "disable-model-invocation",
+    "user-invocable",
+    "model",
+    "context",
+    "agent",
+    "hooks",
+    "paths",
+    "shell",
+    "metadata",
+];
+
+fn field_rank(key: &str) -> usize {
+    CANONICAL_FIELD_ORDER
+        .iter()
+        .position(|k| *k == key)
+        .unwrap_or(CANONICAL_FIELD_ORDER.len())
+}
+
+fn valid_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Split into sentences, keeping terminal punctuation. Handles
+/// ASCII and CJK sentence punctuation; newlines are boundaries.
+fn split_sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        if c == '\n' {
+            if !cur.trim().is_empty() {
+                out.push(cur.trim().to_string());
+            }
+            cur.clear();
+            continue;
+        }
+        cur.push(c);
+        if matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | ';' | '；') {
+            out.push(cur.trim().to_string());
+            cur.clear();
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out.into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Cut at a word boundary within `budget` chars, marking the cut.
+fn truncate_words(text: &str, budget: usize) -> String {
+    if char_len(text) <= budget {
+        return text.to_string();
+    }
+    if budget == 0 {
+        return String::new();
+    }
+    let mut cut: String = text.chars().take(budget.saturating_sub(1)).collect();
+    if let Some(pos) = cut.rfind(char::is_whitespace) {
+        if pos > 0 {
+            cut.truncate(pos);
+        }
+    }
+    format!("{}…", cut.trim_end())
+}
+
+/// Shorten `text` to at most `budget` chars using only the author's
+/// own sentences: first sentence first, then any trigger sentence
+/// (so the shortened text still says when to use the skill), then
+/// the remaining sentences in original order while they fit.
+/// Nothing is invented; dropped sentences are simply omitted and
+/// the diff preview shows exactly what survives.
+fn shorten_preserving_trigger(text: &str, budget: usize) -> String {
+    if char_len(text) <= budget {
+        return text.to_string();
+    }
+    let sentences = split_sentences(text);
+    if sentences.is_empty() {
+        return truncate_words(text, budget);
+    }
+    let trigger_idx: Vec<usize> = sentences
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| has_trigger_phrase(s))
+        .map(|(i, _)| i)
+        .collect();
+    // Priority: opening sentence, trigger sentences, the rest.
+    let mut priority: Vec<usize> = vec![0];
+    for i in &trigger_idx {
+        if *i != 0 {
+            priority.push(*i);
+        }
+    }
+    for i in 1..sentences.len() {
+        if !priority.contains(&i) {
+            priority.push(i);
+        }
+    }
+    let mut chosen: Vec<usize> = Vec::new();
+    let mut used = 0usize;
+    for i in priority {
+        let len = char_len(&sentences[i]) + usize::from(!chosen.is_empty());
+        if used + len <= budget {
+            chosen.push(i);
+            used += len;
+        }
+    }
+    if chosen.is_empty() {
+        // Even the first sentence overflows: keep a truncated head
+        // plus the trigger sentence if one fits alongside.
+        if let Some(t) = trigger_idx.first() {
+            let trig = &sentences[*t];
+            if char_len(trig) + 2 < budget {
+                let head = truncate_words(&sentences[0], budget - char_len(trig) - 1);
+                return format!("{} {}", head, trig);
+            }
+        }
+        return truncate_words(&sentences[0], budget);
+    }
+    if !trigger_idx.is_empty() && !chosen.iter().any(|i| trigger_idx.contains(i)) {
+        // Trigger sentence alone did not fit next to the head;
+        // shrink the head so the trigger semantics survive.
+        let trig = &sentences[trigger_idx[0]];
+        if char_len(trig) + 2 < budget {
+            let head = truncate_words(&sentences[0], budget - char_len(trig) - 1);
+            return format!("{} {}", head, trig);
+        }
+    }
+    chosen.sort_unstable();
+    chosen
+        .iter()
+        .map(|i| sentences[*i].as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn yaml_quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Redact secret-shaped tokens from a diff line. The preview must
+/// never echo a credential that happens to sit in frontmatter.
+fn redact_line(line: &str) -> String {
+    if let Some((key, _)) = line.split_once(':') {
+        let k = key.trim().to_lowercase();
+        if [
+            "secret", "token", "password", "passwd", "api-key", "apikey", "private",
+        ]
+        .iter()
+        .any(|p| k.contains(p))
+        {
+            return format!("{}: [redacted]", key.trim_end());
+        }
+    }
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "github_pat_",
+        "AKIA",
+        "xoxb-",
+        "xoxp-",
+        "AIza",
+    ];
+    let mut out = String::new();
+    let mut token = String::new();
+    let mut prev_token = String::new();
+    let flush = |token: &mut String, prev: &mut String, out: &mut String| {
+        if token.is_empty() {
+            return;
+        }
+        let secretish = PREFIXES.iter().any(|p| token.starts_with(p))
+            || prev.eq_ignore_ascii_case("bearer")
+            || (token.len() >= 40
+                && token.chars().any(|c| c.is_ascii_digit())
+                && token.chars().any(|c| c.is_ascii_alphabetic()));
+        if secretish {
+            out.push_str("[redacted]");
+        } else {
+            out.push_str(token);
+        }
+        *prev = std::mem::take(token);
+    };
+    for c in line.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut prev_token, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut token, &mut prev_token, &mut out);
+    out
+}
+
+/// Unified-style diff over frontmatter lines (LCS; frontmatter is
+/// small). Every line passes through `redact_line`.
+fn frontmatter_diff(old: &[String], new: &[String]) -> String {
+    let (n, m) = (old.len(), new.len());
+    let mut dp = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if old[i] == new[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let mut out = String::from("--- a/SKILL.md\n+++ b/SKILL.md\n");
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n && j < m {
+        if old[i] == new[j] {
+            out.push_str(&format!(" {}\n", redact_line(&old[i])));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            out.push_str(&format!("-{}\n", redact_line(&old[i])));
+            i += 1;
+        } else {
+            out.push_str(&format!("+{}\n", redact_line(&new[j])));
+            j += 1;
+        }
+    }
+    while i < n {
+        out.push_str(&format!("-{}\n", redact_line(&old[i])));
+        i += 1;
+    }
+    while j < m {
+        out.push_str(&format!("+{}\n", redact_line(&new[j])));
+        j += 1;
+    }
+    out
+}
+
+struct FmEntry {
+    key: Option<String>,
+    /// Raw lines (no trailing newline), prefix comments included.
+    lines: Vec<String>,
+}
+
+pub fn plan_skill_fix(dir: &Path) -> Result<FixPlan, FixError> {
+    let path = dir.join("SKILL.md");
+    let original = std::fs::read_to_string(&path).map_err(|e| {
+        FixError::Io(
+            format!("cannot read {}: {}", path.display(), e),
+            format!("无法读取 {}：{}", path.display(), e),
+        )
+    })?;
+    let (bom, text) = match original.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", original.as_str()),
+    };
+    let raw_lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let unfixable = |en: &str, zh: &str| FixError::Unfixable(en.to_string(), zh.to_string());
+    if raw_lines.is_empty() || raw_lines[0].trim() != "---" {
+        return Err(unfixable(
+            "SKILL.md has no frontmatter block; fix will not invent one — add name/description frontmatter first (see skill validate)",
+            "SKILL.md 没有 frontmatter 块；fix 不会凭空编造——请先补上 name/description frontmatter（见 skill validate）",
+        ));
+    }
+    let close = raw_lines
+        .iter()
+        .skip(1)
+        .position(|l| matches!(l.trim(), "---" | "..."))
+        .map(|p| p + 1);
+    let Some(close) = close else {
+        return Err(unfixable(
+            "frontmatter is not closed with ---; fix will not guess where it ends",
+            "frontmatter 没有用 --- 闭合；fix 不会猜它在哪里结束",
+        ));
+    };
+    let body: String = raw_lines[close + 1..].concat();
+    let fm_raw: Vec<String> = raw_lines[1..close]
+        .iter()
+        .map(|l| l.trim_end_matches(['\n', '\r']).to_string())
+        .collect();
+    let mut parse_findings = Vec::new();
+    let Some(fm) = parse_frontmatter(text, &mut parse_findings) else {
+        return Err(unfixable(
+            "frontmatter could not be parsed; run skill validate for details",
+            "frontmatter 无法解析；请跑 skill validate 看详情",
+        ));
+    };
+
+    // Group raw frontmatter lines into entries so untouched fields
+    // (nested metadata, comments, block scalars) survive verbatim.
+    let mut entries: Vec<FmEntry> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
+    for line in &fm_raw {
+        let trimmed = line.trim();
+        let is_key_line = !line.starts_with([' ', '\t'])
+            && !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && line.split_once(':').is_some_and(|(k, _)| {
+                !k.trim().is_empty()
+                    && k.trim()
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            });
+        if is_key_line {
+            let key = line
+                .split_once(':')
+                .map(|(k, _)| k.trim().to_string())
+                .unwrap_or_default();
+            let mut lines = std::mem::take(&mut pending);
+            lines.push(line.clone());
+            entries.push(FmEntry {
+                key: Some(key),
+                lines,
+            });
+        } else if trimmed.is_empty() || trimmed.starts_with('#') {
+            pending.push(line.clone());
+        } else if let Some(last) = entries.last_mut() {
+            last.lines.push(line.clone());
+        } else {
+            pending.push(line.clone());
+        }
+    }
+    let trailing = pending;
+
+    let mut changes: Vec<FixChange> = Vec::new();
+    let mut notes: Vec<(String, String)> = Vec::new();
+    let folder = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    // Duplicate keys: keep the first, drop later blocks (E021).
+    let mut seen: Vec<String> = Vec::new();
+    entries.retain(|e| match &e.key {
+        Some(k) if seen.contains(k) => {
+            changes.push(FixChange {
+                kind: "duplicate-field-drop",
+                code: "PF-SKILL-E021",
+                detail: format!(
+                    "drop duplicate frontmatter field `{}` (first occurrence kept)",
+                    k
+                ),
+                detail_zh: format!("删除重复的 frontmatter 字段 `{}`（保留第一份）", k),
+            });
+            false
+        }
+        Some(k) => {
+            seen.push(k.clone());
+            true
+        }
+        None => true,
+    });
+
+    let set_entry = |entries: &mut Vec<FmEntry>, key: &str, line: String| {
+        if let Some(e) = entries.iter_mut().find(|e| e.key.as_deref() == Some(key)) {
+            // Keep attached comment/blank prefix lines.
+            let prefix: Vec<String> = e
+                .lines
+                .iter()
+                .take_while(|l| l.trim().is_empty() || l.trim().starts_with('#'))
+                .cloned()
+                .collect();
+            e.lines = prefix;
+            e.lines.push(line);
+        } else {
+            entries.push(FmEntry {
+                key: Some(key.to_string()),
+                lines: vec![line],
+            });
+        }
+    };
+
+    // name: align with folder (W024) or fill from folder when
+    // missing; never invent a name the folder does not provide.
+    match fm.get("name") {
+        Some(n) if *n != folder && valid_skill_name(&folder) => {
+            set_entry(&mut entries, "name", format!("name: {}", folder));
+            changes.push(FixChange {
+                kind: "name-align-folder",
+                code: "PF-SKILL-W024",
+                detail: format!("set name to the folder name `{}` (was `{}`)", folder, n),
+                detail_zh: format!("把 name 改为文件夹名 `{}`（原为 `{}`）", folder, n),
+            });
+        }
+        None if valid_skill_name(&folder) => {
+            set_entry(&mut entries, "name", format!("name: {}", folder));
+            changes.push(FixChange {
+                kind: "name-from-folder",
+                code: "PF-SKILL-E023",
+                detail: format!("add missing name from the folder name `{}`", folder),
+                detail_zh: format!("用文件夹名 `{}` 补上缺失的 name", folder),
+            });
+        }
+        None => notes.push((
+            "name is missing and the folder name is not a valid skill name; add name manually"
+                .into(),
+            "name 缺失且文件夹名不是合法 skill 名；请手动补 name".into(),
+        )),
+        _ => {}
+    }
+    let skill_name = if valid_skill_name(&folder) {
+        folder.clone()
+    } else {
+        fm.get("name")
+            .map(str::to_string)
+            .unwrap_or_else(|| "this".into())
+    };
+
+    // description: shorten over-long, complete missing trigger.
+    match fm.get("description") {
+        None => notes.push((
+            "description is missing; fix will not invent one — write what it does and when to use it".into(),
+            "description 缺失；fix 不会编造——请写清它做什么、何时使用".into(),
+        )),
+        Some(d) if d.trim().is_empty() => notes.push((
+            "description is empty; fix will not invent one — write what it does and when to use it".into(),
+            "description 为空；fix 不会编造——请写清它做什么、何时使用".into(),
+        )),
+        Some(d) => {
+            let mut desc = d.trim().to_string();
+            let orig_len = char_len(&desc);
+            if orig_len > MAX_DESCRIPTION_CHARS {
+                desc = shorten_preserving_trigger(&desc, MAX_DESCRIPTION_CHARS);
+                changes.push(FixChange {
+                    kind: "description-shorten",
+                    code: "PF-SKILL-E025",
+                    detail: format!(
+                        "shorten description {} -> {} chars at sentence boundaries, trigger sentence kept, no new text invented; review the diff before applying",
+                        orig_len,
+                        char_len(&desc)
+                    ),
+                    detail_zh: format!(
+                        "把 description 从 {} 字符按句子边界截到 {} 字符，保留触发句、不编造新文案；落盘前请看 diff",
+                        orig_len,
+                        char_len(&desc)
+                    ),
+                });
+            }
+            let has_when = fm
+                .get("when_to_use")
+                .is_some_and(|w| !w.trim().is_empty());
+            if !has_when && !has_trigger_phrase(&desc) {
+                let cjk = desc.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count();
+                let suffix = if cjk > 0 {
+                    format!("当用户按名称要求使用 {} 技能时使用。", skill_name)
+                } else {
+                    format!("Use when the user asks for the {} skill by name.", skill_name)
+                };
+                let sep = if desc.ends_with(['.', '!', '?', '。', '！', '？']) {
+                    " "
+                } else if cjk > 0 {
+                    "。"
+                } else {
+                    ". "
+                };
+                let budget = MAX_DESCRIPTION_CHARS.saturating_sub(char_len(&suffix) + char_len(sep));
+                if char_len(&desc) > budget {
+                    desc = shorten_preserving_trigger(&desc, budget);
+                }
+                desc = format!("{}{}{}", desc, sep, suffix);
+                changes.push(FixChange {
+                    kind: "trigger-complete",
+                    code: "PF-SKILL-W025",
+                    detail: format!(
+                        "append a trigger sentence built only from the skill name (`{}`); replace it with your real trigger wording",
+                        suffix
+                    ),
+                    detail_zh: format!(
+                        "补一句只用 skill 名拼出的触发句（`{}`）；请换成你真实的触发说法",
+                        suffix
+                    ),
+                });
+            }
+            if desc != d.trim() {
+                set_entry(
+                    &mut entries,
+                    "description",
+                    format!("description: {}", yaml_quote(&desc)),
+                );
+            }
+            // Listing budget: description + when_to_use <= 1536.
+            if let Some(w) = fm.get("when_to_use") {
+                let listing = char_len(&desc) + char_len(w) + 1;
+                if listing > MAX_LISTING_CHARS && char_len(&desc) < MAX_LISTING_CHARS {
+                    let budget = MAX_LISTING_CHARS - char_len(&desc) - 1;
+                    let trimmed = shorten_preserving_trigger(w.trim(), budget);
+                    set_entry(
+                        &mut entries,
+                        "when_to_use",
+                        format!("when_to_use: {}", yaml_quote(&trimmed)),
+                    );
+                    changes.push(FixChange {
+                        kind: "when-to-use-shorten",
+                        code: "PF-SKILL-W035",
+                        detail: format!(
+                            "shorten when_to_use {} -> {} chars so description + when_to_use fits the {}-char listing budget",
+                            char_len(w),
+                            char_len(&trimmed),
+                            MAX_LISTING_CHARS
+                        ),
+                        detail_zh: format!(
+                            "把 when_to_use 从 {} 字符截到 {} 字符，让 description + when_to_use 不超过 {} 字符清单预算",
+                            char_len(w),
+                            char_len(&trimmed),
+                            MAX_LISTING_CHARS
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    // compatibility over the 500-char spec cap: same sentence trim.
+    if let Some(c) = fm.get("compatibility") {
+        if char_len(c) > MAX_COMPATIBILITY_CHARS {
+            let trimmed = shorten_preserving_trigger(c.trim(), MAX_COMPATIBILITY_CHARS);
+            set_entry(
+                &mut entries,
+                "compatibility",
+                format!("compatibility: {}", yaml_quote(&trimmed)),
+            );
+            changes.push(FixChange {
+                kind: "compatibility-shorten",
+                code: "PF-SKILL-E029",
+                detail: format!(
+                    "shorten compatibility {} -> {} chars at sentence boundaries",
+                    char_len(c),
+                    char_len(&trimmed)
+                ),
+                detail_zh: format!(
+                    "把 compatibility 从 {} 字符按句子边界截到 {} 字符",
+                    char_len(c),
+                    char_len(&trimmed)
+                ),
+            });
+        }
+    }
+
+    // Canonical field order (stable: unknown fields keep their
+    // relative order after the known ones; nothing is deleted).
+    let before_order: Vec<Option<String>> = entries.iter().map(|e| e.key.clone()).collect();
+    entries.sort_by_key(|e| e.key.as_deref().map(field_rank).unwrap_or(usize::MAX));
+    let after_order: Vec<Option<String>> = entries.iter().map(|e| e.key.clone()).collect();
+    if before_order != after_order {
+        changes.push(FixChange {
+            kind: "frontmatter-reorder",
+            code: "PF-SKILL-W022",
+            detail: "reorder frontmatter to the canonical field order (name, description, when_to_use, license, ...); unknown fields kept, in original relative order".into(),
+            detail_zh: "把 frontmatter 重排为规范字段顺序（name、description、when_to_use、license……）；未知字段保留并维持原相对顺序".into(),
+        });
+    }
+
+    let mut new_fm_lines: Vec<String> = Vec::new();
+    for e in &entries {
+        new_fm_lines.extend(e.lines.iter().cloned());
+    }
+    new_fm_lines.extend(trailing);
+    let mut new_text = String::from(bom);
+    new_text.push_str("---\n");
+    for line in &new_fm_lines {
+        new_text.push_str(line);
+        new_text.push('\n');
+    }
+    new_text.push_str("---\n");
+    new_text.push_str(&body);
+
+    if (raw_lines[0] != "---\n" || raw_lines[close].trim() != "---")
+        && !changes.iter().any(|c| c.kind == "frontmatter-delimiters")
+    {
+        changes.push(FixChange {
+            kind: "frontmatter-delimiters",
+            code: "PF-SKILL-E020",
+            detail: "normalize frontmatter delimiters to --- with LF line endings".into(),
+            detail_zh: "把 frontmatter 分隔符规范为 --- 与 LF 换行".into(),
+        });
+    }
+    let changed = new_text != original;
+    let mut old_display = vec!["---".to_string()];
+    old_display.extend(fm_raw.iter().cloned());
+    old_display.push(raw_lines[close].trim().to_string());
+    let mut new_display = vec!["---".to_string()];
+    new_display.extend(new_fm_lines.iter().cloned());
+    new_display.push("---".to_string());
+    let diff = if changed {
+        frontmatter_diff(&old_display, &new_display)
+    } else {
+        String::new()
+    };
+    Ok(FixPlan {
+        changes,
+        notes,
+        diff,
+        new_text,
+        changed,
+    })
 }
 
 #[cfg(test)]
@@ -2719,5 +3399,135 @@ mod tests {
         assert_eq!(f.severity.as_str(), "info");
         assert!(!f.fix.is_empty() && f.docs.contains("pf-skill-i042"));
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+    #[test]
+    fn license_prose_is_not_a_file_reference() {
+        // Regression (2026-12-28 benchmark): 9 anthropics/skills
+        // packages failed only because prose license values were
+        // parsed as missing files (E030).
+        for license in [
+            "Complete terms in LICENSE.txt",
+            "Apache-2.0 / MIT",
+            "See LICENSE.md for the full text",
+            "MIT",
+            "Apache-2.0",
+        ] {
+            let fm = format!(
+                "name: demo-skill\ndescription: Does a demo thing. Use when the user asks.\nlicense: {}\n",
+                license
+            );
+            let dir = skill_with("license-prose", &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-E030"),
+                "license {:?} must not be a file reference: {:?}",
+                license,
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // A bare path-like token still must exist in the pack.
+        for license in ["LICENSE.txt", "docs/LICENSE.md"] {
+            let fm = format!(
+                "name: demo-skill\ndescription: Does a demo thing. Use when the user asks.\nlicense: {}\n",
+                license
+            );
+            let dir = skill_with("license-file", &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-E030"),
+                "license {:?} names a missing file: {:?}",
+                license,
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn fix_shortens_long_description_keeping_trigger() {
+        let mut desc = String::new();
+        for i in 0..30 {
+            desc.push_str(&format!(
+                "Sentence number {} explains a demo capability in some detail here. ",
+                i
+            ));
+        }
+        desc.push_str("Use when the user asks for a demo of this thing.");
+        let fm = format!("name: demo-skill\ndescription: {}\n", desc);
+        let dir = skill_with("fix-shorten", &fm, GOOD_BODY);
+        let plan = plan_skill_fix(&dir).unwrap();
+        assert!(plan.changed);
+        assert!(plan.changes.iter().any(|c| c.kind == "description-shorten"));
+        // Body preserved byte-for-byte; trigger sentence survives;
+        // shortened description validates clean.
+        assert!(plan.new_text.ends_with(GOOD_BODY));
+        assert!(plan.new_text.contains("Use when the user asks for a demo"));
+        fs::write(dir.join("SKILL.md"), &plan.new_text).unwrap();
+        let v = validate_skill(&dir);
+        assert!(v.ok(), "after fix: {:?}", v.findings);
+        assert!(!codes(&v).contains(&"PF-SKILL-W025"));
+        // Idempotent: planning again finds nothing.
+        let again = plan_skill_fix(&dir).unwrap();
+        assert!(!again.changed, "changes: {:?}", again.changes);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn fix_completes_trigger_and_reorders_frontmatter() {
+        let fm = "license: MIT\ndescription: Converts demo data between formats.\nname: other-name\nmetadata:\n  author: someone\n";
+        let dir = skill_with("fix-trigger", fm, GOOD_BODY);
+        let plan = plan_skill_fix(&dir).unwrap();
+        let kinds: Vec<&str> = plan.changes.iter().map(|c| c.kind).collect();
+        assert!(kinds.contains(&"trigger-complete"), "{:?}", kinds);
+        assert!(kinds.contains(&"name-align-folder"), "{:?}", kinds);
+        assert!(kinds.contains(&"frontmatter-reorder"), "{:?}", kinds);
+        // Canonical order, nested metadata kept verbatim, body intact.
+        let name_at = plan.new_text.find("name: demo-skill").unwrap();
+        let desc_at = plan.new_text.find("description:").unwrap();
+        let license_at = plan.new_text.find("license: MIT").unwrap();
+        let meta_at = plan.new_text.find("metadata:").unwrap();
+        assert!(name_at < desc_at && desc_at < license_at && license_at < meta_at);
+        assert!(plan.new_text.contains("  author: someone"));
+        assert!(plan.new_text.ends_with(GOOD_BODY));
+        fs::write(dir.join("SKILL.md"), &plan.new_text).unwrap();
+        let v = validate_skill(&dir);
+        assert!(v.ok() && v.warnings() == 0, "after fix: {:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn fix_drops_duplicates_and_redacts_secrets_in_diff() {
+        let fm = "name: demo-skill\nname: demo-skill\ndescription: Does a demo thing. Use when the user asks.\napi-token: sk-1234567890abcdefghij\n";
+        let dir = skill_with("fix-dup", fm, GOOD_BODY);
+        let plan = plan_skill_fix(&dir).unwrap();
+        assert!(plan
+            .changes
+            .iter()
+            .any(|c| c.kind == "duplicate-field-drop"));
+        assert_eq!(plan.new_text.matches("name: demo-skill").count(), 1);
+        assert!(
+            !plan.diff.contains("sk-1234567890abcdefghij"),
+            "diff must not echo secrets:\n{}",
+            plan.diff
+        );
+        assert!(plan.diff.contains("[redacted]"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn fix_refuses_to_invent_missing_description() {
+        let dir = skill_with("fix-nodesc", "name: demo-skill\n", GOOD_BODY);
+        let plan = plan_skill_fix(&dir).unwrap();
+        assert!(!plan.notes.is_empty());
+        assert!(!plan.new_text.contains("description:"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // No frontmatter at all: unfixable, not invented.
+        let dir = temp_skill("fix-nofm", "# Just a body\n\nNo frontmatter here.\n");
+        assert!(matches!(
+            plan_skill_fix(&dir),
+            Err(FixError::Unfixable(_, _))
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

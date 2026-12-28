@@ -41,7 +41,7 @@ automation-facing surface visible, measurable, and easy to improve.
 
 Drag a CLI executable into the window (or type a command name like `git`) for a 0-100 agent-friendliness score with per-check fixes. Drop a skill folder to validate its SKILL.md package.
 
-**[⬇️ Download the desktop app (v0.2.28, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
+**[⬇️ Download the desktop app (v0.2.29, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.29)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
 
 ## Install (one line / let your AI do it / manual)
 
@@ -68,7 +68,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.28 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28),
+[v0.2.29 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.29),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -76,11 +76,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.28-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.28-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.28-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.28-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.28-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.29-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.29-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.29-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.29-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.29-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -236,7 +236,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.28
+- uses: xiaoyuzhou21/pipefit@v0.2.29
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -313,7 +313,7 @@ Tools: `probe_cli` (`{command}` → score report),
 executes the target with safe probes only — only ask about tools
 you trust.
 
-## Skill folders: validate, pack, verify
+## Skill folders: validate, fix, pack, verify
 
 Agent skills are usually a folder with a `SKILL.md` (YAML frontmatter:
 `name`, `description`) plus scripts and references. pipefit checks that
@@ -325,6 +325,11 @@ structure, packs it deterministically, and verifies the result:
 pipefit skill validate ./my-skill
 pipefit skill validate ./my-skill --strict   # CI gate: warnings also fail
 pipefit skill validate skills/*              # lint a whole skills repo at once
+
+# Preview mechanical frontmatter repairs as a diff (dry-run: writes
+# nothing, exit 1 while repairs are pending). --apply writes.
+pipefit skill fix ./my-skill
+pipefit skill fix ./my-skill --apply
 
 # Pack into a deterministic ZIP with an embedded MANIFEST.sha256
 # (same input folder → byte-identical archive).
@@ -346,6 +351,26 @@ under each finding in human output; probe checks carry the same
 fields). Warnings pass by default; `--strict` makes them fail
 too (exit 1, JSON `ok:false` with `"strict":true`), and
 `pack --strict` refuses to pack a skill that still has warnings.
+`skill fix` repairs only SKILL.md frontmatter and never touches the
+body (byte-for-byte preserved): an over-long `description` is
+shortened at sentence boundaries keeping the trigger sentence (no
+invented text), a missing trigger phrase is completed from the
+skill's own name for you to reword, frontmatter is reordered to the
+canonical field order, duplicate keys are dropped and `name` is
+aligned with the folder. It always previews a diff first (secrets
+redacted) and writes only with explicit `--apply`; `--json` emits
+the same plan machine-readably. What it cannot fix without
+inventing content (e.g. a missing description) is reported as a
+note, not fabricated.
+
+How do the rules behave on real skills? A 2026-12-28 benchmark ran
+`skill validate` (pipefit 0.2.22) over 201 public skill packages
+from 18 GitHub repos: 72.1% passed, 24.9% passed `--strict` — and
+it caught a calibration bug (prose `license:` values parsed as
+missing files) whose fix in v0.2.29 moves the pass rate to 76.6%.
+Method, sample bias, data and reproduction scripts:
+[docs/benchmark/](docs/benchmark/pipefit-benchmark-2026-12-28.en.md)
+([Chinese full report](docs/benchmark/pipefit-benchmark-2026-12-28.zh-CN.md)).
 
 Exit codes are uniform across commands: `0` pass/gate met
 (warnings/info may exist), `1` findings or gate failure,

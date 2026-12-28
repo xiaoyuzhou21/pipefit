@@ -110,7 +110,7 @@ Claude Code fields, and common ecosystem fields listed above.
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| <a id="pf-skill-e030"></a>`PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感）/ referenced file does not exist |
+| <a id="pf-skill-e030"></a>`PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感。`license` 只有无空格单 token 路径才算文件引用，散文如 `Complete terms in LICENSE.txt` 不报，v0.2.29 校准）/ referenced file does not exist (prose `license:` values are not file references) |
 | <a id="pf-skill-e031"></a>`PF-SKILL-E031` | E | 引用路径逃出技能根目录 / reference escapes the skill root |
 | <a id="pf-skill-w032"></a>`PF-SKILL-W032` | W | 引用指向目录而非文件 / reference points at a directory |
 | <a id="pf-skill-w033"></a>`PF-SKILL-W033` | W | `references/` 下的孤儿文件（未被任何文件引用）/ orphan file under `references/` |

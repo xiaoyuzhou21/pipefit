@@ -1260,3 +1260,85 @@ fn skill_validate_lints_many_dirs_in_one_run() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(!text.contains("\"results\""), "single stays bare: {}", text);
 }
+
+#[test]
+fn skill_fix_dry_run_then_apply() {
+    let root = std::env::temp_dir().join(format!("pipefit-cli-fix-{}", std::process::id()));
+    let dir = root.join("demo-skill");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "# Demo\n\n## Steps\n\n1. Do the thing.\n2. Report back.\n3. Stop.\n";
+    let original = format!(
+        "---\ndescription: Converts demo data between formats.\nname: wrong-name\n---\n{}",
+        body
+    );
+    std::fs::write(dir.join("SKILL.md"), &original).unwrap();
+    let dir_arg = dir.to_str().unwrap().to_string();
+
+    // Dry-run: exit 1 (repairs pending), diff shown, file untouched.
+    let out = pipefit()
+        .args(["skill", "fix", &dir_arg, "--lang", "en"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("dry-run"), "{}", text);
+    assert!(text.contains("--- a/SKILL.md"), "{}", text);
+    assert!(text.contains("--apply"), "{}", text);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+        original,
+        "dry-run must not write"
+    );
+
+    // JSON dry-run parses as one object with the pending changes.
+    let out = pipefit()
+        .args(["skill", "fix", &dir_arg, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"command\": \"skill fix\""), "{}", text);
+    assert!(text.contains("\"dry_run\": true"), "{}", text);
+    assert!(text.contains("\"kind\": \"trigger-complete\""), "{}", text);
+    assert!(text.contains("\"detail_zh\""), "{}", text);
+
+    // --apply writes; body preserved; validate passes; re-fix clean.
+    let out = pipefit()
+        .args(["skill", "fix", &dir_arg, "--apply", "--lang", "zh"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let written = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+    assert!(written.ends_with(body), "body must be byte-identical");
+    assert!(written.contains("name: demo-skill"));
+    let out = pipefit()
+        .args(["skill", "validate", &dir_arg, "--strict"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let out = pipefit().args(["skill", "fix", &dir_arg]).output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("nothing to fix"));
+
+    // --apply is rejected outside skill fix; missing dir is IO (3).
+    let out = pipefit()
+        .args(["skill", "validate", &dir_arg, "--apply"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = pipefit()
+        .args(["skill", "fix", "/nonexistent-pipefit-dir-xyz"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let _ = std::fs::remove_dir_all(&root);
+}

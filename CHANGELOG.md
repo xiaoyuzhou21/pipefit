@@ -9,6 +9,44 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.29] - 2026-12-28
+
+### Added
+
+- `pipefit skill fix <dir>`: conservative frontmatter repairs with
+  a dry-run diff preview by default (exit 1 while repairs are
+  pending, nothing written); explicit `--apply` writes atomically.
+  Over-long `description` is shortened at sentence boundaries
+  keeping the trigger sentence (author's own text only, nothing
+  invented), a missing trigger phrase is completed from the
+  skill's name for the author to reword, frontmatter is reordered
+  to the canonical field order, duplicate keys are dropped, `name`
+  is aligned with the folder, and `when_to_use`/`compatibility`
+  are trimmed to their budgets. The body is preserved
+  byte-for-byte, diffs redact secret-shaped tokens, and `--json`
+  emits the plan machine-readably (bilingual details). 新增
+  `skill fix`：默认 dry-run 出 diff 不落盘，`--apply` 才原子写盘；
+  只修 frontmatter、正文逐字节不动，超长描述按句子截断保触发句、
+  缺触发语用 skill 名补全待改写、字段重排、删重复键、name 对齐
+  文件夹；diff 脱敏，支持 `--json` 与中英输出。
+
+- Benchmark report merged into `docs/benchmark/`: 201 public skill
+  packages from 18 GitHub repos (pipefit 0.2.22, 2026-12-28),
+  pass rate 72.1%, strict 24.9%, with method, sample bias, data
+  and reproduction scripts. 基准报告合入 `docs/benchmark/`（201 包 /
+  18 仓，通过率 72.1%，严格 24.9%，含口径、偏差、数据与复现脚本）。
+
+### Fixed
+
+- Prose `license:` values (e.g. `Complete terms in LICENSE.txt`,
+  `Apache-2.0 / MIT`) are no longer parsed as missing-file
+  references (E030); only a whitespace-free path-like token is
+  checked as a bundled file. The benchmark found 9
+  anthropics/skills packages failing only on this; recomputed on
+  that sample the pass rate moves 72.1% -> 76.6%. 散文式
+  `license:` 不再误报 E030 引用文件不存在；基准样本通过率回算
+  72.1% -> 76.6%。
+
 ## [0.2.28] - 2026-12-28
 
 ### Added

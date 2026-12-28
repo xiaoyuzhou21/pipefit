@@ -9,17 +9,17 @@ App 里的 pipefit CLI（sidecar）跑 `--json`，界面把 CLI 返回的 JSON
 
 ## 下载（直接安装，不用解压 tar.gz）
 
-去 [Release 页（v0.2.28，桌面 App 与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28) 下载：
+去 [Release 页（v0.2.29，桌面 App 与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.29) 下载：
 
 | 系统 | 文件 | 说明 |
 |---|---|---|
-| macOS（Apple Silicon） | `pipefit_0.2.28_aarch64.dmg` | 双击挂载，把 App 拖进「应用程序」 |
-| Windows | `pipefit_0.2.28_x64-setup.exe` | 双击安装向导 |
-| Linux（Debian/Ubuntu） | `pipefit_0.2.28_amd64.deb` | 双击或 `sudo apt install ./pipefit_0.2.28_amd64.deb` |
-| Linux（免安装） | `pipefit_0.2.28_amd64.AppImage` | `chmod +x` 后直接运行；自带运行时所以体积大，能用 deb 就用 deb |
+| macOS（Apple Silicon） | `pipefit_0.2.29_aarch64.dmg` | 双击挂载，把 App 拖进「应用程序」 |
+| Windows | `pipefit_0.2.29_x64-setup.exe` | 双击安装向导 |
+| Linux（Debian/Ubuntu） | `pipefit_0.2.29_amd64.deb` | 双击或 `sudo apt install ./pipefit_0.2.29_amd64.deb` |
+| Linux（免安装） | `pipefit_0.2.29_amd64.AppImage` | `chmod +x` 后直接运行；自带运行时所以体积大，能用 deb 就用 deb |
 
 Intel Mac 暂未覆盖（CI 的 macos runner 是 Apple Silicon）。
-命令行版也在同一个 `v0.2.28` Release，一行安装见仓库根 README。
+命令行版也在同一个 `v0.2.29` Release，一行安装见仓库根 README。
 
 ## 未签名，先说清楚
 
@@ -55,7 +55,7 @@ app/
 
 主程序和 sidecar 不能同名：打包后 sidecar 叫 `pipefit`，所以 GUI
 二进制叫 `pipefit-app`（App 显示名仍是 `pipefit`）。版本号与根目录
-CLI 同步（当前 0.2.28）。
+CLI 同步（当前 0.2.29）。
 
 ```bash
 cargo build --release   # 仓库根目录，先构建 CLI
