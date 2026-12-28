@@ -3,7 +3,7 @@
   "name": "io.github.xiaoyuzhou21/pipefit",
   "title": "pipefit",
   "description": "Probe any CLI for agent-friendliness and validate/pack agent skills deterministically.",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "repository": {
     "url": "https://github.com/xiaoyuzhou21/pipefit",
     "source": "github",
@@ -13,7 +13,7 @@
     {
       "registryType": "cargo",
       "identifier": "pipefit",
-      "version": "0.2.18",
+      "version": "0.2.19",
       "transport": {
         "type": "stdio"
       },

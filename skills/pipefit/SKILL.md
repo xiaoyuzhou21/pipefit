@@ -37,7 +37,7 @@ pipefit mcp                        # MCP server over stdio (probe_cli tool)
 ## Validate / pack / verify a skill folder
 
 ```sh
-pipefit skill validate <dir> [--json]
+pipefit skill validate <dir> [--json] [--strict]   # --strict: warnings also fail
 pipefit skill pack <dir> --out <name>.zip   # deterministic, embedded SHA-256 manifest
 pipefit skill verify <name>.zip
 ```

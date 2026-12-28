@@ -1,6 +1,6 @@
 [package]
 name = "pipefit"
-version = "0.2.18"
+version = "0.2.19"
 edition = "2021"
 description = "Lint Claude Code / Codex skills: SKILL.md validator with trigger, reference, safety and context-budget checks, deterministic pack/verify, plus CLI agent-friendliness scoring."
 license = "MIT"

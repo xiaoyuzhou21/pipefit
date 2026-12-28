@@ -11,6 +11,22 @@ version.
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-28
+
+### Added
+
+- `pipefit skill validate --strict` / `pack --strict`: warnings
+  fail the gate too (exit 1; JSON gains `"strict"` and `ok`
+  reflects the gate result), and strict pack refuses to write an
+  archive for a skill that still has warnings. Default behavior
+  is unchanged (warnings pass). `verify` rejects `--strict`
+  (it has no warning level) instead of ignoring it.
+- 新增 `pipefit skill validate --strict` / `pack --strict`：
+  警告也算门禁失败（退出码 1；JSON 新增 `"strict"`，`ok`
+  反映门禁结果），strict 打包拒绝为仍带警告的 skill 写归档。
+  默认行为不变（警告放行）。`verify` 无警告级，拒绝
+  `--strict` 而非静默忽略。
+
 ## [0.2.18] - 2026-12-28
 
 ### Fixed

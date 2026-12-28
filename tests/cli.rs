@@ -1146,3 +1146,58 @@ fn skill_lint_warnings_pass_but_spec_errors_fail() {
     assert_eq!(out.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn skill_strict_gates_on_warnings() {
+    // A warning-only skill (name != folder name) passes by default
+    // and fails under --strict, for both validate and pack; verify
+    // rejects --strict instead of silently ignoring it.
+    let dir = std::env::temp_dir().join(format!("pipefit-strict-{}", std::process::id()));
+    let skill = dir.join("folder-name");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: other-name\ndescription: Does a thing. Use when the user asks for the thing.\n---\n\n# Thing\n\nDo the thing carefully, step by step, and report back.\n",
+    )
+    .unwrap();
+    let path = skill.to_str().unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", path, "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "warning-only passes by default");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"ok\": true"), "{}", text);
+    assert!(text.contains("\"strict\": false"), "{}", text);
+
+    let out = pipefit()
+        .args(["skill", "validate", path, "--strict", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "--strict fails on warnings");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"ok\": false"), "{}", text);
+    assert!(text.contains("\"strict\": true"), "{}", text);
+
+    let zip = dir.join("out.zip");
+    let out = pipefit()
+        .args([
+            "skill",
+            "pack",
+            path,
+            "--strict",
+            "--out",
+            zip.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "pack --strict refuses warnings");
+    assert!(!zip.exists(), "no archive written under --strict refusal");
+
+    let out = pipefit()
+        .args(["skill", "verify", "x.zip", "--strict"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "verify rejects --strict");
+    std::fs::remove_dir_all(&dir).ok();
+}

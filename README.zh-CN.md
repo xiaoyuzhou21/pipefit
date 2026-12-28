@@ -53,18 +53,18 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 ## 快速开始
 
-从 [v0.2.18 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.18)
+从 [v0.2.19 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.19)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.18-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.18-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.18-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.18-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.18-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.19-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.19-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.19-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.19-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.19-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -212,7 +212,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.18
+- uses: xiaoyuzhou21/pipefit@v0.2.19
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -289,6 +289,7 @@ Agent skill 通常是一个文件夹：`SKILL.md`（YAML frontmatter：`name`、
 # 检查 skill 文件夹：frontmatter 存在且格式正确、引用的文件都在、
 # 打包文件里无绝对路径、无明显密钥痕迹。
 pipefit skill validate ./my-skill
+pipefit skill validate ./my-skill --strict   # CI 门禁：警告也算失败
 
 # 打包为确定性 ZIP，内嵌 MANIFEST.sha256 清单
 # （同一输入文件夹 → 逐字节相同的归档）。
@@ -299,6 +300,9 @@ pipefit skill verify ./my-skill.zip
 ```
 
 `validate` 只读，适合在 CI 里对每次 skill 变更都跑一遍。
+警告默认放行；`--strict` 让警告也失败（退出码 1，JSON 里
+`ok:false` 且 `"strict":true`），`pack --strict` 则拒绝打包
+仍带警告的 skill。
 `verify` 会复查 CRC 与清单哈希、拒绝路径穿越条目，并对任何哈希不符、
 缺文件、或清单外多出的文件明确报错。
 

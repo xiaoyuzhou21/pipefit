@@ -64,6 +64,7 @@ Options:
   --baseline <file>   Compare against a previous --json report (diff)
   --fail-on-regression  With --baseline: exit 1 if the score dropped
   --fix               Print copy-pasteable fix snippets for lost points
+  --strict            Skill validate/pack: warnings also fail (CI gate)
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
   --badge <file.svg>  Also write an SVG badge (probe, single target)
@@ -120,6 +121,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --baseline <文件>   与之前的 --json 报告对比（diff）
   --fail-on-regression  配合 --baseline：分数下降时以 1 退出
   --fix               打印可直接复制的修复片段（补回丢的分）
+  --strict            skill validate/pack：警告也算失败（CI 门禁）
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
   --badge <文件.svg>  另写一份 SVG 徽章（probe，单目标）
@@ -399,6 +401,7 @@ struct Opts {
     baseline: Option<PathBuf>,
     fail_on_regression: bool,
     fix: bool,
+    strict: bool,
     lang: Lang,
     ruleset_v1: bool,
     quiet: bool,
@@ -463,6 +466,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         baseline: None,
         fail_on_regression: false,
         fix: false,
+        strict: false,
         lang,
         ruleset_v1: false,
         quiet: false,
@@ -511,6 +515,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--file" => Some("--file"),
             "--json" => Some("--json"),
             "--fix" => Some("--fix"),
+            "--strict" => Some("--strict"),
             "--fail-on-regression" => Some("--fail-on-regression"),
             "--quiet" => Some("--quiet"),
             "--verbose" => Some("--verbose"),
@@ -546,6 +551,10 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--fix" => {
                 no_value("--fix")?;
                 opts.fix = true;
+            }
+            "--strict" => {
+                no_value("--strict")?;
+                opts.strict = true;
             }
             "--fail-on-regression" => {
                 no_value("--fail-on-regression")?;
@@ -1230,18 +1239,20 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
     ExitCode::SUCCESS
 }
 
-fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang) {
+fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, strict: bool) {
     if json {
         let mut s = String::new();
         s.push_str("{\n");
         s.push_str(&format!(
-            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"files\": {},\n  \"findings\": [\n",
+            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"files\": {},\n  \"findings\": [\n",
             json_escape(&dir.display().to_string()),
             v.name
                 .as_ref()
                 .map(|n| format!("\"{}\"", json_escape(n)))
                 .unwrap_or_else(|| "null".to_string()),
-            v.ok(),
+            // Under --strict, ok is the gate result: warnings fail.
+            v.ok() && (!strict || v.warnings() == 0),
+            strict,
             v.errors(),
             v.warnings(),
             v.files.len()
@@ -1299,14 +1310,26 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang) {
             v.files.len(),
             v.errors(),
             v.warnings(),
-            if v.ok() { "通过" } else { "未通过" }
+            if v.ok() && (!strict || v.warnings() == 0) {
+                "通过"
+            } else if strict && v.ok() {
+                "未通过（--strict：警告也算失败）"
+            } else {
+                "未通过"
+            }
         ),
         Lang::En => outln!(
             "{} files, {} errors, {} warnings -> {}",
             v.files.len(),
             v.errors(),
             v.warnings(),
-            if v.ok() { "OK" } else { "FAILED" }
+            if v.ok() && (!strict || v.warnings() == 0) {
+                "OK"
+            } else if strict && v.ok() {
+                "FAILED (--strict: warnings fail)"
+            } else {
+                "FAILED"
+            }
         ),
     }
 }
@@ -1366,10 +1389,19 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
-    let allowed: &[&str] = if sub == "pack" {
-        &["--help", "--json", "--out", "--no-color", "--lang"]
-    } else {
-        &["--help", "--json", "--no-color", "--lang"]
+    // --strict gates on warnings for validate/pack; verify has no
+    // warning level, so it rejects the flag instead of ignoring it.
+    let allowed: &[&str] = match sub.as_str() {
+        "pack" => &[
+            "--help",
+            "--json",
+            "--out",
+            "--no-color",
+            "--lang",
+            "--strict",
+        ],
+        "validate" => &["--help", "--json", "--no-color", "--lang", "--strict"],
+        _ => &["--help", "--json", "--no-color", "--lang"],
     };
     if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed, lang) {
         return usage_error(&e, lang);
@@ -1403,8 +1435,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         "validate" => {
             let dir = Path::new(target);
             let v = validate_skill(dir);
-            print_validation(dir, &v, opts.json, lang);
-            if v.ok() {
+            print_validation(dir, &v, opts.json, lang, opts.strict);
+            if v.ok() && (!opts.strict || v.warnings() == 0) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -1413,15 +1445,22 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         "pack" => {
             let dir = Path::new(target);
             let v = validate_skill(dir);
-            if !v.ok() {
-                print_validation(dir, &v, opts.json, lang);
+            if !v.ok() || (opts.strict && v.warnings() > 0) {
+                print_validation(dir, &v, opts.json, lang, opts.strict);
                 eprintln!(
                     "{}: {}",
                     lang.pick("error", "错误"),
-                    lang.pick(
-                        "refusing to pack a skill with validation errors",
-                        "拒绝打包有严重问题的 skill"
-                    )
+                    if v.ok() {
+                        lang.pick(
+                            "refusing to pack a skill with warnings (--strict)",
+                            "拒绝打包带警告的 skill（--strict）",
+                        )
+                    } else {
+                        lang.pick(
+                            "refusing to pack a skill with validation errors",
+                            "拒绝打包有严重问题的 skill",
+                        )
+                    }
                 );
                 return ExitCode::from(1);
             }

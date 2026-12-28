@@ -25,6 +25,9 @@ pipefit skill validate ./my-skill --lang zh
 # 机读 JSON（字段英文，每条诊断带稳定代码 PF-SKILL-*）
 pipefit skill validate ./my-skill --json
 
+# CI 门禁：警告也算失败 / strict gate: warnings fail too
+pipefit skill validate ./my-skill --strict
+
 # 校验通过后确定性打包，再验包
 pipefit skill pack ./my-skill --out my-skill.zip
 pipefit skill verify my-skill.zip

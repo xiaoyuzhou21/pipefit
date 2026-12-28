@@ -63,7 +63,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.18 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.18),
+[v0.2.19 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.19),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -71,11 +71,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.18-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.18-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.18-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.18-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.18-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.19-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.19-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.19-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.19-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.19-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -231,7 +231,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.18
+- uses: xiaoyuzhou21/pipefit@v0.2.19
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -308,6 +308,7 @@ structure, packs it deterministically, and verifies the result:
 # Lint a skill folder: frontmatter present and well-formed, referenced
 # files exist, no absolute paths or obvious secrets in shipped files.
 pipefit skill validate ./my-skill
+pipefit skill validate ./my-skill --strict   # CI gate: warnings also fail
 
 # Pack into a deterministic ZIP with an embedded MANIFEST.sha256
 # (same input folder → byte-identical archive).
@@ -318,6 +319,9 @@ pipefit skill verify ./my-skill.zip
 ```
 
 `validate` is read-only and safe to run in CI on every skill change.
+Warnings pass by default; `--strict` makes them fail too (exit 1,
+JSON `ok:false` with `"strict":true`), and `pack --strict` refuses
+to pack a skill that still has warnings.
 `verify` re-checks CRCs and manifest hashes, rejects path-traversal
 entries, and fails loudly on any hash mismatch, missing file, or extra
 file not listed in the manifest.
