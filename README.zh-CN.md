@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.34
+      - uses: xiaoyuzhou21/pipefit@v0.2.35
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -105,6 +105,12 @@ pipefit skill pack ./my-skill --out my-skill.zip
 
 # 安装或分享前，按清单验证归档。
 pipefit skill verify ./my-skill.zip
+
+# 触发回归模拟测试 + 发布锁定（离线词法模拟，基于宿主可见清单；
+# 不是实测触发率）
+pipefit skill test ./my-skill --cases skill-tests.yaml
+pipefit skill lock ./my-skill --cases skill-tests.yaml
+pipefit skill lock --check ./my-skill
 ```
 
 lint 规则是公开的版本化注册表——**skill-lint/1**，诊断编号
@@ -151,6 +157,7 @@ frontmatter 重排为规范字段顺序，删重复键，`name` 与文件夹名�
 
 - 规则注册表（skill-lint/1）：[docs/skill-lint-rules.md](docs/skill-lint-rules.md)
 - 每条规则来自哪个宿主/规范：[docs/compatibility.md](docs/compatibility.md)
+- 触发测试用例、skill.lock、兼容性矩阵：[docs/skill-compat.md](docs/skill-compat.md) · 示例：[examples/skill-compat/](examples/skill-compat/)
 - 五个故意写坏的技能包与 pipefit 的报告：[examples/broken-skills/](examples/broken-skills/)
 - 合格样本：[examples/sample-skill/](examples/sample-skill/) · CI 模板：[examples/skill-ci.yml](examples/skill-ci.yml) · pre-commit：[docs/pre-commit.md](docs/pre-commit.md)
 - 真实基准（201 个公开技能包）：[docs/benchmark/](docs/benchmark/pipefit-benchmark-2026-12-28.zh-CN.md)

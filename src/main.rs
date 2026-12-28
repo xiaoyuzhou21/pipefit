@@ -23,6 +23,7 @@ mod mcp;
 mod probe;
 mod sha256;
 mod skill;
+mod skilltest;
 mod zipstore;
 
 use i18n::Lang;
@@ -70,6 +71,12 @@ Commands:
                         --apply writes). Body is never touched
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
+  skill test <dir>... --cases <file.yaml>
+                        Simulated trigger regression test (offline
+                        lexical sim over the host listing; not a
+                        measured host trigger rate)
+  skill lock <dir>      Write skill.lock (file hashes, rules,
+                        allowed tools); --check verifies drift
   describe [check|scan|simulate|mcp|stress]  Skill/MCP listing visibility bill (merged descfit)
 
 Options:
@@ -83,6 +90,10 @@ Options:
                         (without it, skill fix is a dry-run diff, exit 1
                         when repairs are pending)
   --strict            Skill validate/pack: warnings also fail (CI gate)
+  --cases <file.yaml> skill test/lock: trigger test cases file
+  --host <h>          skill test: claude-code | codex | both (default both)
+  --context <n>       skill test: host context window (200k, 1m, unknown)
+  --check             skill lock: verify against existing skill.lock
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
   --badge <file.svg>  Also write an SVG badge (probe, single target)
@@ -106,6 +117,8 @@ Examples:
   pipefit skill validate ./my-skill --json   # lint a Claude Code / Codex skill
   pipefit skill fix ./my-skill               # dry-run diff; add --apply to write
   pipefit skill pack ./my-skill --out my-skill.zip
+  pipefit skill test ./my-skill --cases skill-tests.yaml
+  pipefit skill lock ./my-skill && pipefit skill lock --check ./my-skill
   pipefit describe check --lang zh   # installed but never triggers?
 
 Environment:
@@ -138,6 +151,11 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
                         加 --apply 才写；正文永不触碰）
   skill pack <目录>      确定性打包 skill（SHA-256 清单）
   skill verify <zip>    按清单验证打包好的 skill
+  skill test <目录>... --cases <文件.yaml>
+                        触发回归模拟测试（离线词法模拟，基于宿主
+                        清单可见文本；不是实测宿主触发率）
+  skill lock <目录>     写 skill.lock（文件哈希/规则/允许工具）；
+                        --check 校验漂移
   describe [check|scan|simulate|mcp|stress]  技能/MCP 清单可见性账单（原 descfit 并入）
 
 选项 Options:
@@ -150,6 +168,10 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --apply             仅 skill fix：把预览的修复写盘（不加则只出 diff
                         预览，有待修复项时退出码 1）
   --strict            skill validate/pack：警告也算失败（CI 门禁）
+  --cases <文件.yaml> skill test/lock：触发测试用例文件
+  --host <h>          skill test：claude-code | codex | both（默认 both）
+  --context <n>       skill test：宿主上下文窗口（200k、1m、unknown）
+  --check             skill lock：对照已有 skill.lock 校验
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
   --badge <文件.svg>  另写一份 SVG 徽章（probe，单目标）
@@ -173,6 +195,8 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   pipefit skill validate ./my-skill --json   # 体检 Claude Code / Codex 技能包
   pipefit skill fix ./my-skill               # dry-run 预览 diff；加 --apply 落盘
   pipefit skill pack ./my-skill --out my-skill.zip
+  pipefit skill test ./my-skill --cases skill-tests.yaml
+  pipefit skill lock ./my-skill && pipefit skill lock --check ./my-skill
   pipefit describe check   # 装了技能/MCP 却不触发？
 
 环境变量 Environment:
@@ -438,6 +462,10 @@ struct Opts {
     fix: bool,
     apply: bool,
     strict: bool,
+    cases: Option<PathBuf>,
+    host: Option<String>,
+    context: Option<String>,
+    check: bool,
     lang: Lang,
     ruleset_v1: bool,
     quiet: bool,
@@ -504,6 +532,10 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         fix: false,
         apply: false,
         strict: false,
+        cases: None,
+        host: None,
+        context: None,
+        check: false,
         lang,
         ruleset_v1: false,
         quiet: false,
@@ -565,6 +597,10 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--lang" => Some("--lang"),
             "--ruleset" => Some("--ruleset"),
             "--out" | "-o" => Some("--out"),
+            "--cases" => Some("--cases"),
+            "--host" => Some("--host"),
+            "--context" => Some("--context"),
+            "--check" => Some("--check"),
             _ => None,
         };
         if let Some(c) = canonical {
@@ -662,6 +698,22 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--out" | "-o" => {
                 let v = take_value(args, &mut i, inline, "--out", lang)?;
                 opts.out = Some(PathBuf::from(v));
+            }
+            "--cases" => {
+                let v = take_value(args, &mut i, inline, "--cases", lang)?;
+                opts.cases = Some(PathBuf::from(v));
+            }
+            "--host" => {
+                let v = take_value(args, &mut i, inline, "--host", lang)?;
+                opts.host = Some(v);
+            }
+            "--context" => {
+                let v = take_value(args, &mut i, inline, "--context", lang)?;
+                opts.context = Some(v);
+            }
+            "--check" => {
+                no_value("--check")?;
+                opts.check = true;
             }
             other if other.starts_with("--") => {
                 return Err(match lang {
@@ -1435,8 +1487,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     let Some(sub) = rest.first().cloned() else {
         return usage_error(
             lang.pick(
-                "skill needs a subcommand: validate | fix | pack | verify",
-                "skill 需要子命令：validate | fix | pack | verify",
+                "skill needs a subcommand: validate | fix | pack | verify | test | lock",
+                "skill 需要子命令：validate | fix | pack | verify | test | lock",
             ),
             lang,
         );
@@ -1445,16 +1497,19 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         out!("{}", help_text(lang));
         return ExitCode::SUCCESS;
     }
-    if !matches!(sub.as_str(), "validate" | "fix" | "pack" | "verify") {
+    if !matches!(
+        sub.as_str(),
+        "validate" | "fix" | "pack" | "verify" | "test" | "lock"
+    ) {
         return usage_error(
             &match lang {
                 Lang::Zh => format!(
-                    "未知 skill 子命令 `{}`（validate | fix | pack | verify）",
+                    "未知 skill 子命令 `{}`（validate | fix | pack | verify | test | lock）",
                     sub
                 ),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | fix | pack | verify)",
+                        "unknown skill subcommand `{}` (validate | fix | pack | verify | test | lock)",
                         sub
                     )
                 }
@@ -1484,6 +1539,26 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         ],
         "validate" => &["--help", "--json", "--no-color", "--lang", "--strict"],
         "fix" => &["--help", "--json", "--no-color", "--lang", "--apply"],
+        "test" => &[
+            "--help",
+            "--json",
+            "--no-color",
+            "--lang",
+            "--cases",
+            "--host",
+            "--context",
+            "--baseline",
+            "--fail-on-regression",
+        ],
+        "lock" => &[
+            "--help",
+            "--json",
+            "--no-color",
+            "--lang",
+            "--cases",
+            "--check",
+            "--out",
+        ],
         _ => &["--help", "--json", "--no-color", "--lang"],
     };
     if let Err(e) = reject_unsupported(&opts, &format!("skill {}", sub), allowed, lang) {
@@ -1501,7 +1576,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     // Never silently ignore an extra path: pack/verify take exactly
     // one path. Validate lints every directory given (a skills repo
     // in one CI step), so extra paths there are the point.
-    if sub != "validate" {
+    if sub != "validate" && sub != "test" {
         if let Some(extra) = opts.positional.get(1) {
             return usage_error(
                 &match lang {
@@ -1922,12 +1997,17 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 ExitCode::from(1)
             }
         }
+        "test" => cmd_skill_test(&opts, lang),
+        "lock" => cmd_skill_lock(&opts, target, lang),
         other => usage_error(
             &match lang {
-                Lang::Zh => format!("未知 skill 子命令 `{}`（validate | pack | verify）", other),
+                Lang::Zh => format!(
+                    "未知 skill 子命令 `{}`（validate | fix | pack | verify | test | lock）",
+                    other
+                ),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | fix | pack | verify)",
+                        "unknown skill subcommand `{}` (validate | fix | pack | verify | test | lock)",
                         other
                     )
                 }
@@ -2012,6 +2092,511 @@ fn only_lang_args(args: &[String]) -> bool {
         }
     }
     true
+}
+
+/// `skill test <dir>... --cases <file.yaml>` — simulated trigger
+/// regression test. Offline lexical simulation over each host's
+/// visible listing (describe::simulate caps/budget + token
+/// overlap); NOT a measured Claude Code / Codex trigger rate.
+/// Exit 1 when any case fails, or when --fail-on-regression is set
+/// and a per-skill simulated rate dropped vs --baseline.
+fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
+    let Some(cases_path) = &opts.cases else {
+        return usage_error(
+            lang.pick(
+                "skill test needs --cases <file.yaml>",
+                "skill test 需要 --cases <文件.yaml>",
+            ),
+            lang,
+        );
+    };
+    if opts.fail_on_regression && opts.baseline.is_none() {
+        return usage_error(
+            lang.pick(
+                "--fail-on-regression needs --baseline <previous --json report>",
+                "--fail-on-regression 需要 --baseline <之前的 --json 报告>",
+            ),
+            lang,
+        );
+    }
+    let hosts: Vec<describe::Agent> = match opts.host.as_deref() {
+        None | Some("both") => vec![describe::Agent::ClaudeCode, describe::Agent::Codex],
+        Some("claude-code") | Some("claude") => vec![describe::Agent::ClaudeCode],
+        Some("codex") => vec![describe::Agent::Codex],
+        Some(other) => {
+            return usage_error(
+                &match lang {
+                    Lang::Zh => format!("--host 只能是 claude-code、codex 或 both，拿到 `{other}`"),
+                    Lang::En => {
+                        format!("--host must be claude-code, codex or both, got `{other}`")
+                    }
+                },
+                lang,
+            )
+        }
+    };
+    let context = match &opts.context {
+        Some(c) => match describe::parse_context(c) {
+            Ok(v) => v,
+            Err(e) => return usage_error(&e, lang),
+        },
+        None => None,
+    };
+    let cases_text = match std::fs::read_to_string(cases_path) {
+        Ok(t) => t,
+        Err(e) => {
+            return internal_error(
+                &match lang {
+                    Lang::Zh => format!("无法读取用例文件 {}：{e}", cases_path.display()),
+                    Lang::En => format!("cannot read cases file {}: {e}", cases_path.display()),
+                },
+                lang,
+            )
+        }
+    };
+    let cases = match skilltest::parse_cases(strip_bom(&cases_text)) {
+        Ok(c) => c,
+        Err(e) => return usage_error(&format!("{}: {e}", cases_path.display()), lang),
+    };
+    let mut skills = Vec::new();
+    for dir in &opts.positional {
+        match skilltest::load_skill(Path::new(dir)) {
+            Ok(info) => skills.push(info),
+            Err(e) => return internal_error(&e, lang),
+        }
+    }
+    let results = skilltest::run_cases(&cases, &skills, &hosts, context);
+    let rates = skilltest::summarize(&results);
+    let passed = results.iter().filter(|r| r.pass).count();
+    let total = results.len();
+
+    // Baseline: previous `skill test --json` report; compare the
+    // per-(host, skill) simulated rates it recorded.
+    let mut baseline_deltas: Vec<(String, String, f64, f64)> = Vec::new();
+    if let Some(baseline_path) = &opts.baseline {
+        let text = match std::fs::read_to_string(baseline_path) {
+            Ok(t) => t,
+            Err(e) => {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => format!("无法读取基线 {}：{e}", baseline_path.display()),
+                        Lang::En => {
+                            format!("cannot read baseline {}: {e}", baseline_path.display())
+                        }
+                    },
+                    lang,
+                )
+            }
+        };
+        let parsed = match json::parse(strip_bom(&text)) {
+            Ok(v) => v,
+            Err(e) => return usage_error(&format!("{}: {e}", baseline_path.display()), lang),
+        };
+        let per_skill = parsed
+            .get("summary")
+            .and_then(|s| s.get("per_skill"))
+            .and_then(|v| v.as_arr())
+            .map(|a| a.to_vec())
+            .unwrap_or_default();
+        if per_skill.is_empty() {
+            return usage_error(
+                lang.pick(
+                    "baseline has no summary.per_skill (expected a previous `skill test --json` report)",
+                    "基线缺少 summary.per_skill（应为之前的 `skill test --json` 报告）",
+                ),
+                lang,
+            );
+        }
+        for entry in &per_skill {
+            let (Some(host), Some(skill), Some(base_rate)) = (
+                entry.get("host").and_then(|v| v.as_str()),
+                entry.get("skill").and_then(|v| v.as_str()),
+                entry.get("rate").and_then(|v| v.as_f64()),
+            ) else {
+                continue;
+            };
+            if let Some(now) = rates.iter().find(|r| r.host == host && r.skill == skill) {
+                baseline_deltas.push((host.to_string(), skill.to_string(), base_rate, now.rate()));
+            }
+        }
+    }
+    let regressed = baseline_deltas
+        .iter()
+        .any(|(_, _, base, now)| *now < *base - 1e-9);
+    let ok = passed == total && !(opts.fail_on_regression && regressed);
+
+    if opts.json {
+        let results_json: Vec<String> = results
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"id\": \"{}\", \"host\": \"{}\", \"prompt\": \"{}\", \"expect\": {}, \"predicted\": {}, \"score\": {:.4}, \"pass\": {}, \"listing_status\": \"{}\"}}",
+                    json_escape(&r.id),
+                    r.host,
+                    json_escape(&r.prompt),
+                    r.expect
+                        .as_ref()
+                        .map(|e| format!("\"{}\"", json_escape(e)))
+                        .unwrap_or_else(|| "null".into()),
+                    r.predicted
+                        .as_ref()
+                        .map(|e| format!("\"{}\"", json_escape(e)))
+                        .unwrap_or_else(|| "null".into()),
+                    r.score,
+                    r.pass,
+                    r.listing_status
+                )
+            })
+            .collect();
+        let per_skill_json: Vec<String> = rates
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"host\": \"{}\", \"skill\": \"{}\", \"expected\": {}, \"passed\": {}, \"rate\": {:.4}}}",
+                    r.host,
+                    json_escape(&r.skill),
+                    r.expected,
+                    r.passed,
+                    r.rate()
+                )
+            })
+            .collect();
+        let baseline_json = if opts.baseline.is_some() {
+            let deltas: Vec<String> = baseline_deltas
+                .iter()
+                .map(|(host, skill, base, now)| {
+                    format!(
+                        "{{\"host\": \"{host}\", \"skill\": \"{}\", \"baseline_rate\": {base:.4}, \"rate\": {now:.4}, \"delta\": {:.4}}}",
+                        json_escape(skill),
+                        now - base
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"regressed\": {regressed}, \"per_skill\": [{}]}}",
+                deltas.join(", ")
+            )
+        } else {
+            "null".into()
+        };
+        outln!(
+            "{{\n  \"tool\": \"pipefit\",\n  \"command\": \"skill test\",\n  \"format\": \"{}\",\n  \"sim\": \"{}\",\n  \"note\": \"offline lexical simulation over the host-visible listing; not a measured host trigger rate\",\n  \"ok\": {},\n  \"skills\": [{}],\n  \"results\": [{}],\n  \"summary\": {{\"total\": {}, \"passed\": {}, \"rate\": {:.4}, \"per_skill\": [{}]}},\n  \"baseline\": {}\n}}",
+            skilltest::CASES_FORMAT,
+            skilltest::SIM_VERSION,
+            ok,
+            skills
+                .iter()
+                .map(|s| format!(
+                    "{{\"name\": \"{}\", \"dir\": \"{}\"}}",
+                    json_escape(&s.name),
+                    json_escape(&s.dir.display().to_string())
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            results_json.join(", "),
+            total,
+            passed,
+            if total == 0 { 1.0 } else { passed as f64 / total as f64 },
+            per_skill_json.join(", "),
+            baseline_json
+        );
+    } else {
+        match lang {
+            Lang::Zh => {
+                outln!("pipefit skill test — 触发回归模拟（离线词法模拟，非实测宿主触发率）");
+                for r in &results {
+                    outln!(
+                        "[{}] {} {} 期望={} 预测={} 分数={:.2} 清单={}",
+                        if r.pass { "通过" } else { "失败" },
+                        r.host,
+                        r.id,
+                        r.expect.as_deref().unwrap_or("none"),
+                        r.predicted.as_deref().unwrap_or("none"),
+                        r.score,
+                        r.listing_status
+                    );
+                }
+                for r in &rates {
+                    outln!(
+                        "{} {} 模拟触发通过率 {}/{} = {:.0}%",
+                        r.host,
+                        r.skill,
+                        r.passed,
+                        r.expected,
+                        r.rate() * 100.0
+                    );
+                }
+                for (host, skill, base, now) in &baseline_deltas {
+                    outln!(
+                        "基线对比 {host} {skill}: {:.0}% -> {:.0}%",
+                        base * 100.0,
+                        now * 100.0
+                    );
+                }
+                outln!("汇总：{passed}/{total} 通过");
+            }
+            Lang::En => {
+                outln!(
+                    "pipefit skill test — simulated trigger regression (offline lexical sim, not a measured host trigger rate)"
+                );
+                for r in &results {
+                    outln!(
+                        "[{}] {} {} expect={} predicted={} score={:.2} listing={}",
+                        if r.pass { "PASS" } else { "FAIL" },
+                        r.host,
+                        r.id,
+                        r.expect.as_deref().unwrap_or("none"),
+                        r.predicted.as_deref().unwrap_or("none"),
+                        r.score,
+                        r.listing_status
+                    );
+                }
+                for r in &rates {
+                    outln!(
+                        "{} {} simulated trigger pass rate {}/{} = {:.0}%",
+                        r.host,
+                        r.skill,
+                        r.passed,
+                        r.expected,
+                        r.rate() * 100.0
+                    );
+                }
+                for (host, skill, base, now) in &baseline_deltas {
+                    outln!(
+                        "baseline {host} {skill}: {:.0}% -> {:.0}%",
+                        base * 100.0,
+                        now * 100.0
+                    );
+                }
+                outln!("summary: {passed}/{total} passed");
+            }
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// `skill lock <dir>` writes skill.lock; `--check` verifies the
+/// folder still matches it (exit 1 on drift). With `--cases`, the
+/// cases file hash is pinned and the simulated test summary is
+/// recorded as `last-test` (failures are recorded, not hidden;
+/// locking itself still succeeds).
+fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
+    let dir = Path::new(target);
+    let lock_path = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| dir.join(skilltest::LOCK_NAME));
+    if opts.check {
+        let text = match std::fs::read_to_string(&lock_path) {
+            Ok(t) => t,
+            Err(e) => {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => format!("无法读取 {}：{e}", lock_path.display()),
+                        Lang::En => format!("cannot read {}: {e}", lock_path.display()),
+                    },
+                    lang,
+                )
+            }
+        };
+        let lock = match skilltest::parse_lock(strip_bom(&text)) {
+            Ok(l) => l,
+            Err(e) => return usage_error(&format!("{}: {e}", lock_path.display()), lang),
+        };
+        let mut drift = match skilltest::check_lock(&lock, dir) {
+            Ok(d) => d,
+            Err(e) => return internal_error(&e, lang),
+        };
+        // Permission drift gets its own line: a widened
+        // allowed-tools is the change reviewers must not miss,
+        // even though the SKILL.md hash already moved.
+        if let Ok(info) = skilltest::load_skill(dir) {
+            if info.allowed_tools != lock.allowed_tools {
+                drift.push(format!(
+                    "changed: allowed-tools [{}] -> [{}]",
+                    lock.allowed_tools.join(", "),
+                    info.allowed_tools.join(", ")
+                ));
+                drift.sort();
+            }
+        }
+        if let Some(cases_path) = &opts.cases {
+            match std::fs::read(cases_path) {
+                Ok(bytes) => {
+                    let hash = sha256::sha256_hex(&bytes);
+                    if !text.contains(&format!("cases-sha256: {hash}")) {
+                        drift.push(format!("changed: cases file {}", cases_path.display()));
+                    }
+                }
+                Err(e) => {
+                    return internal_error(
+                        &match lang {
+                            Lang::Zh => {
+                                format!("无法读取用例文件 {}：{e}", cases_path.display())
+                            }
+                            Lang::En => {
+                                format!("cannot read cases file {}: {e}", cases_path.display())
+                            }
+                        },
+                        lang,
+                    )
+                }
+            }
+        }
+        let ok = drift.is_empty();
+        if opts.json {
+            let drift_json: Vec<String> = drift
+                .iter()
+                .map(|d| format!("\"{}\"", json_escape(d)))
+                .collect();
+            outln!(
+                "{{\"tool\": \"pipefit\", \"command\": \"skill lock --check\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"drift\": [{}]}}",
+                skilltest::LOCK_FORMAT,
+                json_escape(&lock.name),
+                json_escape(&lock_path.display().to_string()),
+                ok,
+                lock.files.len(),
+                drift_json.join(", ")
+            );
+        } else if ok {
+            match lang {
+                Lang::Zh => outln!(
+                    "skill.lock 校验通过：{}（{} 个文件无漂移）",
+                    lock.name,
+                    lock.files.len()
+                ),
+                Lang::En => outln!(
+                    "skill.lock OK: {} ({} files, no drift)",
+                    lock.name,
+                    lock.files.len()
+                ),
+            }
+        } else {
+            for d in &drift {
+                outln!("[{}] {}", lang.pick("DRIFT", "漂移"), d);
+            }
+            match lang {
+                Lang::Zh => outln!("skill.lock 校验未通过：{} 处漂移", drift.len()),
+                Lang::En => outln!("skill.lock FAILED: {} drift item(s)", drift.len()),
+            }
+        }
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
+
+    let info = match skilltest::load_skill(dir) {
+        Ok(i) => i,
+        Err(e) => return internal_error(&e, lang),
+    };
+    let files = match skilltest::hash_skill_files(dir) {
+        Ok(f) => f,
+        Err(e) => return internal_error(&e, lang),
+    };
+    let mut cases_hash = None;
+    let mut last_test = None;
+    if let Some(cases_path) = &opts.cases {
+        let bytes = match std::fs::read(cases_path) {
+            Ok(b) => b,
+            Err(e) => {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => format!("无法读取用例文件 {}：{e}", cases_path.display()),
+                        Lang::En => {
+                            format!("cannot read cases file {}: {e}", cases_path.display())
+                        }
+                    },
+                    lang,
+                )
+            }
+        };
+        cases_hash = Some(sha256::sha256_hex(&bytes));
+        let text = String::from_utf8_lossy(&bytes);
+        match skilltest::parse_cases(strip_bom(&text)) {
+            Ok(cases) => {
+                // Only cases about this skill (or expecting no
+                // trigger) belong in its lock; cases for sibling
+                // skills would record phantom failures.
+                let cases: Vec<skilltest::Case> = cases
+                    .into_iter()
+                    .filter(|c| c.expect.as_deref().is_none_or(|e| e == info.name))
+                    .collect();
+                let results = skilltest::run_cases(
+                    &cases,
+                    std::slice::from_ref(&info),
+                    &[describe::Agent::ClaudeCode, describe::Agent::Codex],
+                    None,
+                );
+                let passed = results.iter().filter(|r| r.pass).count();
+                last_test = Some(format!(
+                    "cases={} passed={} hosts=claude-code,codex sim={}",
+                    results.len(),
+                    passed,
+                    skilltest::SIM_VERSION
+                ));
+            }
+            Err(e) => return usage_error(&format!("{}: {e}", cases_path.display()), lang),
+        }
+    }
+    let text = skilltest::render_lock(
+        &info,
+        &files,
+        VERSION,
+        cases_hash.as_deref(),
+        last_test.as_deref(),
+    );
+    if let Err(e) = std::fs::write(&lock_path, &text) {
+        return internal_error(
+            &match lang {
+                Lang::Zh => format!("无法写入 {}：{e}", lock_path.display()),
+                Lang::En => format!("cannot write {}: {e}", lock_path.display()),
+            },
+            lang,
+        );
+    }
+    if opts.json {
+        outln!(
+            "{{\"tool\": \"pipefit\", \"command\": \"skill lock\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"files\": {}, \"allowed_tools\": [{}], \"last_test\": {}}}",
+            skilltest::LOCK_FORMAT,
+            json_escape(&info.name),
+            json_escape(&lock_path.display().to_string()),
+            files.len(),
+            info.allowed_tools
+                .iter()
+                .map(|t| format!("\"{}\"", json_escape(t)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            last_test
+                .as_ref()
+                .map(|t| format!("\"{}\"", json_escape(t)))
+                .unwrap_or_else(|| "null".into())
+        );
+    } else {
+        match lang {
+            Lang::Zh => outln!(
+                "已写 {}：{}（{} 个文件哈希已锁定）",
+                lock_path.display(),
+                info.name,
+                files.len()
+            ),
+            Lang::En => outln!(
+                "wrote {}: {} ({} file hashes locked)",
+                lock_path.display(),
+                info.name,
+                files.len()
+            ),
+        }
+        if let Some(t) = &last_test {
+            outln!("last-test: {t}");
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {

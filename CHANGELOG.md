@@ -9,6 +9,34 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.35] - 2026-12-29
+
+### Added
+
+- Skill compatibility testing, first step: `pipefit skill test
+  <dir>... --cases <file.yaml>` runs versioned trigger cases
+  (`pipefit-skill-tests/1`: prompt / expect_skill / lang / host)
+  through an offline lexical simulation (`lexical/1`) over each
+  host's visible listing (describe caps/budget + token overlap),
+  reporting per-case results and per-(host, skill) simulated
+  rates, with `--baseline`/`--fail-on-regression` CI gating.
+  It is explicitly not a measured host trigger rate.
+  `pipefit skill lock <dir>` writes a deterministic `skill.lock`
+  (`pipefit-skill-lock/1`: file hashes, rule versions, platforms,
+  allowed-tools, cases hash, last-test summary); `--check`
+  reports changed/missing/added drift plus allowed-tools
+  permission changes. `skill.lock` is now a known top-level
+  entry for validate. Spec: docs/skill-compat.md; trigger
+  compatibility matrix skeleton in docs/compatibility.md;
+  example in examples/skill-compat/.
+  Skill 兼容性测试第一步：`skill test` 用版本化触发用例
+  （pipefit-skill-tests/1）跑离线词法模拟（lexical/1，宿主清单
+  可见文本 + 词重叠），出每用例结果与每（宿主, skill）模拟率，
+  支持 --baseline/--fail-on-regression 门禁；明确不是实测宿主
+  触发率。`skill lock` 写确定性 skill.lock（文件哈希/规则版本/
+  平台/allowed-tools/用例哈希/最近测试摘要），`--check` 报漂移
+  与权限变化。
+
 ## [0.2.34] - 2026-12-29
 
 ### Fixed

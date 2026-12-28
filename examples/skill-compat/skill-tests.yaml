@@ -1,0 +1,28 @@
+# pipefit-skill-tests/1 示例 / example
+# 运行 Run:
+#   pipefit skill test examples/skill-compat/csv-review \
+#     examples/skill-compat/image-compress \
+#     --cases examples/skill-compat/skill-tests.yaml
+format: pipefit-skill-tests/1
+version: 1
+cases:
+  - id: csv-zh
+    prompt: "帮我检查这个 CSV 表格有没有重复行"
+    expect_skill: csv-review
+    lang: zh
+  - id: csv-en
+    prompt: "check this CSV table for duplicate rows"
+    expect_skill: csv-review
+    lang: en
+  - id: image-zh
+    prompt: "把这张图片压缩到 1MB 以内"
+    expect_skill: image-compress
+    lang: zh
+  - id: image-en
+    prompt: "compress this image to under 1MB"
+    expect_skill: image-compress
+    lang: en
+  - id: no-trigger
+    prompt: "明天天气怎么样"
+    expect_skill: none
+    lang: zh

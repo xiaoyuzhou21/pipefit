@@ -1342,3 +1342,75 @@ fn skill_fix_dry_run_then_apply() {
     assert_eq!(out.status.code(), Some(3));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn skill_test_and_lock_roundtrip() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/skill-compat");
+    let csv = root.join("csv-review");
+    let img = root.join("image-compress");
+    let cases = root.join("skill-tests.yaml");
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            csv.to_str().unwrap(),
+            img.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"sim\": \"lexical/1\""), "{text}");
+    assert!(text.contains("\"passed\": 10"), "{text}");
+
+    // Lock into a temp copy so the example tree is not mutated,
+    // then tamper and expect drift (exit 1).
+    let dir = std::env::temp_dir().join(format!("pipefit-cli-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(csv.join("SKILL.md"), dir.join("SKILL.md")).unwrap();
+    let out = pipefit()
+        .args([
+            "skill",
+            "lock",
+            dir.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = pipefit()
+        .args(["skill", "lock", "--check", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let mut md = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+    md.push_str("\ntampered\n");
+    std::fs::write(dir.join("SKILL.md"), md).unwrap();
+    let out = pipefit()
+        .args(["skill", "lock", "--check", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("changed: SKILL.md"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Missing --cases is a usage error, never a silent pass.
+    let out = pipefit()
+        .args(["skill", "test", csv.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

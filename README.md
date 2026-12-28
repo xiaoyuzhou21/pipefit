@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.34
+      - uses: xiaoyuzhou21/pipefit@v0.2.35
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -108,6 +108,12 @@ pipefit skill pack ./my-skill --out my-skill.zip
 
 # Verify an archive against its manifest before installing or sharing.
 pipefit skill verify ./my-skill.zip
+
+# Simulated trigger regression test + release lock (offline lexical
+# sim over the host-visible listing; not a measured trigger rate).
+pipefit skill test ./my-skill --cases skill-tests.yaml
+pipefit skill lock ./my-skill --cases skill-tests.yaml
+pipefit skill lock --check ./my-skill
 ```
 
 The lint rules are a public, versioned registry —
@@ -165,6 +171,7 @@ file not listed in the manifest.
 
 - Rule registry (skill-lint/1): [docs/skill-lint-rules.md](docs/skill-lint-rules.md)
 - Which host/spec each rule comes from: [docs/compatibility.md](docs/compatibility.md)
+- Trigger test cases, skill.lock, compatibility matrix: [docs/skill-compat.md](docs/skill-compat.md) · example: [examples/skill-compat/](examples/skill-compat/)
 - Five deliberately broken skills and what pipefit reports: [examples/broken-skills/](examples/broken-skills/)
 - A skill that passes: [examples/sample-skill/](examples/sample-skill/) · CI template: [examples/skill-ci.yml](examples/skill-ci.yml) · pre-commit: [docs/pre-commit.md](docs/pre-commit.md)
 - Real-world benchmark (201 public skills): [docs/benchmark/](docs/benchmark/pipefit-benchmark-2026-12-28.en.md)

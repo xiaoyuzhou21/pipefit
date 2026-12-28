@@ -62,3 +62,47 @@ an official standard · — = no evidence in this repo; no claim made.
   注册表归属为准，发现过时请提 issue。Host behaviour changes
   between versions; [host-doc] rows reflect public docs as of
   2026-12 and registry attribution — file an issue if stale.
+
+## 触发兼容性矩阵（骨架）/ Trigger compatibility matrix (skeleton)
+
+上表是规则来源矩阵；本节是**行为**矩阵：同一批触发用例在不同
+宿主/模型/语言下的结果。数据来自 `pipefit skill test --json`
+（离线模拟，`sim: lexical/1`）与未来的真实宿主实测；两类行
+分开标注，模拟行不冒充实测。格式与用例规范见
+[skill-compat.md](skill-compat.md)。
+
+The table above maps rule sources; this section maps
+**behaviour**: the same trigger cases across hosts/models/
+languages. Rows come from `pipefit skill test --json` (offline
+simulation, `sim: lexical/1`) and, later, real host runs.
+Simulated and measured rows are labelled separately.
+
+| Skill | 宿主 Host | 模型 Model | 语言 Lang | 来源 Source | 用例 Cases | 通过 Passed | 模拟/实测率 Rate | 清单状态 Listing | 日期 Date |
+|---|---|---|---|---|---:|---:|---:|---|---|
+| csv-review（示例 example） | claude-code | — | zh+en | sim lexical/1 | 2 | 2 | 100% | visible | 2026-12-29 |
+| csv-review（示例 example） | codex | — | zh+en | sim lexical/1 | 2 | 2 | 100% | visible | 2026-12-29 |
+| image-compress（示例 example） | claude-code | — | zh+en | sim lexical/1 | 2 | 2 | 100% | visible | 2026-12-29 |
+| image-compress（示例 example） | codex | — | zh+en | sim lexical/1 | 2 | 2 | 100% | visible | 2026-12-29 |
+| _待填 to fill_ | claude-code | _模型版本_ | zh | host-run 实测 | — | — | — | — | — |
+| _待填 to fill_ | codex | _模型版本_ | en | host-run 实测 | — | — | — | — | — |
+
+填写方法 / How to fill:
+
+1. 写用例 `skill-tests.yaml`（prompt / expect_skill / lang），
+   跑 `pipefit skill test <dirs> --cases skill-tests.yaml --json`，
+   把 `summary.per_skill` 每行抄进矩阵，来源标 `sim lexical/1`。
+2. 真实宿主实测时记录宿主与模型版本、同一批用例的实际触发
+   结果，来源标 `host-run`；与模拟行不一致处就是模拟器校准
+   样本，如实保留。
+3. 描述或宿主版本变化后重跑；`--baseline <上次报告>
+   --fail-on-regression` 把下降变成 CI 失败。
+
+1. Write cases, run `skill test --json`, copy each
+   `summary.per_skill` row in, source `sim lexical/1`.
+2. For real host runs, record host + model version and actual
+   trigger outcomes on the same cases, source `host-run`;
+   disagreements with simulated rows are calibration samples —
+   keep them.
+3. Re-run after description or host changes;
+   `--baseline … --fail-on-regression` turns a drop into a CI
+   failure.

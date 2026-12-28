@@ -1280,6 +1280,7 @@ const KNOWN_FIELDS: &[&str] = &[
 /// still packs, but authors usually did not mean to ship it.
 const KNOWN_TOP_LEVEL: &[&str] = &[
     "SKILL.md",
+    "skill.lock",
     "scripts",
     "references",
     "assets",
