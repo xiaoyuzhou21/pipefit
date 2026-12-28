@@ -60,3 +60,14 @@ shields.io 端点 JSON，附复现命令）。规范见
 [`badge/`](badge/) holds a real self-probe badge snapshot (static
 SVG + shields.io endpoint JSON, with the reproduce command).
 Spec: [../docs/skill-lint-rules.md](../docs/skill-lint-rules.md).
+
+## 故意写坏的样本 Broken samples
+
+[`broken-skills/`](broken-skills/) 五个各埋一类真实错误的技能包
+（无触发语、引用缺失、name 不一致、危险指令、字段拼错），每个
+只报一条诊断，索引与预期代码见其 README。不要安装它们。
+
+Five skills each planting one common mistake (weak trigger, missing
+reference, name mismatch, dangerous instruction, misspelled field),
+one finding each; see its README for expected codes. Do not install
+them.
