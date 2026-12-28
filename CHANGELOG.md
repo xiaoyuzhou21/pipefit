@@ -11,6 +11,25 @@ version.
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-28
+
+### Fixed
+
+- CLI scoring fairness: a `--help` that documents the *absence* of
+  a prompt ("never asks are you sure", "no [y/n] prompt") no longer
+  loses `headless` points for the denial itself, and a denied
+  option line ("--json is not supported") no longer counts as
+  "options listed" for `help-quality`. Real prompts and advertised
+  options keep their effect, and a denied mention does not cancel
+  a real one elsewhere. Scores move only where the old bare
+  substring scan misread a denial — not a rubric change.
+- 修复 CLI 评分公正性：`--help` 写明「从不弹提示」（如 never
+  asks are you sure、no [y/n] prompt）不再因否定句本身丢
+  `headless` 分；被否认的选项行（如 --json is not supported）
+  不再算作 `help-quality` 的「列出选项」。真实提示与真实选项
+  照常生效，否定提及不抵消别处的真实提及。仅旧裸子串扫描
+  误读否定句处分数变化，不是规则变更。
+
 ### Added
 
 - 技能包 lint 大扩充（对齐 Claude Code / Codex 共用的 Agent Skills
