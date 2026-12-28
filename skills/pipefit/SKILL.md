@@ -1,6 +1,6 @@
 ---
 name: pipefit
-description: Check whether a CLI is agent-friendly and validate/pack agent skill folders. Use when the user asks to audit a CLI for agent or CI use, add a CI quality gate for a CLI, generate a score badge, or validate, pack, or verify a skill folder before sharing it.
+description: Lint Claude Code / Codex skill folders, audit why installed skills/MCP never trigger (listing visibility), and check whether a CLI is agent-friendly. Use when the user asks to validate, pack, or verify a skill folder, diagnose a skill that does not trigger or MCP token cost, audit a CLI for agent or CI use, or generate a score badge.
 ---
 
 # pipefit
@@ -50,3 +50,20 @@ pipefit skill verify <name>.zip
   byte-identical ZIP; it prints the archive SHA-256.
 - `verify` re-checks CRCs and manifest hashes and rejects
   path-traversal entries. Hash match proves integrity, not trust.
+
+## Describe: installed but never triggers?
+
+```sh
+pipefit describe check [--path <dir>] [--json]   # one-screen listing bill
+pipefit describe simulate --agent codex --context 200k
+pipefit describe mcp [--probe]                   # MCP token bill
+pipefit describe stress <skill> --installed 15,30,60
+```
+
+- Simulates the skill listing Claude Code / Codex actually see
+  (truncated / name-only / omitted, lost trigger words) plus the
+  estimated per-turn MCP tool-definition bill. Read-only, offline;
+  configured MCP commands run only behind explicit `--probe`.
+- Config secrets are always redacted (presence/counts only).
+- Visibility simulation under documented rules — not a trigger
+  guarantee. Exit 0 clean/degraded, 1 findings, 2 usage error.

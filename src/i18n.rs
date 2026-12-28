@@ -10,6 +10,14 @@ pub enum Lang {
 }
 
 impl Lang {
+    pub fn code(self) -> &'static str {
+        if self.is_zh() {
+            "zh"
+        } else {
+            "en"
+        }
+    }
+
     pub fn is_zh(self) -> bool {
         self == Lang::Zh
     }

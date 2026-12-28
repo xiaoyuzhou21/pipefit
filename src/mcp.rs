@@ -7,6 +7,9 @@
 //! Tools exposed:
 //! - `probe_cli`      {command} -> score report JSON (as text content)
 //! - `skill_validate` {dir}     -> validation summary JSON
+//! - `describe_check/simulate/scan` {path?,agent?,context?} -> skill/MCP
+//!   listing visibility bill (merged from descfit; read-only, secrets
+//!   redacted, probe never exposed via MCP)
 //!
 //! Safety: probing executes the target binary with safe probes only
 //! (see probe.rs). The MCP client is responsible for only asking
@@ -21,8 +24,8 @@ use std::path::Path;
 
 const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MODERN_VERSION: &str = "2026-07-28";
-const INSTRUCTIONS: &str = "Probe CLIs for agent-friendliness and validate agent skills. probe_cli executes the target binary with safe probes only (--help/--version/one invalid flag).";
-const INSTRUCTIONS_ZH: &str = "给 CLI 做 agent 友好度体检，并校验 agent skill。probe_cli 只用安全探测运行目标二进制（--help/--version/一个无效参数）。";
+const INSTRUCTIONS: &str = "Lint Claude Code / Codex skills, audit skill/MCP listing visibility (describe_*), and probe CLIs for agent-friendliness. probe_cli executes the target binary with safe probes only (--help/--version/one invalid flag).";
+const INSTRUCTIONS_ZH: &str = "体检 Claude Code / Codex 技能包、审计技能/MCP 清单可见性（describe_*），并给 CLI 做 agent 友好度体检。probe_cli 只用安全探测运行目标二进制（--help/--version/一个无效参数）。";
 
 fn result(id: Json, value: Json) -> Json {
     Json::obj(vec![
@@ -102,15 +105,22 @@ fn tools_list(lang: Lang) -> Json {
                         "properties",
                         Json::Obj(props.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
                     ),
-                    ("required", Json::Arr(vec![Json::Str(required.into())])),
+                    (
+                        "required",
+                        if required.is_empty() {
+                            Json::Arr(vec![])
+                        } else {
+                            Json::Arr(vec![Json::Str(required.into())])
+                        },
+                    ),
                     ("additionalProperties", Json::Bool(false)),
                 ]),
             ),
             (
                 "annotations",
                 Json::obj(vec![
-                    ("readOnlyHint", Json::Bool(name == "skill_validate")),
-                    ("destructiveHint", Json::Bool(name != "skill_validate")),
+                    ("readOnlyHint", Json::Bool(name != "probe_cli")),
+                    ("destructiveHint", Json::Bool(name == "probe_cli")),
                     ("openWorldHint", Json::Bool(name == "probe_cli")),
                 ]),
             ),
@@ -169,6 +179,41 @@ fn tools_list(lang: Lang) -> Json {
                     ),
                 ],
                 "dir",
+            ),
+            tool(
+                "describe_check",
+                lang.pick(
+                    "Audit installed skills+MCP: simulate the listing Claude Code/Codex actually see, report truncated/name-only/omitted skills, lost trigger words, duplicates and the estimated MCP token bill. Read-only, offline, config secrets redacted.",
+                    "审计已装技能+MCP：模拟 Claude Code/Codex 实际看到的清单，报告被截断/只剩名字/被省略的技能、丢失触发词、重名与 MCP token 账单估算。只读、离线、配置密钥脱敏。",
+                ),
+                vec![
+                    ("path", string_prop(lang.pick("Directory to scan instead of default skill/MCP locations", "扫描目录（替代默认技能/MCP 位置）"))),
+                    ("agent", string_prop(lang.pick("claude-code or codex (default claude-code)", "claude-code 或 codex（默认 claude-code）"))),
+                    ("context", string_prop(lang.pick("Context window, e.g. 200k (default), 1m, unknown", "上下文窗口，如 200k（默认）、1m、unknown"))),
+                ],
+                "",
+            ),
+            tool(
+                "describe_simulate",
+                lang.pick(
+                    "Simulate one agent's skill listing in detail: per-skill visible/truncated/shortened/name-only/omitted status and lost trigger words.",
+                    "逐技能模拟某 agent 的清单：可见/截断/缩短/只剩名字/省略状态与丢失触发词。",
+                ),
+                vec![
+                    ("path", string_prop(lang.pick("Directory to scan instead of defaults", "扫描目录（替代默认位置）"))),
+                    ("agent", string_prop(lang.pick("claude-code or codex", "claude-code 或 codex"))),
+                    ("context", string_prop(lang.pick("Context window, e.g. 200k, 1m, unknown", "上下文窗口，如 200k、1m、unknown"))),
+                ],
+                "",
+            ),
+            tool(
+                "describe_scan",
+                lang.pick(
+                    "List discovered skills and configured MCP servers (names, paths, dialects) without simulating. Secrets redacted.",
+                    "列出发现的技能与已配置 MCP server（名字、路径、方言），不做模拟。密钥脱敏。",
+                ),
+                vec![("path", string_prop(lang.pick("Directory to scan instead of defaults", "扫描目录（替代默认位置）")))],
+                "",
             ),
         ]),
     )])
@@ -270,6 +315,16 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
             ]);
             // Validation findings are the product, not a tool failure.
             Ok(structured_content(payload, false))
+        }
+        "describe_check" | "describe_simulate" | "describe_scan" | "descfit_check"
+        | "descfit_simulate" | "descfit_scan" => {
+            // Convert pipefit Json args to describe's Value via text.
+            let dargs = crate::describe::json::parse(&args.to_string_compact())
+                .unwrap_or(crate::describe::json::Value::Null);
+            match crate::describe::tools::run_tool(name, &dargs) {
+                Ok(text) => Ok(text_content(text, false)),
+                Err(e) => Ok(text_content(e, true)),
+            }
         }
         other => Err(match lang {
             Lang::Zh => format!("未知工具：{}", other),
@@ -463,7 +518,7 @@ mod tests {
             .and_then(|v| v.get("tools"))
             .and_then(Json::as_arr)
             .unwrap();
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 5); // probe_cli, skill_validate, describe_check/simulate/scan
     }
 
     #[test]

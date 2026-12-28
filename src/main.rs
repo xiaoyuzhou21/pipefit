@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+#[allow(dead_code)] // merged descfit API surface; some helpers only used by tests
+mod describe;
 mod i18n;
 mod json;
 mod mcp;
@@ -56,6 +58,7 @@ Commands:
   skill validate <dir>...  Lint skill folder(s) (SKILL.md + references)
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
+  describe [check|scan|simulate|mcp|stress]  Skill/MCP listing visibility bill (merged descfit)
 
 Options:
   --json              Machine-readable JSON report on stdout
@@ -87,6 +90,7 @@ Examples:
   pipefit badge ./my-cli --out badge.svg
   pipefit skill validate ./my-skill --json   # lint a Claude Code / Codex skill
   pipefit skill pack ./my-skill --out my-skill.zip
+  pipefit describe check --lang zh   # installed but never triggers?
 
 Environment:
   LANG / LC_ALL / LC_MESSAGES
@@ -113,6 +117,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   skill validate <目录>...  体检 skill 文件夹（可多个，SKILL.md + 引用文件）
   skill pack <目录>      确定性打包 skill（SHA-256 清单）
   skill verify <zip>    按清单验证打包好的 skill
+  describe [check|scan|simulate|mcp|stress]  技能/MCP 清单可见性账单（原 descfit 并入）
 
 选项 Options:
   --json              在 stdout 输出机读 JSON 报告
@@ -144,6 +149,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   pipefit badge ./my-cli --out badge.svg
   pipefit skill validate ./my-skill --json   # 体检 Claude Code / Codex 技能包
   pipefit skill pack ./my-skill --out my-skill.zip
+  pipefit describe check   # 装了技能/MCP 却不触发？
 
 环境变量 Environment:
   LANG / LC_ALL / LC_MESSAGES
@@ -1803,6 +1809,13 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..], false, lang),
         Some("badge") => cmd_probe(&args[1..], true, lang),
         Some("skill") => cmd_skill(&args[1..], lang),
+        Some("describe") => {
+            // Re-inject the resolved language: leading --lang was
+            // stripped above, describe parses its own flags.
+            let mut rest: Vec<String> = vec!["--lang".into(), lang.code().into()];
+            rest.extend(args[1..].iter().cloned());
+            describe::cli::run_cli(&rest)
+        }
         Some("mcp") => {
             let rest = &args[1..];
             if rest.is_empty() || only_lang_args(rest) {

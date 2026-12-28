@@ -78,6 +78,17 @@ version.
 
 ### Added
 
+- **descfit 并入 pipefit**：新增 `pipefit describe` 子命令
+  （`check/scan/simulate/mcp/stress`，中英界面、JSON、退出码与
+  descfit 0.1.0 一致），模拟 Claude Code / Codex 技能清单可见性
+  （截断/只剩名字/省略、丢失触发词）与 MCP token 账单；密钥脱敏
+  标准不变（URL/command/参数/env/header 值永不回显，金丝雀回归
+  测试随迁）。MCP 新增 `describe_check/describe_simulate/describe_scan`
+  工具（旧名 `descfit_*` 兼容）。descfit 仓归档，crates 上的
+  descfit 0.1.0 保留但不再更新，请改用 `cargo install pipefit`。
+  Merged descfit into pipefit as `pipefit describe`; the descfit
+  repo is archived.
+
 - 技能包 lint 大扩充（对齐 Claude Code / Codex 共用的 Agent Skills
   规范）：`skill validate` 现在逐项检查 frontmatter 完整性与格式
   （`name` 1–64 字符小写 kebab-case、应与文件夹名一致；

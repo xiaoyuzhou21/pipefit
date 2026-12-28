@@ -1,7 +1,7 @@
 # pipefit
 
-> Agent-readable install instructions. score how agent-friendly a CLI is: `pipefit <command>`
-> 中文：给 CLI 打 agent 友好分：`pipefit <命令>`
+> Agent-readable install instructions. Lint Claude Code / Codex skills: `pipefit skill validate <dir>`; installed skill/MCP never triggers? `pipefit describe check`; score a CLI: `pipefit probe <command>`
+> 中文：体检 Claude Code / Codex 技能包：`pipefit skill validate <目录>`；装了技能/MCP 不触发：`pipefit describe check`；给 CLI 打分：`pipefit probe <命令>`
 
 ## Install for a human on this machine
 
