@@ -240,7 +240,9 @@ prebuilt binary, probes, writes a job summary, and gates:
     badge-path: badge.svg   # optional
 ```
 
-Outputs: `score`, `grade`, `json-path`. `command` may list several
+Outputs: `score`, `grade`, `json-path`.
+
+Local pre-commit hook for skill packs: [docs/pre-commit.md](docs/pre-commit.md). GitHub Actions / GitLab CI templates for the whole vet family: [vetkit CI template pack](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci). `command` may list several
 CLIs for a leaderboard. Track regressions against a committed
 baseline report:
 

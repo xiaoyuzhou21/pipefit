@@ -1,0 +1,9 @@
+# pre-commit hooks 提供的定义 / hook definitions for pre-commit
+# 用法见 docs/pre-commit.md · Usage: docs/pre-commit.md
+- id: pipefit-skill-lint
+  name: pipefit skill lint（技能包体检）
+  description: Lint Claude Code / Codex skill packs (SKILL.md frontmatter, references, trigger wording) with pipefit. 校验技能包结构与触发描述，错误级诊断让提交失败。
+  entry: hooks/pipefit-skill-lint.sh
+  language: script
+  files: (^|/)SKILL\.md$
+  pass_filenames: true

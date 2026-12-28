@@ -219,7 +219,9 @@ pipefit probe ./target/release/my-tool --fail-under 80
     badge-path: badge.svg   # 可选
 ```
 
-输出：`score`、`grade`、`json-path`。`command` 可写多个 CLI 出
+输出：`score`、`grade`、`json-path`。
+
+本地 pre-commit 技能包钩子见 [docs/pre-commit.md](docs/pre-commit.md)；GitHub Actions / GitLab CI 全家桶模板见 [vetkit CI 模板包](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci)。`command` 可写多个 CLI 出
 排行榜。与提交进仓库的基线报告对比防退步：
 
 ```sh
