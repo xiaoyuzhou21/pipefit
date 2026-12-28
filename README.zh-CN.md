@@ -15,7 +15,7 @@ pipefit 是面向 Claude Code skills 与 Codex skills（Agent Skills）的 SKILL
 
 技能不触发比没技能更糟：frontmatter 写坏、description 没有触发语、引用文件不存在、SKILL.md 太长吃光上下文预算——宿主都是静默失效。`pipefit skill validate ./my-skill` 按 Agent Skills 规范体检 Claude Code / Codex 技能文件夹，诊断带稳定代码（`PF-SKILL-*`），再用 `pack`/`verify` 按哈希确定性分享；GitHub Action 的 `skill-dir` 输入可放进 CI 每次变更自动 lint。
 
-第二能力：`pipefit <命令>` 给任意 CLI 打 agent 友好分（16 项检查、100 分），安全探测并给出确切修法。
+装了技能/MCP 却不触发？`pipefit describe check` 离线模拟 Claude Code / Codex 实际看到的技能清单：哪些描述被截断、只剩名字、被省略，触发词掉到哪，以及 MCP 工具定义每轮烧多少 token（原 descfit 已并入 pipefit）。第二能力：`pipefit <命令>` 给任意 CLI 打 agent 友好分（16 项检查、100 分），安全探测并给出确切修法。
 
 pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
 二进制约 634 KiB（本地 release 构建 649,024 字节，2026-12-28 实测；构建随工具链略有差异）。
@@ -53,18 +53,18 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 ## 快速开始
 
-从 [v0.2.21 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.21)
+从 [v0.2.22 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.22)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.21-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.21-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.21-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.21-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.21-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.22-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.22-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.22-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.22-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.22-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -212,7 +212,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.21
+- uses: xiaoyuzhou21/pipefit@v0.2.22
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -277,7 +277,8 @@ pipefit badge my-tool --endpoint pipefit-endpoint.json
 ```
 
 工具：`probe_cli`（`{command}` → 分数报告）、`skill_validate`
-（`{dir}` → 校验摘要）。探测依然只跑安全探针——只查你信任的工具。
+（`{dir}` → 校验摘要）、`describe_check`/`describe_simulate`/`describe_scan`
+（技能/MCP 清单可见性，只读、密钥脱敏）。探测依然只跑安全探针——只查你信任的工具。
 
 ## Skill 文件夹：validate / pack / verify
 
@@ -306,6 +307,21 @@ pipefit skill verify ./my-skill.zip
 仍带警告的 skill。
 `verify` 会复查 CRC 与清单哈希、拒绝路径穿越条目，并对任何哈希不符、
 缺文件、或清单外多出的文件明确报错。
+
+## describe：技能/MCP 清单可见性账单（原 descfit 并入）
+
+技能触发靠 agent 用所有已装技能的 name+description 拼出的清单，而清单有硬预算（Claude Code 约上下文 1%、单条截断 1536 字符；Codex 约 2%、单条上限 1024 字符，2026-12 公开文档规则）。`describe` 做集合级模拟 + 丢失触发词 + MCP token 账单：
+
+```sh
+pipefit describe check                 # 一屏账单（双 agent）
+pipefit describe check --path examples/describe-demo --lang zh
+pipefit describe scan                  # 发现的技能 + MCP server
+pipefit describe simulate --agent codex --context 200k
+pipefit describe mcp                   # MCP 账单（估算；--probe 实测 tools/list）
+pipefit describe stress ./my-skill --installed 15,30,60
+```
+
+选项 `--path/--mcp-config/--include-defaults/--agent/--context/--lang/--json/--no-fail`，退出码 0 干净或仅降级、1 有发现、2 用法错误，可进 CI。默认只读离线，配置里的 MCP 命令绝不执行（除非显式 `--probe`）；**密钥一律脱敏**，URL/command/参数/env/header 值永不打印，只报存在与计数。这是可见性模拟，不保证触发率。MCP 工具 `describe_check/describe_simulate/describe_scan` 随 `pipefit mcp` 提供（旧名 `descfit_*` 仍兼容）。
 
 ## 安全边界
 

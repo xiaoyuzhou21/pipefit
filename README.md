@@ -21,6 +21,8 @@ against the Agent Skills spec with stable diagnostic codes (`PF-SKILL-*`),
 then `pack`/`verify` share it deterministically by hash. Run it in CI with
 the GitHub Action (`skill-dir` input) on every skill change.
 
+Installed a skill/MCP that never triggers? `pipefit describe check` simulates the listing Claude Code / Codex actually see — truncated, name-only and omitted descriptions, lost trigger words, and the per-turn MCP token bill (descfit, merged into pipefit).
+
 Second capability: `pipefit <command>` scores how agent-friendly any CLI is
 (16 checks, 100 points) with safe probes and exact fixes.
 
@@ -63,7 +65,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.21 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.21),
+[v0.2.22 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.22),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -71,11 +73,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.21-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.21-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.21-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.21-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.21-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.22-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.22-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.22-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.22-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.22-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -231,7 +233,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.21
+- uses: xiaoyuzhou21/pipefit@v0.2.22
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -293,8 +295,10 @@ before deciding how to drive it:
 {"mcpServers": {"pipefit": {"command": "pipefit", "args": ["mcp"]}}}
 ```
 
-Tools: `probe_cli` (`{command}` → score report) and
-`skill_validate` (`{dir}` → validation summary). Probing still
+Tools: `probe_cli` (`{command}` → score report),
+`skill_validate` (`{dir}` → validation summary), and
+`describe_check` / `describe_simulate` / `describe_scan`
+(skill/MCP listing visibility, read-only, secrets redacted). Probing still
 executes the target with safe probes only — only ask about tools
 you trust.
 
@@ -326,6 +330,21 @@ to pack a skill that still has warnings.
 `verify` re-checks CRCs and manifest hashes, rejects path-traversal
 entries, and fails loudly on any hash mismatch, missing file, or extra
 file not listed in the manifest.
+
+## describe: skill/MCP listing visibility bill (descfit merged in)
+
+Skill triggering runs on the listing an agent builds from every installed skill's name+description, and that listing has a hard budget (Claude Code ~1% of context, 1536-char per-skill cap; Codex ~2%, 1024-char cap; public docs as of 2026-12). `describe` does set-level simulation + lost trigger words + the MCP token bill:
+
+```sh
+pipefit describe check                 # one-screen bill (both agents)
+pipefit describe check --path examples/describe-demo
+pipefit describe scan                  # discovered skills + MCP servers
+pipefit describe simulate --agent codex --context 200k
+pipefit describe mcp                   # MCP bill (estimate; --probe measures tools/list)
+pipefit describe stress ./my-skill --installed 15,30,60
+```
+
+Options: `--path/--mcp-config/--include-defaults/--agent/--context/--lang/--json/--no-fail`. Exit 0 clean/degraded-only, 1 findings, 2 usage error — CI-ready. Read-only and offline by default; configured MCP commands are never executed unless you pass `--probe`; **secrets are always redacted** (URL/command/args/env/header values never printed, only presence and counts). This simulates visibility; it does not guarantee triggering. MCP tools `describe_check/describe_simulate/describe_scan` ship with `pipefit mcp` (legacy `descfit_*` names still accepted).
 
 ## Safety
 
