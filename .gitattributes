@@ -1,0 +1,4 @@
+# Skill packs are byte-faithful and hashes must match across
+# platforms: never let a Windows checkout rewrite text to CRLF
+# (it also trips pipefit's own PF-SKILL-W015 on the sample skill).
+* text=auto eol=lf

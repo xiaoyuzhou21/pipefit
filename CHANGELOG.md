@@ -11,6 +11,20 @@ version.
 
 ## [Unreleased]
 
+## [0.2.21] - 2026-12-28
+
+### Fixed
+
+- Windows checkouts rewrote text files to CRLF, so the bundled
+  sample skill tripped pipefit's own `PF-SKILL-W015` and Windows
+  CI failed. Added `.gitattributes` (`* text=auto eol=lf`):
+  skill packs are byte-faithful, so hashes now match across
+  platforms. No code or scoring change.
+- Windows 检出把文本文件改写成 CRLF，自带示例 skill 触发
+  pipefit 自己的 `PF-SKILL-W015`，Windows CI 失败。新增
+  `.gitattributes`（`* text=auto eol=lf`）：skill 包字节
+  保真，哈希跨平台一致。无代码或评分变更。
+
 ## [0.2.20] - 2026-12-28
 
 ### Added
