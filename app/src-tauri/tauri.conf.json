@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    },
+    "windows": [
+      {
+        "dragDropEnabled": true,
+        "height": 760,
+        "label": "main",
+        "minHeight": 560,
+        "minWidth": 640,
+        "resizable": true,
+        "title": "pipefit · CLI 体检",
+        "width": 920
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Utility",
+    "externalBin": [
+      "binaries/pipefit"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "longDescription": "拖入 CLI 程序给它打 Agent 友好度分（0-100），丢分项附中文说明与可抄修法；拖入 Skill 文件夹则做包校验。只读安全探针，不联网。",
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "publisher": "xiaoyuzhou21",
+    "shortDescription": "CLI 的 Agent 友好度体检（拖拽打分）",
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "appimage",
+      "deb"
+    ]
+  },
+  "identifier": "com.xiaoyuzhou21.pipefit",
+  "mainBinaryName": "pipefit-app",
+  "productName": "pipefit",
+  "version": "0.2.16"
+}

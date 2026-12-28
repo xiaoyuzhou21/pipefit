@@ -32,6 +32,12 @@ A low score is not a verdict on a tool's quality. It means "designed for
 humans first" — which is a fine thing to be. pipefit just makes the
 automation-facing surface visible, measurable, and easy to improve.
 
+## Desktop app (no command line, direct install)
+
+Drag a CLI executable into the window (or type a command name like `git`) for a 0-100 agent-friendliness score with per-check fixes. Drop a skill folder to validate its SKILL.md package.
+
+**[⬇️ Download the desktop app (app-v0.2.16)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/app-v0.2.16)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
+
 ## Install (one line / let your AI do it / manual)
 
 macOS / Linux, one line (detects OS/arch, verifies SHA256, installs to `~/.local/bin`, no sudo):

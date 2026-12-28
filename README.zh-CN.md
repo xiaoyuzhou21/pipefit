@@ -27,6 +27,12 @@ pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
 分数低不代表工具不好，只代表它「先为人类设计」——这完全没问题。
 pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
+## 桌面 App（不用命令行，直接安装）
+
+把 CLI 程序文件拖进窗口（或输入命令名如 `git`），就能看到 0-100 分的 Agent 友好度体检报告：每项检查的中文说明、丢分原因和可直接抄的修法。拖 Skill 文件夹进来则校验 SKILL.md 包。
+
+**[⬇️ 下载桌面 App（app-v0.2.16）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/app-v0.2.16)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
+
 ## 安装（一键 / 让 AI 装 / 手动）
 
 macOS / Linux 一行搞定（自动识别系统、校验 SHA256、装到 `~/.local/bin`，不用 sudo）：

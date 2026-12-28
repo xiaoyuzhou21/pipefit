@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pipefit · CLI 体检</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="head">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z"/>
+        <circle cx="12" cy="11" r="3.1"/><path d="M14.3 13.3L17 16"/>
+      </svg>
+    </div>
+    <div><h1>pipefit</h1><p class="tagline">你的 CLI 对 Agent 友好吗？拖进来，10 秒见分晓。</p></div>
+  </header>
+  <section id="dropZone" class="drop" aria-label="把文件拖到这里体检">
+    <p class="drop-big">把 CLI 程序文件（或 Skill 文件夹）拖到这个窗口里</p>
+    <p class="drop-sub">只做安全探针：--help / --version / 一个无效参数，每项 3 秒超时，不喂输入、不联网。也可以在下面直接输入命令名（比如 git）。</p>
+    <button id="pickBtn" type="button" class="pick">或者点这里选文件</button>
+    <button id="pickDirBtn" type="button" class="pick secondary">选文件夹</button>
+    <div class="probe-row"><input id="probeInput" type="text" placeholder="或输入命令名，比如 git" aria-label="命令名"><button id="probeBtn" type="button" class="pick">体检这个命令</button></div>
+    <p class="drop-note">只读探针，<strong>不会改你的文件</strong>；在本机运行，不上传。拖文件夹进来则按 Skill 包校验（SKILL.md）。</p>
+  </section>
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+  <section id="reports" aria-label="体检报告"></section>
+  <section id="emptyState" class="empty">
+    <h2>还没体检过</h2>
+    <p>举个例子：很多 CLI 没有 --json、帮助里没示例、退出码不写明，Agent 用起来就靠猜。拖进来打个分，丢分项还附可直接抄的修法代码。</p>
+    <ul class="legend">
+      <li><span class="dot red" aria-hidden="true"></span><strong>高危</strong>——先处理再继续。</li>
+      <li><span class="dot amber" aria-hidden="true"></span><strong>警告</strong>——不一定有事，值得确认。</li>
+      <li><span class="dot green" aria-hidden="true"></span><strong>没查到</strong>——这一类干净（不等于绝对安全）。</li>
+    </ul>
+  </section>
+  <footer class="foot">
+    <p>pipefit 是体检工具，报告结论来自打包在 App 里的同名 CLI，与命令行版完全一致。</p>
+    <p class="foot-small">当前构建未做代码签名（没有买证书），第一次打开可能被系统拦一下：macOS 右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。详见 app/README.md。</p>
+    <button id="clearBtn" type="button" class="clear" hidden>清空上面的报告</button>
+  </footer>
+</main>
+<script src="main.js"></script>
+</body>
+</html>
