@@ -9,6 +9,21 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.30] - 2026-12-28
+
+### Fixed
+
+- `skill fix` now refuses a symlinked `SKILL.md`
+  (`PF-SKILL-E013`, exit 1, bilingual) instead of reading through
+  the link and, on `--apply`, silently replacing it with a
+  regular file while the real target stayed unrepaired. The
+  `--apply` temp file is also created with `create_new`, so a
+  pre-planted symlink or file at the temp path is never followed
+  or clobbered. `skill fix` 现在拒绝符号链接的 `SKILL.md`
+  （`PF-SKILL-E013`，退出码 1，中英双语），不再读穿链接后在
+  `--apply` 时静默把链接换成普通文件、真目标却没修到；落盘
+  临时文件改用 `create_new`，预埋的链接/文件不会被跟随或覆盖。
+
 ## [0.2.29] - 2026-12-28
 
 ### Added

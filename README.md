@@ -41,7 +41,7 @@ automation-facing surface visible, measurable, and easy to improve.
 
 Drag a CLI executable into the window (or type a command name like `git`) for a 0-100 agent-friendliness score with per-check fixes. Drop a skill folder to validate its SKILL.md package.
 
-**[⬇️ Download the desktop app (v0.2.29, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.29)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
+**[⬇️ Download the desktop app (v0.2.30, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
 
 ## Install (one line / let your AI do it / manual)
 
@@ -68,7 +68,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.29 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.29),
+[v0.2.30 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -76,11 +76,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.29-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.29-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.29-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.29-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.29-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.30-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.30-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.30-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.30-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.30-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -236,7 +236,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.29
+- uses: xiaoyuzhou21/pipefit@v0.2.30
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -361,7 +361,8 @@ aligned with the folder. It always previews a diff first (secrets
 redacted) and writes only with explicit `--apply`; `--json` emits
 the same plan machine-readably. What it cannot fix without
 inventing content (e.g. a missing description) is reported as a
-note, not fabricated.
+note, not fabricated. A symlinked `SKILL.md` is refused outright
+(`PF-SKILL-E013`) rather than followed or replaced.
 
 How do the rules behave on real skills? A 2026-12-28 benchmark ran
 `skill validate` (pipefit 0.2.22) over 201 public skill packages

@@ -2503,6 +2503,19 @@ struct FmEntry {
 
 pub fn plan_skill_fix(dir: &Path) -> Result<FixPlan, FixError> {
     let path = dir.join("SKILL.md");
+    // A symlinked SKILL.md is a validation error (PF-SKILL-E013):
+    // reading through it and renaming over it on --apply would
+    // silently replace the link with a regular file and leave the
+    // real target unrepaired. Refuse instead of guessing.
+    if std::fs::symlink_metadata(&path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(FixError::Unfixable(
+            "SKILL.md is a symlink (PF-SKILL-E013); fix will not follow or replace it — replace the link with a real copy inside the skill folder first".to_string(),
+            "SKILL.md 是符号链接（PF-SKILL-E013）；fix 不会跟随或替换它——请先把链接换成 skill 文件夹内的真实文件副本".to_string(),
+        ));
+    }
     let original = std::fs::read_to_string(&path).map_err(|e| {
         FixError::Io(
             format!("cannot read {}: {}", path.display(), e),
@@ -3529,5 +3542,31 @@ mod tests {
             Err(FixError::Unfixable(_, _))
         ));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fix_refuses_symlinked_skill_md() {
+        // --apply renames over SKILL.md; on a symlink that would
+        // silently replace the link and leave the target unrepaired.
+        let dir = skill_with(
+            "fix-symlink",
+            "name: demo-skill\ndescription: short\n",
+            GOOD_BODY,
+        );
+        let real = dir.parent().unwrap().join("real-SKILL.md");
+        fs::rename(dir.join("SKILL.md"), &real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("SKILL.md")).unwrap();
+        assert!(matches!(
+            plan_skill_fix(&dir),
+            Err(FixError::Unfixable(_, _))
+        ));
+        // Link and target untouched.
+        assert!(fs::symlink_metadata(dir.join("SKILL.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains("short"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 }

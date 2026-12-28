@@ -1610,7 +1610,15 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 let skill_md = dir.join("SKILL.md");
                 let tmp = dir.join(format!(".SKILL.md.pipefit-tmp-{}", std::process::id()));
                 let write_result = (|| -> std::io::Result<()> {
-                    std::fs::write(&tmp, &plan.new_text)?;
+                    // create_new: never follow a pre-planted symlink
+                    // or clobber an existing file at the temp path.
+                    use std::io::Write as _;
+                    let mut f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&tmp)?;
+                    f.write_all(plan.new_text.as_bytes())?;
+                    drop(f);
                     if let Ok(meta) = std::fs::metadata(&skill_md) {
                         let _ = std::fs::set_permissions(&tmp, meta.permissions());
                     }
