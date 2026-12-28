@@ -103,6 +103,11 @@ fn write_escaped(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Same nesting cap as the main parser (`src/json.rs`): MCP configs and
+/// probe responses are untrusted input, and unbounded recursion here
+/// turned a deeply nested document into a stack-overflow abort.
+const MAX_DEPTH: usize = 128;
+
 pub fn parse(input: &str) -> Result<Value, String> {
     let bytes: Vec<char> = input.chars().collect();
     let mut p = Parser {
@@ -110,7 +115,7 @@ pub fn parse(input: &str) -> Result<Value, String> {
         pos: 0,
     };
     p.skip_ws();
-    let v = p.value()?;
+    let v = p.value(0)?;
     p.skip_ws();
     if p.pos != p.chars.len() {
         return Err(format!("trailing characters at {}", p.pos));
@@ -147,7 +152,10 @@ impl Parser<'_> {
             Err(format!("expected '{want}' at {}", self.pos))
         }
     }
-    fn value(&mut self) -> Result<Value, String> {
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        if depth > MAX_DEPTH {
+            return Err("nesting too deep".to_string());
+        }
         self.skip_ws();
         match self.peek() {
             Some('{') => {
@@ -160,12 +168,12 @@ impl Parser<'_> {
                 }
                 loop {
                     self.skip_ws();
-                    let key = match self.value()? {
+                    let key = match self.value(depth + 1)? {
                         Value::Str(s) => s,
                         _ => return Err(format!("object key must be string at {}", self.pos)),
                     };
                     self.expect(':')?;
-                    let val = self.value()?;
+                    let val = self.value(depth + 1)?;
                     map.insert(key, val);
                     self.skip_ws();
                     match self.bump() {
@@ -185,7 +193,7 @@ impl Parser<'_> {
                     return Ok(Value::Arr(arr));
                 }
                 loop {
-                    arr.push(self.value()?);
+                    arr.push(self.value(depth + 1)?);
                     self.skip_ws();
                     match self.bump() {
                         Some(',') => continue,
@@ -285,6 +293,18 @@ mod tests {
     fn surrogate_pair() {
         let v = parse(r#""\ud83d\ude00""#).unwrap();
         assert_eq!(v.as_str().unwrap(), "😀");
+    }
+    #[test]
+    fn rejects_deep_nesting_instead_of_overflowing() {
+        // Regression: unbounded recursion aborted the process (stack
+        // overflow) on a deeply nested MCP config / probe response.
+        let deep_arr = "[".repeat(10_000) + &"]".repeat(10_000);
+        assert_eq!(parse(&deep_arr).unwrap_err(), "nesting too deep");
+        let deep_obj = "{\"a\":".repeat(10_000) + "1" + &"}".repeat(10_000);
+        assert_eq!(parse(&deep_obj).unwrap_err(), "nesting too deep");
+        // Ordinary nesting well under the cap still parses.
+        let ok = "[".repeat(64) + "1" + &"]".repeat(64);
+        assert!(parse(&ok).is_ok());
     }
     #[test]
     fn rejects_garbage() {

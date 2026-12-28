@@ -9,6 +9,18 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.24] - 2026-12-28
+
+### Fixed
+
+- `pipefit describe`: the JSON parser for MCP configs and `--probe`
+  responses now caps nesting at 128 levels, matching the main parser.
+  A deeply nested config previously aborted the process with a stack
+  overflow instead of being reported as a malformed MCP config
+  (exit 1). describe 的 MCP 配置/`--probe` 响应 JSON 解析新增 128 层
+  嵌套上限（与主解析器一致）；此前深嵌套配置会栈溢出 abort，
+  现在按 malformed MCP config 报告（exit 1）。
+
 ## [0.2.23] - 2026-12-28
 
 ### Added

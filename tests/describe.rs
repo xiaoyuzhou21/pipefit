@@ -307,3 +307,21 @@ fn chinese_is_default_and_lang_switches() {
     assert_eq!(code, 2);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn deeply_nested_mcp_config_is_malformed_not_a_crash() {
+    // Regression: the describe JSON parser had no nesting cap, so a
+    // deeply nested config aborted the process (stack overflow)
+    // instead of reporting a malformed-config finding.
+    let root = tmpdir("deep-nesting");
+    write_skill(&root, "alpha", "Do alpha. Use when alpha.");
+    let deep = "[".repeat(10_000) + &"]".repeat(10_000);
+    std::fs::write(root.join(".mcp.json"), deep).unwrap();
+    let (code, out) = run(&["check", "--path", root.to_str().unwrap()]);
+    assert_eq!(
+        code, 1,
+        "deep nesting must be a finding, not a crash: {out}"
+    );
+    assert!(out.contains("malformed MCP config"), "{out}");
+    let _ = std::fs::remove_dir_all(&root);
+}
