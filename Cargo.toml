@@ -1,8 +1,8 @@
 [package]
 name = "pipefit"
-version = "0.2.32"
+version = "0.2.33"
 edition = "2021"
-description = "Lint Claude Code / Codex skills: SKILL.md validator with trigger, reference, safety and context-budget checks, deterministic pack/verify, plus CLI agent-friendliness scoring."
+description = "CI checker for Claude Code / Codex skills: SKILL.md lint (trigger, references, safety, context budget), deterministic pack/verify; secondary CLI Agent Automation Readiness probe."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/xiaoyuzhou21/pipefit"

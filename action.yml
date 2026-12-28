@@ -1,5 +1,5 @@
 name: "pipefit — is your CLI agent-friendly?"
-description: "Lint Claude Code / Codex skill packs and score CLI agent-friendliness (0-100) in CI."
+description: "CI lint for Claude Code / Codex skill packs (SKILL.md); secondary CLI automation-readiness probe."
 author: "xiaoyuzhou21"
 branding:
   icon: "check-circle"
@@ -69,7 +69,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.32" ;;
+            *) ver="v0.2.33" ;;
           esac
         fi
         ver="${ver#v}"
@@ -173,7 +173,7 @@ runs:
         echo "grade=${grade}" >> "${GITHUB_OUTPUT}"
         echo "json-path=${json_path}" >> "${GITHUB_OUTPUT}"
         {
-          echo "## pipefit: agent-friendliness"
+          echo "## pipefit: Agent Automation Readiness"
           echo ""
           echo '```text'
           cat "${RUNNER_TEMP}/pipefit-report.txt"

@@ -9,6 +9,42 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.33] - 2026-12-29
+
+### Changed
+
+- Positioning narrowed: pipefit is a CI checker for Claude Code /
+  Codex skills. README first screen is now one command plus the
+  GitHub Action example; install order puts verifiable release
+  packages and crates.io first, `curl | sh` demoted to a secondary
+  collapsed option. `probe` is explicitly secondary and renamed in
+  prose to Agent Automation Readiness (automation surface, not
+  software quality); detailed probe/MCP/security material moved to
+  `docs/probe.md`, `docs/mcp.md`, `docs/security.md`.
+  定位收窄：pipefit 是 Claude Code / Codex Skill 的 CI 检查工具。
+  README 首屏只留一条命令与 Action 示例；安装以可校验的
+  Release 包与 crates.io 优先，`curl | sh` 降为次要折叠项；
+  `probe` 明确定位为次要能力，口径改为 Agent Automation
+  Readiness（自动化接口面，不是软件质量分）；详细内容移入
+  `docs/probe.md`、`docs/mcp.md`、`docs/security.md`。
+
+### Added
+
+- `docs/compatibility.md`: per-rule source tags ([spec] Agent
+  Skills / [host-doc] Claude Code or Codex / [advisory] pipefit
+  guidance) so author heuristics are never mistaken for official
+  standards; known ambiguities (1536 basis, W024 wording) stated.
+- `examples/broken-skills/`: five deliberately broken skills, one
+  planted mistake and exactly one finding each (W025/E030/W024/
+  E040/W022), verified against the shipped binary.
+- Release trust chain: GitHub Artifact Attestations (SLSA
+  provenance) for every release asset plus `sbom.spdx.json`
+  (SPDX 2.3, honestly scoped to the zero-dependency CLI crate;
+  desktop installer closure not enumerated). Verify with
+  `gh attestation verify <file> --repo xiaoyuzhou21/pipefit`.
+  新增兼容矩阵（规则来源标注）、五个故意写坏的技能样本、Release
+  构建证明与 SBOM。
+
 ## [0.2.32] - 2026-12-29
 
 ### Fixed
