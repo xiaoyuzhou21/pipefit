@@ -10,6 +10,7 @@ pipefit is a SKILL.md validator and skill lint tool for Claude Code skills and C
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pipefit-blue?logo=github)](https://github.com/marketplace/actions/pipefit-is-your-cli-agent-friendly)
 
 **16 checks · 100 points · ~634 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
@@ -228,7 +229,7 @@ file named `--json` — write `--badge=--json` if you really mean that
 filename), unknown short flags are usage errors rather than probe
 targets, and extra arguments are never silently ignored.
 
-Or use the GitHub Action — it downloads and SHA-256-verifies the
+Or use the GitHub Action ([on the GitHub Marketplace](https://github.com/marketplace/actions/pipefit-is-your-cli-agent-friendly)) — it downloads and SHA-256-verifies the
 prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml

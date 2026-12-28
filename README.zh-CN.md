@@ -10,6 +10,7 @@ pipefit 是面向 Claude Code skills 与 Codex skills（Agent Skills）的 SKILL
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pipefit-blue?logo=github)](https://github.com/marketplace/actions/pipefit-is-your-cli-agent-friendly)
 
 **16 项检查 · 100 分 · 约 634 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
@@ -207,7 +208,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 `--badge=--json`），未知短选项是用法错误而不是体检目标，
 多余参数绝不静默忽略。
 
-也可以直接用 GitHub Action——自动下载并 SHA-256 校验预构建二进制、
+也可以直接用 GitHub Action（[已上架 GitHub Marketplace](https://github.com/marketplace/actions/pipefit-is-your-cli-agent-friendly)）——自动下载并 SHA-256 校验预构建二进制、
 体检、写 job summary、过闸：
 
 ```yaml
