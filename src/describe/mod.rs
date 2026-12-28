@@ -221,7 +221,11 @@ fn parse_frontmatter(fm: &str, name: &mut String, desc: &mut String, when: &mut 
                 parts.join("\n")
             }
         } else {
-            unquote(val)
+            // Same YAML scalar decoding as `skill validate`, so
+            // both commands measure the description the host
+            // actually loads (escapes, '' quotes, trailing
+            // comments), not two different approximations.
+            crate::skill::decode_yaml_scalar(val)
         };
         match key.as_str() {
             "name" => *name = value,
@@ -232,6 +236,10 @@ fn parse_frontmatter(fm: &str, name: &mut String, desc: &mut String, when: &mut 
     }
 }
 
+/// TOML basic/literal string values from Codex `config.toml`
+/// (command/url/args). SKILL.md frontmatter goes through
+/// `crate::skill::decode_yaml_scalar` instead — YAML and TOML
+/// single-quote rules differ.
 fn unquote(v: &str) -> String {
     let v = v.trim();
     if v.len() >= 2
@@ -1171,6 +1179,16 @@ mod tests {
         assert!(s.description.contains("Extract text from PDFs and merge"));
         assert_eq!(s.when_to_use, "when user mentions invoice");
         assert!(s.listing_text().contains("invoice"));
+    }
+
+    #[test]
+    fn frontmatter_quoted_escapes_match_skill_validate() {
+        // describe must read the same description `skill validate`
+        // measures: YAML escapes and trailing comments decoded.
+        let md = "---\nname: demo-skill\ndescription: 'Use when it''s demo time.' # note\nwhen_to_use: \"say \\\"hi\\\" \\u4e2d\\u6587\"\n---\n# Body\n";
+        let s = parse_skill_md(md, "fallback", Path::new("/x/SKILL.md"), "t");
+        assert_eq!(s.description, "Use when it's demo time.");
+        assert_eq!(s.when_to_use, "say \"hi\" 中文");
     }
 
     #[test]

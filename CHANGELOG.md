@@ -9,6 +9,36 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.27] - 2026-12-28
+
+### Fixed
+
+- SKILL.md frontmatter scalars now decode the way the hosts' YAML
+  parsers do, in both `skill validate` and `describe` (one shared
+  decoder): single-quoted `''` is a literal quote, double-quoted
+  escapes (`\"`, `\\`, `\n`, `\t`, `\uXXXX`, ...) are decoded, and a
+  trailing ` # comment` is not part of the value. Previously
+  `description: 'Use when it''s demo time.'` was measured with the
+  doubled quote, `"say \"hi\""` kept its backslashes, and a quoted
+  value followed by a comment kept its quotes and the comment —
+  so length limits, trigger-word checks and listing simulation
+  judged a different description than the host actually loads.
+  Unknown escapes and unterminated quotes stay literal rather than
+  being dropped or guessed. Also added the TensorBlock MCP Index
+  badge (listing merged upstream; PR #13 conflicted with the Glama
+  badge, so applied manually) and synced the skill-CI example pin.
+  SKILL.md frontmatter 标量现按宿主 YAML 解析器的方式解码，
+  `skill validate` 与 `describe` 共用同一解码器：单引号 `''`
+  还原为一个引号，双引号转义（`\"`、`\\`、`\n`、`\t`、
+  `\uXXXX` 等）正确解码，行尾 ` # 注释` 不再算进值里。此前
+  `'Use when it''s demo time.'` 会带着双写引号被测量，
+  `"say \"hi\""` 保留反斜杠，引号值后带注释还会把引号和注释
+  一起算进描述——长度上限、触发词检查和清单模拟判的都不是
+  宿主实际加载的那份描述。未知转义与未闭合引号保持原样，
+  不丢弃、不猜测。另加 TensorBlock MCP Index 徽章（上游收录
+  已合并；PR #13 与 Glama 徽章冲突，改为手动应用），并同步
+  skill-CI 示例的版本钉。
+
 ## [0.2.26] - 2026-12-28
 
 ### Fixed

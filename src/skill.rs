@@ -373,13 +373,148 @@ fn unquote(value: &str) -> String {
     } else {
         v
     };
-    if v.len() >= 2
-        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
-    {
-        v[1..v.len() - 1].to_string()
-    } else {
-        v.to_string()
+    decode_yaml_scalar(v)
+}
+
+/// Decode one YAML scalar the way the skill hosts' YAML parsers do:
+/// double-quoted escapes (`\"`, `\\`, `\n`, `\uXXXX`, ...),
+/// single-quoted `''` for a literal quote, and a trailing
+/// ` # comment` on any scalar form. Without this, pipefit measured
+/// a different description than the host loads — `it''s` stayed
+/// doubled, `\"hello\"` kept its backslashes, and a quoted value
+/// followed by a comment kept its quotes and the comment, skewing
+/// length limits and trigger-word checks. Shared with `describe`
+/// so both commands read the same SKILL.md the same way. An
+/// unterminated quote or junk after the closing quote is returned
+/// verbatim rather than guessed at; unknown escapes stay literal.
+pub(crate) fn decode_yaml_scalar(value: &str) -> String {
+    let v = value.trim();
+    if let Some(rest) = v.strip_prefix('"') {
+        return match scan_double_quoted(rest) {
+            Some((decoded, tail)) if is_comment_tail(tail) => decoded,
+            _ => v.to_string(),
+        };
     }
+    if let Some(rest) = v.strip_prefix('\'') {
+        return match scan_single_quoted(rest) {
+            Some((decoded, tail)) if is_comment_tail(tail) => decoded,
+            _ => v.to_string(),
+        };
+    }
+    // Plain scalar: a ` #` starts a comment; a leading `#` means
+    // the whole value is a comment (empty), as YAML reads it.
+    if v.starts_with('#') {
+        return String::new();
+    }
+    let bytes = v.as_bytes();
+    for i in 1..bytes.len() {
+        if bytes[i] == b'#' && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            return v[..i].trim_end().to_string();
+        }
+    }
+    v.to_string()
+}
+
+/// After a closing quote YAML allows only spaces and a comment.
+fn is_comment_tail(tail: &str) -> bool {
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with('#')
+}
+
+/// Scan the body of a double-quoted scalar (opening quote already
+/// stripped). Returns the decoded text and what follows the
+/// closing quote, or None when unterminated.
+fn scan_double_quoted(rest: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((out, &rest[i + 1..])),
+            '\\' => {
+                let (_, esc) = chars.next()?;
+                match esc {
+                    '0' => out.push('\0'),
+                    'a' => out.push('\u{7}'),
+                    'b' => out.push('\u{8}'),
+                    't' | '\t' => out.push('\t'),
+                    'n' => out.push('\n'),
+                    'v' => out.push('\u{b}'),
+                    'f' => out.push('\u{c}'),
+                    'r' => out.push('\r'),
+                    'e' => out.push('\u{1b}'),
+                    ' ' => out.push(' '),
+                    '"' => out.push('"'),
+                    '/' => out.push('/'),
+                    '\\' => out.push('\\'),
+                    'N' => out.push('\u{85}'),
+                    '_' => out.push('\u{a0}'),
+                    'L' => out.push('\u{2028}'),
+                    'P' => out.push('\u{2029}'),
+                    'x' | 'u' | 'U' => {
+                        let digits = match esc {
+                            'x' => 2,
+                            'u' => 4,
+                            _ => 8,
+                        };
+                        let mut hex = String::new();
+                        // Peek, don't consume: a short escape like
+                        // `\u12"` must not swallow the closing quote.
+                        while hex.len() < digits {
+                            match chars.peek() {
+                                Some((_, h)) if h.is_ascii_hexdigit() => {
+                                    hex.push(*h);
+                                    chars.next();
+                                }
+                                _ => break,
+                            }
+                        }
+                        match u32::from_str_radix(&hex, 16)
+                            .ok()
+                            .filter(|_| hex.len() == digits)
+                            .and_then(char::from_u32)
+                        {
+                            Some(decoded) => out.push(decoded),
+                            // Not a valid escape: keep it literal
+                            // instead of dropping author text.
+                            None => {
+                                out.push('\\');
+                                out.push(esc);
+                                out.push_str(&hex);
+                            }
+                        }
+                    }
+                    // Unknown escape: YAML rejects it; keep both
+                    // characters so nothing is silently lost.
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    None
+}
+
+/// Scan the body of a single-quoted scalar: the only escape is
+/// `''` for a literal quote.
+fn scan_single_quoted(rest: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\'' {
+            if matches!(chars.peek(), Some((_, '\''))) {
+                chars.next();
+                out.push('\'');
+            } else {
+                return Some((out, &rest[i + 1..]));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    None
 }
 
 /// Returns None when there is no terminated frontmatter block at the
@@ -2217,6 +2352,53 @@ mod tests {
         let fm = "name: demo-skill\nthis is not yaml\ndescription: Does a demo thing. Use when the user asks.\n";
         let dir = skill_with("fm-malformed", fm, GOOD_BODY);
         assert!(codes(&validate_skill(&dir)).contains(&"PF-SKILL-E020"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn frontmatter_quoted_escapes_and_comments() {
+        // Single-quoted '' is a literal quote in YAML.
+        assert_eq!(decode_yaml_scalar("'it''s a demo'"), "it's a demo");
+        // Double-quoted escapes decode like the hosts' YAML parsers.
+        assert_eq!(
+            decode_yaml_scalar(r#""she said \"hi\" at C:\\path""#),
+            "she said \"hi\" at C:\\path"
+        );
+        assert_eq!(decode_yaml_scalar(r#""\u4e2d\u6587 demo""#), "中文 demo");
+        assert_eq!(decode_yaml_scalar(r#""a\tb\nc""#), "a\tb\nc");
+        // Unknown / invalid escapes stay literal, never dropped.
+        assert_eq!(decode_yaml_scalar(r#""a\qb""#), r"a\qb");
+        assert_eq!(decode_yaml_scalar(r#""a\u12""#), r"a\u12");
+        // A trailing comment is not part of the value, quoted or not.
+        assert_eq!(
+            decode_yaml_scalar("\"Use when demoing.\" # trigger note"),
+            "Use when demoing."
+        );
+        assert_eq!(
+            decode_yaml_scalar("'Use when demoing.' # trigger note"),
+            "Use when demoing."
+        );
+        assert_eq!(
+            decode_yaml_scalar("Use when demoing. # trigger note"),
+            "Use when demoing."
+        );
+        // `#` glued to text is content, not a comment.
+        assert_eq!(
+            decode_yaml_scalar("Use C# when demoing."),
+            "Use C# when demoing."
+        );
+        // Unterminated quote / junk after the quote: verbatim, not guessed.
+        assert_eq!(decode_yaml_scalar("\"unterminated"), "\"unterminated");
+        assert_eq!(decode_yaml_scalar("\"a\" junk"), "\"a\" junk");
+        // End to end: the measured description is the decoded one.
+        let fm = "name: demo-skill\ndescription: 'Does a demo. Use when it''s demo time.' # note\n";
+        let dir = skill_with("fm-quoted", fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert!(v.findings.is_empty(), "findings: {:?}", v.findings);
+        assert_eq!(
+            v.description.as_deref(),
+            Some("Does a demo. Use when it's demo time.")
+        );
         let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
