@@ -50,3 +50,13 @@ Copy [`skill-ci.yml`](skill-ci.yml) to
 `.github/workflows/skill-ci.yml` in your repo and adjust
 `skill-dir`. Error-level findings fail the job; set
 `fail-on-warning: "true"` to fail on warnings too.
+
+## 分数徽章 Score badge
+
+[`badge/`](badge/) 是 pipefit 自检生成的真实徽章快照（静态 SVG +
+shields.io 端点 JSON，附复现命令）。规范见
+[../docs/skill-lint-rules.md](../docs/skill-lint-rules.md)。
+
+[`badge/`](badge/) holds a real self-probe badge snapshot (static
+SVG + shields.io endpoint JSON, with the reproduce command).
+Spec: [../docs/skill-lint-rules.md](../docs/skill-lint-rules.md).

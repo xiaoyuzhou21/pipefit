@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="185" height="20" role="img" aria-label="agent-friendly: 100/100 A">
+<title>agent-friendly: 100/100 A</title>
+<rect width="110" height="20" fill="#555"/>
+<rect x="110" width="75" height="20" fill="#4c1"/>
+<g fill="#fff" font-family="Verdana,Geneva,sans-serif" font-size="11">
+<text x="55" y="14" text-anchor="middle">agent-friendly</text>
+<text x="147" y="14" text-anchor="middle">100/100 A</text>
+</g>
+</svg>

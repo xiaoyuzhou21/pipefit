@@ -287,6 +287,12 @@ pipefit badge my-tool --endpoint pipefit-endpoint.json
 ![agent-friendly](https://img.shields.io/endpoint?url=https://example.com/pipefit-endpoint.json)
 ```
 
+Badge spec (fields, color bands, honest-use notes) and a real
+self-probe example: [docs/skill-lint-rules.md](docs/skill-lint-rules.md)
+· [examples/badge/](examples/badge/). A badge is a snapshot from
+generation time, not live proof — gate in CI with `--fail-under`
+and link both.
+
 ## MCP server
 
 `pipefit mcp` serves the probe and skill validator as MCP tools over
@@ -325,6 +331,9 @@ pipefit skill pack ./my-skill --out my-skill.zip
 pipefit skill verify ./my-skill.zip
 ```
 
+The lint rules are a public, versioned registry —
+**skill-lint/1** with stable `PF-SKILL-*` codes (never reused or
+redefined): [docs/skill-lint-rules.md](docs/skill-lint-rules.md).
 `validate` is read-only and safe to run in CI on every skill change.
 Warnings pass by default; `--strict` makes them fail too (exit 1,
 JSON `ok:false` with `"strict":true`), and `pack --strict` refuses

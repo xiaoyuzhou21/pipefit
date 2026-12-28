@@ -11,6 +11,18 @@ version.
 
 ## [Unreleased]
 
+### Added
+
+- Public spec registry `docs/skill-lint-rules.md` (**skill-lint/1**):
+  every `PF-SKILL-*` code with severity and rule, versioning promise
+  (codes never reused/redefined), JSON/exit-code contract, and the
+  score-badge spec (static SVG + shields.io endpoint JSON, honest-use
+  notes). Real self-probe badge example in `examples/badge/`
+  (v0.2.22, 100/100 A snapshot). README (zh/en) links the spec from
+  the Badge and Skill sections. Docs only; no behaviour change.
+  公开规范注册表 skill-lint/1 + 分数徽章规范与真实自检示例，
+  中英 README 加规范/徽章入口。仅文档，行为不变。
+
 ## [0.2.21] - 2026-12-28
 
 ### Fixed

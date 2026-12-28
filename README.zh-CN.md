@@ -269,6 +269,11 @@ pipefit badge my-tool --endpoint pipefit-endpoint.json
 ![agent-friendly](https://img.shields.io/endpoint?url=https://example.com/pipefit-endpoint.json)
 ```
 
+徽章规范（字段、颜色段、诚实用法）与真实自检示例：
+[docs/skill-lint-rules.md](docs/skill-lint-rules.md) ·
+[examples/badge/](examples/badge/)。徽章是生成时刻的快照，
+不是实时证明——CI 里用 `--fail-under` 做门禁，两者并排链接。
+
 ## MCP server
 
 `pipefit mcp` 通过 stdio（JSON-RPC，零依赖）把体检和 skill 校验
@@ -303,6 +308,9 @@ pipefit skill pack ./my-skill --out my-skill.zip
 pipefit skill verify ./my-skill.zip
 ```
 
+lint 规则是公开的版本化注册表——**skill-lint/1**，诊断编号
+`PF-SKILL-*` 稳定不变（永不复用、永不改义）：
+[docs/skill-lint-rules.md](docs/skill-lint-rules.md)。
 `validate` 只读，适合在 CI 里对每次 skill 变更都跑一遍。
 警告默认放行；`--strict` 让警告也失败（退出码 1，JSON 里
 `ok:false` 且 `"strict":true`），`pack --strict` 则拒绝打包
