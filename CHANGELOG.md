@@ -9,6 +9,26 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.32] - 2026-12-29
+
+### Fixed
+
+- Windows reserved device names now also cover the superscript
+  forms `COM¹`–`COM³` / `LPT¹`–`LPT³` (Microsoft's naming guidance
+  reserves them; Windows reads those superscript digits as digits)
+  and the console stream names `CONIN$` / `CONOUT$` (DOS device
+  list, Windows 8+), with any extension, at validate, pack and
+  verify (`PF-SKILL-E070`). Before, a skill shipping e.g.
+  `references/COM¹.txt` or `CONIN$.txt` validated and packed fine
+  on Unix but could not be extracted as a regular file on Windows.
+  Windows 保留设备名现在也覆盖上标形式 `COM¹`–`COM³` /
+  `LPT¹`–`LPT³`（微软命名规范明文保留，Windows 把这些上标数字
+  当数字读）与控制台流名 `CONIN$` / `CONOUT$`（Windows 8+ 的
+  DOS 设备名单），带任何扩展名都算，validate、pack、verify
+  三处一律拒绝（`PF-SKILL-E070`）。此前带
+  `references/COM¹.txt`、`CONIN$.txt` 之类文件的 skill 在 Unix
+  上能校验、能打包，到 Windows 上却解不成普通文件。
+
 ## [0.2.31] - 2026-12-28
 
 ### Fixed

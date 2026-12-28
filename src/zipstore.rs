@@ -394,14 +394,29 @@ pub fn read_zip(bytes: &[u8]) -> Result<Vec<ReadEntry>, String> {
 /// Windows reserved device names. Reserved in every directory, in any
 /// case, and with any extension: `CON`, `con.txt` and `dir/Nul.tar.gz`
 /// all name the console device on Windows and cannot be extracted as
-/// regular files there.
+/// regular files there. Microsoft's naming guidance also reserves the
+/// superscript forms `COM¹`–`COM³` / `LPT¹`–`LPT³` (Windows treats
+/// those superscript digits as digits), and the DOS device list
+/// (`RtlIsDosDeviceName_U`, Windows 8+) adds the console stream names
+/// `CONIN$` / `CONOUT$`.
 fn is_windows_reserved(component: &str) -> bool {
     let stem = component.split('.').next().unwrap_or("");
     let upper = stem.to_ascii_uppercase();
-    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (upper.len() == 4
-            && (upper.starts_with("COM") || upper.starts_with("LPT"))
-            && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    for prefix in ["COM", "LPT"] {
+        if let Some(rest) = upper.strip_prefix(prefix) {
+            let mut chars = rest.chars();
+            if let (Some(digit), None) = (chars.next(), chars.next()) {
+                return matches!(digit, '1'..='9' | '¹' | '²' | '³');
+            }
+        }
+    }
+    false
 }
 
 pub fn validate_entry_name(name: &str) -> Result<(), String> {
@@ -815,6 +830,17 @@ mod tests {
             "dir/CON.txt",
             "dir/sub/Nul.tar.gz",
             "Com3.md",
+            // Superscript-digit forms are reserved too (Microsoft
+            // naming guidance): Windows reads ¹²³ as digits here.
+            "COM¹.txt",
+            "com²",
+            "LPT³.log",
+            "dir/lpt¹.md",
+            // Console stream device names (Windows 8+ DOS device list).
+            "CONIN$",
+            "conin$.txt",
+            "CONOUT$",
+            "dir/ConOut$.md",
         ] {
             assert!(
                 validate_entry_name(bad).is_err(),
@@ -828,6 +854,9 @@ mod tests {
             "com0.txt",
             "lpt0.md",
             "contact.md",
+            "com⁴.txt",
+            "conin.txt",
+            "console$.txt",
             "dir/auxiliary.md",
             "SKILL.md",
             "references/notes.md",
