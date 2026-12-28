@@ -9,6 +9,32 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.34] - 2026-12-29
+
+### Fixed
+
+- Three false positives found by field-checking real skills.
+  `PF-SKILL-E040`: pipe-to-shell patterns (`| sh`, `| bash`) now
+  require a word boundary after the shell name, so markdown table
+  cells like `| Ship` / `| Sheet` no longer match, while a real
+  `curl ... | sh` still reports — even when a table cell earlier in
+  the same file contains the substring first.
+  `PF-SKILL-E030`: markdown-syntax placeholder targets
+  (`[text](link)`, `[text](url)`, `[[Note%20Name.md]]`) are no
+  longer reported as missing files; only bare placeholder words
+  with no directory and no extension (plus generic `Note Name.md`
+  stems) are exempt — a target with a directory or a real filename
+  still must exist. Also, `path:line` citations
+  (`scripts/eval.ts:8`) now resolve to the file: the `:line`
+  (or `:line:col`) suffix is stripped before the existence check,
+  and a truly missing file is reported by its stripped path.
+  修三类实检误报：E040 管道进 shell 须词边界，表格 `| Ship`、
+  `| Sheet` 不再误报，真 `curl ... | sh` 仍报；E030 占位链接
+  `[text](link)`、`[text](url)`、`[[Note%20Name.md]]` 不再当
+  缺失文件（仅无目录无扩展名的占位词豁免，带目录/真文件名的
+  引用仍须存在）；`scripts/eval.ts:8` 这类 path:line 引用剥掉
+  行号后查文件，真缺失时按剥后路径报告。
+
 ## [0.2.33] - 2026-12-29
 
 ### Changed

@@ -110,7 +110,7 @@ Claude Code fields, and common ecosystem fields listed above.
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| <a id="pf-skill-e030"></a>`PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感。`license` 只有无空格单 token 路径才算文件引用，散文如 `Complete terms in LICENSE.txt` 不报，v0.2.29 校准）/ referenced file does not exist (prose `license:` values are not file references) |
+| <a id="pf-skill-e030"></a>`PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感。`license` 只有无空格单 token 路径才算文件引用，散文如 `Complete terms in LICENSE.txt` 不报，v0.2.29 校准；占位链接 `[text](link)`/`[text](url)`/`[[Note%20Name.md]]` 不报，`path:line` 剥行号后查，v0.2.34 校准）/ referenced file does not exist (prose `license:` values and placeholder link targets are not file references; `path:line` resolves to the file) |
 | <a id="pf-skill-e031"></a>`PF-SKILL-E031` | E | 引用路径逃出技能根目录 / reference escapes the skill root |
 | <a id="pf-skill-w032"></a>`PF-SKILL-W032` | W | 引用指向目录而非文件 / reference points at a directory |
 | <a id="pf-skill-w033"></a>`PF-SKILL-W033` | W | `references/` 下的孤儿文件（未被任何文件引用）/ orphan file under `references/` |
@@ -119,7 +119,7 @@ Claude Code fields, and common ecosystem fields listed above.
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| <a id="pf-skill-e040"></a>`PF-SKILL-E040` | E | 危险指令形态：下载即执行、递归删根/家目录、反向 shell、提示注入措辞、索取凭据等 / dangerous instruction pattern |
+| <a id="pf-skill-e040"></a>`PF-SKILL-E040` | E | 危险指令形态：下载即执行（`| sh`/`| bash` 须词边界，表格 `| Ship` 不误报，v0.2.34）、递归删根/家目录、反向 shell、提示注入措辞、索取凭据等 / dangerous instruction pattern (pipe-to-shell needs a word boundary) |
 | <a id="pf-skill-w041"></a>`PF-SKILL-W041` | W | 高风险形态：`sudo`、`chmod 777`、动态执行、解码不透明载荷、访问密钥目录、提及 API 密钥等 / high-risk pattern, review it |
 | <a id="pf-skill-i042"></a>`PF-SKILL-I042` | I | 质量提示：正文残留占位文字（TODO/TBD/lorem ipsum/your-skill-name），分发前应替换 / placeholder text left in the body |
 | <a id="pf-skill-e043"></a>`PF-SKILL-E043` | E | 疑似内嵌秘密（私钥头、已知令牌前缀 + 足够尾长）/ embedded-secret shape |
