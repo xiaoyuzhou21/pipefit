@@ -316,6 +316,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -327,7 +329,7 @@ jobs:
           mkdir -p dist
           if gh release view "${RELEASE_TAG}" > /dev/null 2>&1; then
             gh release download "${RELEASE_TAG}" --dir dist --clobber || true
-            rm -f dist/SHA256SUMS.txt
+            rm -f dist/SHA256SUMS.txt dist/sbom.spdx.json
           fi
           ls -la dist
 
@@ -336,6 +338,42 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SBOM (SPDX JSON, CLI scope)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Honest scope: the pipefit CLI crate has zero external
+          # dependencies (Cargo.toml [dependencies] is empty), so its
+          # SBOM is a single package. Desktop app installers bundle
+          # Tauri/WebKit system components whose full dependency
+          # closure is not captured here; the SBOM says so in its
+          # comment instead of claiming coverage it does not have.
+          version="${RELEASE_TAG#v}"
+          cat > dist/sbom.spdx.json <<EOF
+          {
+            "spdxVersion": "SPDX-2.3",
+            "dataLicense": "CC0-1.0",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "name": "pipefit-${version}",
+            "documentNamespace": "https://github.com/${GH_REPO}/releases/tag/${RELEASE_TAG}/sbom",
+            "creationInfo": {"created": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "creators": ["Tool: pipefit-release-workflow"]},
+            "comment": "Scope: pipefit CLI crate only, zero external dependencies. Desktop app installers bundle Tauri/WebKit components not enumerated in this SBOM.",
+            "packages": [{
+              "name": "pipefit",
+              "SPDXID": "SPDXRef-Package-pipefit",
+              "versionInfo": "${version}",
+              "downloadLocation": "https://github.com/${GH_REPO}/releases/tag/${RELEASE_TAG}",
+              "filesAnalyzed": false,
+              "licenseConcluded": "MIT",
+              "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:cargo/pipefit@${version}"}]
+            }],
+            "hasExtractedLicensingInfos": [],
+            "relationships": [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-Package-pipefit"}]
+          }
+          EOF
+          python3 -m json.tool dist/sbom.spdx.json > /dev/null
+          echo "SBOM generated for pipefit ${version}"
 
       - name: Generate SHA-256 checksums
         shell: bash
@@ -350,6 +388,11 @@ jobs:
           mv ../SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest build provenance for release assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*"
+
       - name: Create release and upload assets
         shell: bash
         run: |
@@ -362,7 +405,7 @@ jobs:
             {
               echo "## pipefit ${tag}"
               echo ""
-              echo "给 CLI 做 agent 友好度体检：16 项检查、100 分、零依赖单二进制，另带 skill 校验/打包/验证。界面默认跟随语言环境（含 zh 即中文），也可用 --lang zh|en 切换。"
+              echo "Claude Code / Codex Skill 的 CI 检查工具：SKILL.md lint（触发描述/引用/危险指令/上下文预算）+ 确定性打包/验包；次要能力 probe 检查 CLI 自动化就绪度。界面默认跟随语言环境（含 zh 即中文），也可用 --lang zh|en 切换。"
               echo ""
               echo "### 下载（普通用户下安装包，开发者下命令行包）"
               echo ""
@@ -372,7 +415,7 @@ jobs:
               echo "| Windows 用户 | \`pipefit_*_x64-setup.exe\` | 双击安装（未签名，SmartScreen→更多信息→仍要运行） |"
               echo "| Linux 用户 | \`pipefit_*_amd64.deb\` 或 \`.AppImage\` | deb 双击/apt 安装；AppImage 免安装 |"
               echo "| 开发者 | \`pipefit-${tag}-*.tar.gz\` / \`.zip\` | 命令行版，放进 PATH 用 |"
-              echo "| 所有人 | \`SHA256SUMS.txt\` | 校验和，覆盖本页全部文件 |"
+              echo "| 所有人 | \`SHA256SUMS.txt\` / \`sbom.spdx.json\` | 校验和覆盖本页全部文件；SBOM 为 CLI 范围（零依赖）；资产另有 GitHub 构建证明，验法见 docs/security.md |"
               echo ""
               echo "下载对应平台的包，校验 SHA256SUMS.txt 后把 pipefit 放进 PATH，运行 pipefit --version 验证，pipefit probe <命令> 开始体检。"
               echo ""
@@ -380,14 +423,14 @@ jobs:
               echo ""
               echo "## pipefit ${tag} (English)"
               echo ""
-              echo "Score how agent-friendly a CLI is: 16 checks, 100 points, zero-dependency single binary, plus skill validate/pack/verify. The interface follows your locale by default; --lang zh|en overrides it."
+              echo "CI checker for Claude Code / Codex skills: SKILL.md lint plus deterministic pack/verify; secondary probe checks CLI Agent Automation Readiness. The interface follows your locale by default; --lang zh|en overrides it."
               echo ""
               echo "Download the package for your platform, verify it against SHA256SUMS.txt, put pipefit on your PATH, check pipefit --version, then run pipefit probe <command>."
               echo ""
               echo "**Full Changelog**: https://github.com/${GH_REPO}/releases"
             } > release-notes.md
             gh release create "${tag}" dist/* \
-              --title "${tag} · pipefit 体检 / agent-friendly CLI checkup" \
+              --title "${tag} · pipefit Skill CI 检查 / skill CI checker" \
               --notes-file release-notes.md \
               --verify-tag
           fi
@@ -398,7 +441,7 @@ jobs:
           set -euo pipefail
           assets="$(gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name')"
           echo "$assets"
-          for pat in '\.dmg$' '-setup\.exe$' '\.deb$' '\.AppImage$' '^SHA256SUMS\.txt$'; do
+          for pat in '\.dmg$' '-setup\.exe$' '\.deb$' '\.AppImage$' '^SHA256SUMS\.txt$' '^sbom\.spdx\.json$'; do
             echo "$assets" | grep -qE "$pat" || { echo "::error::missing asset matching $pat"; exit 1; }
           done
           echo "asset gate OK"
