@@ -140,7 +140,10 @@ impl Parser<'_> {
         c
     }
     fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(c) if c.is_whitespace()) {
+        // RFC 8259 whitespace only. `char::is_whitespace` also accepts
+        // NBSP, vertical tab, form feed etc., so a config the real
+        // host rejects parsed here as clean.
+        while matches!(self.peek(), Some(' ' | '\t' | '\n' | '\r')) {
             self.pos += 1;
         }
     }
@@ -220,15 +223,49 @@ impl Parser<'_> {
         Ok(val)
     }
     fn number(&mut self) -> Result<Value, String> {
+        // Strict RFC 8259 grammar, same as the main parser: the old
+        // scan-any-of-`-+ .eE` loop accepted `01`, `-.5`, `1.` and
+        // turned `1e999` into infinity (serialized back as `inf`).
         let start = self.pos;
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit() || matches!(c, '-'|'+'|'.'|'e'|'E'))
-        {
+        if self.peek() == Some('-') {
             self.pos += 1;
         }
+        match self.peek() {
+            Some('0') => self.pos += 1,
+            Some('1'..='9') => {
+                while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(format!("bad number at {}", start)),
+        }
+        if self.peek() == Some('.') {
+            self.pos += 1;
+            if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                return Err(format!("bad number at {}", start));
+            }
+            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some('e' | 'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                return Err(format!("bad number at {}", start));
+            }
+            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                self.pos += 1;
+            }
+        }
         let s: String = self.chars[start..self.pos].iter().collect();
-        s.parse::<f64>()
-            .map(Value::Num)
-            .map_err(|e| format!("bad number {s}: {e}"))
+        let n: f64 = s.parse().map_err(|e| format!("bad number {s}: {e}"))?;
+        if !n.is_finite() {
+            return Err(format!("number out of range {s}"));
+        }
+        Ok(Value::Num(n))
     }
     fn string(&mut self) -> Result<String, String> {
         self.expect('"')?;
@@ -249,12 +286,23 @@ impl Parser<'_> {
                     Some('u') => {
                         let hi = self.hex4()?;
                         if (0xd800..0xdc00).contains(&hi) {
-                            // surrogate pair
-                            if self.bump() == Some('\\') && self.bump() == Some('u') {
+                            // Surrogate pair only if a `\u` escape
+                            // actually follows; peek instead of
+                            // bump-eating, which used to swallow a
+                            // following escape (`\ud800\n` lost the
+                            // newline) or plain characters.
+                            let pair_follows = self.chars.get(self.pos) == Some(&'\\')
+                                && self.chars.get(self.pos + 1) == Some(&'u');
+                            if pair_follows {
+                                self.pos += 2;
                                 let lo = self.hex4()?;
-                                let cp =
-                                    0x10000 + ((hi - 0xd800) << 10) + (lo.wrapping_sub(0xdc00));
-                                out.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
+                                if (0xdc00..0xe000).contains(&lo) {
+                                    let cp = 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00);
+                                    out.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
+                                } else {
+                                    out.push('\u{fffd}');
+                                    out.push(char::from_u32(lo).unwrap_or('\u{fffd}'));
+                                }
                             } else {
                                 out.push('\u{fffd}');
                             }
@@ -264,6 +312,11 @@ impl Parser<'_> {
                     }
                     other => return Err(format!("bad escape {other:?}")),
                 },
+                // Raw control characters are invalid in JSON strings;
+                // the main parser already rejects them.
+                Some(c) if (c as u32) < 0x20 => {
+                    return Err("control character in string".into());
+                }
                 Some(c) => out.push(c),
             }
         }
@@ -310,5 +363,38 @@ mod tests {
     fn rejects_garbage() {
         assert!(parse("{oops}").is_err());
         assert!(parse("{} extra").is_err());
+    }
+    #[test]
+    fn rejects_non_rfc8259_documents() {
+        // Regression: `01` args and a raw newline inside a string in
+        // an MCP config were reported clean, though the real host
+        // rejects that config outright.
+        for bad in [
+            "01",
+            "-.5",
+            "1.",
+            "1e",
+            "1e999",
+            "{\"a\":01}",
+            "{\"a\":\"x\ny\"}",
+            "\u{00a0}{}",
+            "{\u{000b}\"a\":1}",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?} must be rejected");
+        }
+        for good in ["0", "-0.5e+2", " { \"a\" : [ 1 , 2 ] } "] {
+            assert!(parse(good).is_ok(), "{good:?} must parse");
+        }
+    }
+    #[test]
+    fn lone_high_surrogate_keeps_following_escape() {
+        assert_eq!(
+            parse(r#""\ud800A""#).unwrap().as_str().unwrap(),
+            "\u{fffd}A"
+        );
+        assert_eq!(
+            parse(r#""\ud800\n""#).unwrap().as_str().unwrap(),
+            "\u{fffd}\n"
+        );
     }
 }

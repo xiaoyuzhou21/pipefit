@@ -18,7 +18,7 @@ pipefit 不在 PATH 时它会明确报错（退出码 2），不会假装通过�
 ```yaml
 repos:
   - repo: https://github.com/xiaoyuzhou21/pipefit
-    rev: v0.2.25
+    rev: v0.2.26
     hooks:
       - id: pipefit-skill-lint
         # args: [--strict, --lang, zh]  # 可选：警告也失败 / 中文报告
@@ -54,7 +54,7 @@ Add this to your `.pre-commit-config.yaml` (use the latest tag for `rev`):
 ```yaml
 repos:
   - repo: https://github.com/xiaoyuzhou21/pipefit
-    rev: v0.2.25
+    rev: v0.2.26
     hooks:
       - id: pipefit-skill-lint
         # args: [--strict, --lang, en]  # optional: warnings fail too

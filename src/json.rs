@@ -210,15 +210,28 @@ fn expect_lit(bytes: &[u8], pos: &mut usize, lit: &str, value: Json) -> Result<J
 }
 
 fn parse_number(bytes: &[u8], pos: &mut usize) -> Result<Json, String> {
+    // Strict RFC 8259 grammar: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+    // The lenient version accepted `01`, `-.5` and `1.` — documents the
+    // real host rejects — and `1e999` became f64 infinity, which the
+    // serializer then wrote back as the invalid JSON token `inf`.
     let start = *pos;
     if bytes.get(*pos) == Some(&b'-') {
         *pos += 1;
     }
-    while matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
-        *pos += 1;
+    match bytes.get(*pos) {
+        Some(b'0') => *pos += 1,
+        Some(b'1'..=b'9') => {
+            while matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
+                *pos += 1;
+            }
+        }
+        _ => return Err(format!("bad number at byte {}", start)),
     }
     if bytes.get(*pos) == Some(&b'.') {
         *pos += 1;
+        if !matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
+            return Err(format!("bad number at byte {}", start));
+        }
         while matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
             *pos += 1;
         }
@@ -228,14 +241,19 @@ fn parse_number(bytes: &[u8], pos: &mut usize) -> Result<Json, String> {
         if matches!(bytes.get(*pos), Some(b'+') | Some(b'-')) {
             *pos += 1;
         }
+        if !matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
+            return Err(format!("bad number at byte {}", start));
+        }
         while matches!(bytes.get(*pos), Some(b'0'..=b'9')) {
             *pos += 1;
         }
     }
     let text = std::str::from_utf8(&bytes[start..*pos]).map_err(|_| "bad number")?;
-    text.parse::<f64>()
-        .map(Json::Num)
-        .map_err(|_| format!("bad number `{}`", text))
+    let n: f64 = text.parse().map_err(|_| format!("bad number `{}`", text))?;
+    if !n.is_finite() {
+        return Err(format!("number out of range `{}`", text));
+    }
+    Ok(Json::Num(n))
 }
 
 fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
@@ -281,7 +299,11 @@ fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
                                         + (lo - 0xDC00) as u32;
                                     out.push(char::from_u32(c).unwrap_or('\u{FFFD}'));
                                 } else {
+                                    // Lone high surrogate: replace it,
+                                    // but keep the following escape's
+                                    // character instead of dropping it.
                                     out.push('\u{FFFD}');
+                                    out.push(char::from_u32(lo as u32).unwrap_or('\u{FFFD}'));
                                 }
                             } else {
                                 out.push('\u{FFFD}');
@@ -342,6 +364,12 @@ pub fn localize_error(en: &str) -> String {
     if let Some(rest) = en.strip_prefix("trailing characters at byte ") {
         return format!("第 {} 字节处有多余字符", rest);
     }
+    if let Some(rest) = en.strip_prefix("bad number at byte ") {
+        return format!("第 {} 字节处数字无效", rest);
+    }
+    if let Some(rest) = en.strip_prefix("number out of range ") {
+        return format!("数字超出范围 {}", rest);
+    }
     if let Some(rest) = en.strip_prefix("invalid literal at byte ") {
         return format!("第 {} 字节处字面量无效", rest);
     }
@@ -378,5 +406,32 @@ mod tests {
         assert!(parse("[1,]").is_err());
         assert!(parse("{} extra").is_err());
         assert!(parse(&"[".repeat(500)).is_err());
+    }
+
+    #[test]
+    fn rejects_non_rfc8259_numbers() {
+        // Regression: the lenient scanner accepted `01`, `-.5`, `1.`
+        // (invalid JSON a real host rejects) and turned `1e999` into
+        // infinity, which serialized back as the invalid token `inf`.
+        for bad in [
+            "01", "-.5", "1.", "1e", "1e+", "-", "-01", "1e999", "-1e999",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} must be rejected");
+            assert!(
+                parse(&format!("[{bad}]")).is_err(),
+                "[{bad}] must be rejected"
+            );
+        }
+        for good in ["0", "-0", "10", "0.5", "-12.25e+3", "6E-2", "1e308"] {
+            assert!(parse(good).is_ok(), "{good} must parse");
+        }
+    }
+
+    #[test]
+    fn lone_high_surrogate_keeps_following_escape() {
+        let v = parse(r#""\ud800A""#).unwrap();
+        assert_eq!(v.as_str(), Some("\u{FFFD}A"));
+        let v = parse(r#""\ud800\n""#).unwrap();
+        assert_eq!(v.as_str(), Some("\u{FFFD}\n"));
     }
 }

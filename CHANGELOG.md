@@ -9,6 +9,31 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.26] - 2026-12-28
+
+### Fixed
+
+- Both JSON parsers (MCP transport / `--baseline`, and `describe`'s
+  MCP-config / `--probe` parser) now enforce strict RFC 8259:
+  numbers must match `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
+  and stay finite, strings reject raw control characters, and only
+  space/tab/LF/CR count as whitespace. Previously a config with
+  `"args":[01]` or a raw newline inside a string — invalid JSON the
+  real host rejects outright — was reported clean by `describe`,
+  and `1e999` became infinity that serialized back as the invalid
+  token `inf`. A lone high surrogate also no longer swallows the
+  following escape. `app/README.md` download link pointed at the
+  nonexistent `app-v*` tag (404); desktop assets live on the plain
+  `v*` Release page since 0.2.24.
+  两个 JSON 解析器（MCP 传输/`--baseline` 与 describe 的 MCP
+  配置/`--probe`）现严格按 RFC 8259：数字语法与有限性、字符串
+  拒绝裸控制字符、空白只认空格/Tab/LF/CR。此前 `"args":[01]`
+  或字符串里裸换行这类真宿主直接拒绝的配置会被 describe 报
+  clean，`1e999` 还会变成无穷并回写成非法 token `inf`；孤高
+  代理也不再吞掉后续转义。app/README.md 下载链接原指向不存在
+  的 `app-v*` tag（404），桌面资产自 0.2.24 起在普通 `v*`
+  Release 页，现已修正。
+
 ## [0.2.25] - 2026-12-28
 
 ### Fixed

@@ -325,3 +325,29 @@ fn deeply_nested_mcp_config_is_malformed_not_a_crash() {
     assert!(out.contains("malformed MCP config"), "{out}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn non_rfc8259_mcp_config_is_malformed_not_clean() {
+    // Regression: `01` (leading-zero number) and a raw control
+    // character inside a string are invalid JSON the real host
+    // rejects, but the lenient describe parser reported the config
+    // clean and counted its server.
+    for (tag, cfg) in [
+        (
+            "leading-zero",
+            "{\"mcpServers\":{\"x\":{\"command\":\"foo\",\"args\":[01]}}}",
+        ),
+        (
+            "raw-control",
+            "{\"mcpServers\":{\"x\":{\"command\":\"foo\nbar\"}}}",
+        ),
+    ] {
+        let root = tmpdir(tag);
+        write_skill(&root, "alpha", "Do alpha. Use when alpha.");
+        std::fs::write(root.join(".mcp.json"), cfg).unwrap();
+        let (code, out) = run(&["check", "--path", root.to_str().unwrap()]);
+        assert_eq!(code, 1, "{tag} config must be a finding: {out}");
+        assert!(out.contains("malformed MCP config"), "{tag}: {out}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
