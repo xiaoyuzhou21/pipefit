@@ -9,6 +9,13 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.25] - 2026-12-28
+
+### Fixed
+
+- GitHub Action `description` shortened to 84 characters (Marketplace
+  requires <125). Action 描述缩短到 84 字符（Marketplace 要求 <125）。
+
 ## [0.2.24] - 2026-12-28
 
 ### Fixed

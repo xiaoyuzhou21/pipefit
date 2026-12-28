@@ -1,9 +1,5 @@
 name: "pipefit — is your CLI agent-friendly?"
-description: >-
-  Probe a CLI for agent-friendliness (0-100, ruleset v2) and gate CI on
-  the score, or lint a Claude Code / Codex skill pack (skill-dir).
-  Downloads the prebuilt pipefit binary for the runner, verifies its
-  SHA-256, and writes a job summary.
+description: "Lint Claude Code / Codex skill packs and score CLI agent-friendliness (0-100) in CI."
 author: "xiaoyuzhou21"
 branding:
   icon: "check-circle"
@@ -73,7 +69,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.24" ;;
+            *) ver="v0.2.25" ;;
           esac
         fi
         ver="${ver#v}"
