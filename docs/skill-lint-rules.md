@@ -73,7 +73,7 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 | <a id="pf-skill-w016"></a>`PF-SKILL-W016` | W | `assets/` 之外的二进制文件，无法审查与扫描 / binary file outside `assets/` |
 | <a id="pf-skill-w017"></a>`PF-SKILL-W017` | W | 嵌套的 `SKILL.md`（子目录里还有入口文件）/ nested `SKILL.md` |
 | <a id="pf-skill-e018"></a>`PF-SKILL-E018` | E | 文本文件不是合法 UTF-8 / text file is not valid UTF-8 |
-| <a id="pf-skill-e070"></a>`PF-SKILL-E070` | E | 文件名非法：控制字符、反斜杠、Windows 保留名、大小写冲突、保留名 `MANIFEST.sha256` / illegal or case-colliding file name |
+| <a id="pf-skill-e070"></a>`PF-SKILL-E070` | E | 文件名非法：控制字符、反斜杠、Windows 非法字符（`<>"|?*`）、Windows 保留名、大小写冲突、保留名 `MANIFEST.sha256` / illegal or case-colliding file name |
 
 ### frontmatter 与正文 / Frontmatter & body
 

@@ -41,7 +41,7 @@ automation-facing surface visible, measurable, and easy to improve.
 
 Drag a CLI executable into the window (or type a command name like `git`) for a 0-100 agent-friendliness score with per-check fixes. Drop a skill folder to validate its SKILL.md package.
 
-**[⬇️ Download the desktop app (v0.2.30, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
+**[⬇️ Download the desktop app (v0.2.31, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.31)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
 
 ## Install (one line / let your AI do it / manual)
 
@@ -68,7 +68,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.30 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30),
+[v0.2.31 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.31),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -76,11 +76,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.30-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.30-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.30-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.30-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.30-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.31-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.31-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.31-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.31-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.31-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -236,7 +236,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.30
+- uses: xiaoyuzhou21/pipefit@v0.2.31
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -351,6 +351,10 @@ under each finding in human output; probe checks carry the same
 fields). Warnings pass by default; `--strict` makes them fail
 too (exit 1, JSON `ok:false` with `"strict":true`), and
 `pack --strict` refuses to pack a skill that still has warnings.
+File names with control characters or Windows-illegal characters
+(`<>"|?*`) are errors (`PF-SKILL-E070`) at validate, pack and
+verify alike — a newline in a name would corrupt the line-based
+manifest, and Windows-illegal names cannot be extracted there.
 `skill fix` repairs only SKILL.md frontmatter and never touches the
 body (byte-for-byte preserved): an over-long `description` is
 shortened at sentence boundaries keeping the trigger sentence (no

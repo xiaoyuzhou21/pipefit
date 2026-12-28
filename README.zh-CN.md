@@ -30,7 +30,7 @@ pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 把 CLI 程序文件拖进窗口（或输入命令名如 `git`），就能看到 0-100 分的 Agent 友好度体检报告：每项检查的中文说明、丢分原因和可直接抄的修法。拖 Skill 文件夹进来则校验 SKILL.md 包。
 
-**[⬇️ 下载桌面 App（v0.2.30，与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
+**[⬇️ 下载桌面 App（v0.2.31，与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.31)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
 
 ## 安装（一键 / 让 AI 装 / 手动）
 
@@ -56,18 +56,18 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 ## 快速开始
 
-从 [v0.2.30 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.30)
+从 [v0.2.31 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.31)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.30-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.30-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.30-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.30-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.30-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.31-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.31-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.31-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.31-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.31-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -215,7 +215,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.30
+- uses: xiaoyuzhou21/pipefit@v0.2.31
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -327,6 +327,9 @@ lint 规则是公开的版本化注册表——**skill-lint/1**，诊断编号
 警告默认放行；`--strict` 让警告也失败（退出码 1，JSON 里
 `ok:false` 且 `"strict":true`），`pack --strict` 则拒绝打包
 仍带警告的 skill。
+文件名含控制字符或 Windows 非法字符（`<>"|?*`）在 validate、
+pack、verify 三处都是错误（`PF-SKILL-E070`）——文件名里的换行
+会破坏逐行清单，Windows 非法名在那边根本解不开。
 `skill fix` 只修 SKILL.md 的 frontmatter、正文逐字节不动：
 超长 `description` 按句子边界截断并保留触发句（不编造文案），
 缺触发语时用 skill 自己的名字拼一句待你改写的触发句，

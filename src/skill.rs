@@ -118,7 +118,7 @@ fn advice_for(code: &str) -> (&'static str, &'static str, &'static str) {
         "PF-SKILL-W016" => a!("Move binary files under assets/ so reviewers know they cannot be scanned.", "把二进制文件移到 assets/，让审查者知道它无法被扫描。", "pf-skill-w016"),
         "PF-SKILL-W017" => a!("Remove the nested SKILL.md or split it into its own skill folder.", "删掉嵌套的 SKILL.md，或把它拆成独立的 skill 文件夹。", "pf-skill-w017"),
         "PF-SKILL-E018" => a!("Re-save the file as valid UTF-8.", "把文件重新保存为合法 UTF-8。", "pf-skill-e018"),
-        "PF-SKILL-E070" => a!("Rename the file: no control chars/backslashes, no Windows reserved names, no case collisions, no MANIFEST.sha256.", "改文件名：无控制字符/反斜杠、无 Windows 保留名、无大小写冲突、不用 MANIFEST.sha256。", "pf-skill-e070"),
+        "PF-SKILL-E070" => a!("Rename the file: no control chars/backslashes or Windows-illegal chars (<>\"|?*), no Windows reserved names, no case collisions, no MANIFEST.sha256.", "改文件名：无控制字符/反斜杠与 Windows 非法字符（<>\"|?*）、无 Windows 保留名、无大小写冲突、不用 MANIFEST.sha256。", "pf-skill-e070"),
         "PF-SKILL-E020" => a!("Start SKILL.md with a closed --- frontmatter block using the supported YAML subset (no tabs, anchors or aliases).", "SKILL.md 开头要有闭合的 --- frontmatter 块，只用支持的 YAML 子集（无 Tab、锚点、别名）。", "pf-skill-e020"),
         "PF-SKILL-W020" => a!("Trim frontmatter to 128 lines or fewer; detail belongs in the body or references/.", "把 frontmatter 压到 128 行以内；细节放正文或 references/。", "pf-skill-w020"),
         "PF-SKILL-E021" => a!("Keep each frontmatter key once; merge the duplicates.", "每个 frontmatter 键只留一份，合并重复项。", "pf-skill-e021"),

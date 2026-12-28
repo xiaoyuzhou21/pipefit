@@ -414,6 +414,29 @@ pub fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.contains('\\') {
         return Err(format!("backslash in entry path rejected: {}", name));
     }
+    // Control chars (newline above all) corrupt the line-based
+    // MANIFEST.sha256: a name containing '\n' packs fine but its own
+    // manifest line splits in two, so verify then rejects the pack
+    // pipefit itself produced. Reject at validate/pack/verify alike.
+    // The name is escaped so the error stays one printable line.
+    if name.chars().any(char::is_control) {
+        return Err(format!(
+            "control character in entry path rejected: {}",
+            name.escape_debug()
+        ));
+    }
+    // The rest of the Windows-illegal set ('\\' and ':' are handled
+    // separately): such names validate and pack on Unix but cannot
+    // be extracted on Windows at all.
+    if name
+        .chars()
+        .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return Err(format!(
+            "Windows-illegal character in entry path rejected: {}",
+            name
+        ));
+    }
     if name.len() >= 2 && name.as_bytes()[1] == b':' {
         return Err(format!("drive-letter entry path rejected: {}", name));
     }
@@ -490,6 +513,14 @@ pub fn localize_error(en: &str) -> String {
         (
             "Windows reserved device name rejected: ",
             "拒绝 Windows 保留设备名：",
+        ),
+        (
+            "control character in entry path rejected: ",
+            "拒绝条目路径中的控制字符：",
+        ),
+        (
+            "Windows-illegal character in entry path rejected: ",
+            "拒绝条目路径中的 Windows 非法字符：",
         ),
     ];
     const EXACT: &[(&str, &str)] = &[
@@ -828,5 +859,51 @@ mod tests {
                 bad
             );
         }
+    }
+
+    #[test]
+    fn rejects_control_and_windows_illegal_chars() {
+        // A newline in a file name used to validate and pack, then
+        // fail pipefit's own verify (the line-based manifest split
+        // the name in two). Windows-illegal chars packed on Unix
+        // but could not be extracted on Windows.
+        for bad in [
+            "references/line1\nline2.md",
+            "a\rb.md",
+            "a\tb.md",
+            "a\u{7f}b.md",
+            "references/what?.md",
+            "a<b>.md",
+            "a>b.md",
+            "say \"hi\".md",
+            "a|b.md",
+            "star*.md",
+            "dir/name?.txt",
+        ] {
+            assert!(
+                validate_entry_name(bad).is_err(),
+                "{:?} must be rejected",
+                bad
+            );
+        }
+        for ok in [
+            "references/notes.md",
+            "a+b (1).md",
+            "中文 说明.md",
+            "file-name_v2.final.md",
+        ] {
+            assert!(validate_entry_name(ok).is_ok(), "{} must be allowed", ok);
+        }
+        // Through the full reader too, not just the name validator.
+        let entries = vec![Entry {
+            name: "references/line1\nline2.md".into(),
+            data: b"x".to_vec(),
+        }];
+        assert!(read_zip(&write_zip(&entries)).is_err());
+        // Chinese rendering exists for both new errors.
+        assert!(localize_error(&validate_entry_name("a\nb").unwrap_err())
+            .starts_with("拒绝条目路径中的控制字符"));
+        assert!(localize_error(&validate_entry_name("a?b").unwrap_err())
+            .starts_with("拒绝条目路径中的 Windows 非法字符"));
     }
 }

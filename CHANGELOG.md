@@ -9,6 +9,23 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.31] - 2026-12-28
+
+### Fixed
+
+- Skill entry names with control characters or Windows-illegal
+  characters (`<>"|?*`) are now rejected (`PF-SKILL-E070`) at
+  validate, pack and verify. Before, a file name containing a
+  newline validated and packed fine, then failed pipefit's own
+  `skill verify` because the line-based `MANIFEST.sha256` split
+  the name in two; Windows-illegal names packed on Unix but could
+  not be extracted on Windows. 文件名含控制字符或 Windows
+  非法字符（`<>"|?*`）现在在 validate、pack、verify 三处
+  一律拒绝（`PF-SKILL-E070`）。此前含换行的文件名能通过校验
+  并打包成功，却过不了 pipefit 自家的 `skill verify`（逐行
+  清单把文件名劈成两行）；Windows 非法名在 Unix 上能打包、
+  到 Windows 上根本解不开。
+
 ## [0.2.30] - 2026-12-28
 
 ### Fixed
