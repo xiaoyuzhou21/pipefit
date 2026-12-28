@@ -41,7 +41,7 @@ automation-facing surface visible, measurable, and easy to improve.
 
 Drag a CLI executable into the window (or type a command name like `git`) for a 0-100 agent-friendliness score with per-check fixes. Drop a skill folder to validate its SKILL.md package.
 
-**[⬇️ Download the desktop app (v0.2.27, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.27)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
+**[⬇️ Download the desktop app (v0.2.28, same page as the CLI)](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28)**: macOS `.dmg` / Windows `setup.exe` / Linux `.deb` (plus a portable AppImage) — double-click to install, no tar.gz unpacking. Unsigned build (no certificate bought): macOS right-click → Open on first launch; Windows SmartScreen → More info → Run anyway. Intel Mac not covered yet. See [app/README.md](app/README.md) (Chinese).
 
 ## Install (one line / let your AI do it / manual)
 
@@ -68,7 +68,7 @@ With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.27 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.27),
+[v0.2.28 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -76,11 +76,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.27-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.27-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.27-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.27-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.27-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.28-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.28-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.28-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.28-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.28-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -236,7 +236,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.27
+- uses: xiaoyuzhou21/pipefit@v0.2.28
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -338,9 +338,22 @@ The lint rules are a public, versioned registry —
 **skill-lint/1** with stable `PF-SKILL-*` codes (never reused or
 redefined): [docs/skill-lint-rules.md](docs/skill-lint-rules.md).
 `validate` is read-only and safe to run in CI on every skill change.
-Warnings pass by default; `--strict` makes them fail too (exit 1,
-JSON `ok:false` with `"strict":true`), and `pack --strict` refuses
-to pack a skill that still has warnings.
+Diagnostics come in three severities — `error`, `warning`, `info`
+(placeholder hints such as TODO left in the body; info never
+fails) — and every diagnostic carries a fix suggestion plus a
+docs link to its rule (`fix`/`fix_zh`/`docs` in JSON, printed
+under each finding in human output; probe checks carry the same
+fields). Warnings pass by default; `--strict` makes them fail
+too (exit 1, JSON `ok:false` with `"strict":true`), and
+`pack --strict` refuses to pack a skill that still has warnings.
+
+Exit codes are uniform across commands: `0` pass/gate met
+(warnings/info may exist), `1` findings or gate failure,
+`2` usage error (or a probe target that could not be started),
+`3` internal/IO failure — pipefit itself could not complete
+(unwritable output, unreadable `--file`/baseline/verify pack,
+broken MCP stdout, caught internal error), which is not a
+verdict on the target and should alert separately in CI.
 `verify` re-checks CRCs and manifest hashes, rejects path-traversal
 entries, and fails loudly on any hash mismatch, missing file, or extra
 file not listed in the manifest.

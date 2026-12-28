@@ -24,7 +24,9 @@
 //! - dangerous instructions and embedded-secret shapes (heuristic).
 //!
 //! Hard spec limits are errors (exit 1, pack refuses); quality and
-//! portability issues are warnings (exit 0). `pack` produces a
+//! portability issues are warnings (exit 0, `--strict` fails);
+//! placeholder hints are info (never fail). Every finding carries
+//! a per-code fix suggestion and a docs link (`advice_for`). `pack` produces a
 //! byte-for-byte reproducible ZIP (stored method, sorted entries, fixed
 //! timestamps) with an embedded SHA-256 manifest; `verify` re-checks CRCs,
 //! manifest hashes, and rejects path-traversal entries.
@@ -49,10 +51,24 @@ const MAX_LISTING_CHARS: usize = 1536;
 const MAX_SKILL_LINES: usize = 500;
 const MAX_SKILL_EST_TOKENS: usize = 5000;
 
+/// Diagnostic severity, three levels: `error` fails validation
+/// (exit 1, pack refuses), `warning` passes unless `--strict`,
+/// `info` is advisory only and never affects the exit code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Severity {
     Error,
     Warning,
+    Info,
+}
+
+impl Severity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +80,75 @@ pub struct Finding {
     pub file: String,
     pub message: String,
     pub message_zh: String,
+    /// How to fix it (per-code advice, both languages). Every
+    /// diagnostic carries one; see `advice_for`.
+    pub fix: &'static str,
+    pub fix_zh: &'static str,
+    /// Documentation link for this code (rule registry anchor).
+    pub docs: &'static str,
+}
+
+/// Per-code fix advice + docs link. One entry per shipped
+/// `PF-SKILL-*` code; a unit test asserts every code the validator
+/// can emit has specific (non-fallback) advice here.
+fn advice_for(code: &str) -> (&'static str, &'static str, &'static str) {
+    macro_rules! a {
+        ($en:expr, $zh:expr, $anchor:expr) => {
+            (
+                $en,
+                $zh,
+                concat!(
+                    "https://github.com/xiaoyuzhou21/pipefit/blob/main/docs/skill-lint-rules.md#",
+                    $anchor
+                ),
+            )
+        };
+    }
+    match code {
+        "PF-SKILL-E001" => a!("Point validate/pack at an existing, readable skill folder.", "把 validate/pack 指向一个存在且可读的 skill 文件夹。", "pf-skill-e001"),
+        "PF-SKILL-E002" => a!("Add SKILL.md at the folder root, spelled exactly that way (case-sensitive).", "在文件夹根目录放一个恰好名为 SKILL.md 的文件（大小写敏感）。", "pf-skill-e002"),
+        "PF-SKILL-W010" => a!("Move it under scripts/, references/, assets/, agents/, templates/ or examples/, or remove it.", "把它移到 scripts/、references/、assets/、agents/、templates/ 或 examples/ 下，或删掉。", "pf-skill-w010"),
+        "PF-SKILL-E011" => a!("Remove the secret/VCS/build entry from the skill folder; never ship it.", "把秘密/版本控制/构建产物条目移出 skill 文件夹，绝不能随包分发。", "pf-skill-e011"),
+        "PF-SKILL-W011" => a!("Delete the hidden/backup file, or keep it only if shipping it is intentional.", "删掉隐藏/备份文件；只有确属有意分发时才保留。", "pf-skill-w011"),
+        "PF-SKILL-E012" => a!("Put a real file in the directory or remove the directory; packs store no directory entries.", "往目录里放真实文件或删掉该目录；打包不存目录条目，空目录会消失。", "pf-skill-e012"),
+        "PF-SKILL-E013" => a!("Replace the symlink with a real copy of the file inside the skill folder.", "把符号链接换成 skill 文件夹内的真实文件副本。", "pf-skill-e013"),
+        "PF-SKILL-E014" => a!("Trim the skill under 1000 files / 50 MiB total / 10 MiB per file.", "把 skill 压到 1000 个文件、总计 50 MiB、单文件 10 MiB 以内。", "pf-skill-e014"),
+        "PF-SKILL-W014" => a!("Shrink the file under 1 MiB so it can be content-scanned, or move it to assets/.", "把文件压到 1 MiB 以内以便内容扫描，或移到 assets/。", "pf-skill-w014"),
+        "PF-SKILL-W015" => a!("Convert SKILL.md line endings to LF so hashes match across platforms.", "把 SKILL.md 换行改成 LF，让各平台哈希一致。", "pf-skill-w015"),
+        "PF-SKILL-W016" => a!("Move binary files under assets/ so reviewers know they cannot be scanned.", "把二进制文件移到 assets/，让审查者知道它无法被扫描。", "pf-skill-w016"),
+        "PF-SKILL-W017" => a!("Remove the nested SKILL.md or split it into its own skill folder.", "删掉嵌套的 SKILL.md，或把它拆成独立的 skill 文件夹。", "pf-skill-w017"),
+        "PF-SKILL-E018" => a!("Re-save the file as valid UTF-8.", "把文件重新保存为合法 UTF-8。", "pf-skill-e018"),
+        "PF-SKILL-E070" => a!("Rename the file: no control chars/backslashes, no Windows reserved names, no case collisions, no MANIFEST.sha256.", "改文件名：无控制字符/反斜杠、无 Windows 保留名、无大小写冲突、不用 MANIFEST.sha256。", "pf-skill-e070"),
+        "PF-SKILL-E020" => a!("Start SKILL.md with a closed --- frontmatter block using the supported YAML subset (no tabs, anchors or aliases).", "SKILL.md 开头要有闭合的 --- frontmatter 块，只用支持的 YAML 子集（无 Tab、锚点、别名）。", "pf-skill-e020"),
+        "PF-SKILL-W020" => a!("Trim frontmatter to 128 lines or fewer; detail belongs in the body or references/.", "把 frontmatter 压到 128 行以内；细节放正文或 references/。", "pf-skill-w020"),
+        "PF-SKILL-E021" => a!("Keep each frontmatter key once; merge the duplicates.", "每个 frontmatter 键只留一份，合并重复项。", "pf-skill-e021"),
+        "PF-SKILL-W022" => a!("Fix the field name spelling or remove the unknown field.", "改对字段名拼写，或删掉未知字段。", "pf-skill-w022"),
+        "PF-SKILL-E023" => a!("Set name to 1-64 chars of lowercase kebab-case, no leading/trailing/double hyphens.", "把 name 设为 1–64 字符小写 kebab-case，无首尾/连续连字符。", "pf-skill-e023"),
+        "PF-SKILL-W023" => a!("Rename the skill without the reserved vendor word (claude/anthropic).", "给 skill 改名，去掉保留厂商词（claude/anthropic）。", "pf-skill-w023"),
+        "PF-SKILL-W024" => a!("Make name match the folder name exactly.", "让 name 与文件夹名完全一致。", "pf-skill-w024"),
+        "PF-SKILL-E025" => a!("Give description 1-1024 chars, different from name, saying what it does and when to use it.", "给 description 1–1024 字符、与 name 不同，说清做什么、何时用。", "pf-skill-e025"),
+        "PF-SKILL-W025" => a!("Lengthen description and add a trigger phrase like 'Use when ...'.", "加长 description 并加触发语，如「当……时使用 / Use when ...」。", "pf-skill-w025"),
+        "PF-SKILL-E026" => a!("Write the instruction body after the frontmatter.", "在 frontmatter 后写指令正文。", "pf-skill-e026"),
+        "PF-SKILL-W027" => a!("Expand the body to at least 3 lines: when to use it, the steps, the boundaries.", "把正文扩到至少 3 行：何时用、步骤、边界。", "pf-skill-w027"),
+        "PF-SKILL-W028" => a!("Keep SKILL.md under 500 lines / ~5000 tokens; move detail into references/ and link it.", "把 SKILL.md 控制在 500 行 / 约 5000 token 内；细节移到 references/ 并链接。", "pf-skill-w028"),
+        "PF-SKILL-E029" => a!("Keep compatibility non-empty and at most 500 chars, or drop the field.", "compatibility 保持非空且不超过 500 字符，或删掉该字段。", "pf-skill-e029"),
+        "PF-SKILL-W029" => a!("Fix the optional field format named in the message, or remove the field.", "按消息指出的可选字段改对格式，或删掉该字段。", "pf-skill-w029"),
+        "PF-SKILL-W034" => a!("Add display_name and short_description to agents/openai.yaml.", "给 agents/openai.yaml 补上 display_name 与 short_description。", "pf-skill-w034"),
+        "PF-SKILL-W035" => a!("Trim description + when_to_use to 1536 chars total so hosts do not truncate the listing.", "把 description + when_to_use 总长压到 1536 字符内，避免宿主截断清单。", "pf-skill-w035"),
+        "PF-SKILL-E030" => a!("Create the referenced file at that exact case-sensitive path, or fix the reference.", "按大小写敏感的准确路径补上被引用文件，或改对引用。", "pf-skill-e030"),
+        "PF-SKILL-E031" => a!("Keep references inside the skill folder; copy the target in instead of pointing out.", "引用只能指向 skill 文件夹内；把目标复制进来而不是指向外面。", "pf-skill-e031"),
+        "PF-SKILL-W032" => a!("Point the reference at a file inside the directory, not the directory itself.", "让引用指向目录里的文件，而不是目录本身。", "pf-skill-w032"),
+        "PF-SKILL-W033" => a!("Link the orphan from SKILL.md or another reference, or delete it.", "从 SKILL.md 或其它引用文件链接这个孤儿文件，或删掉它。", "pf-skill-w033"),
+        "PF-SKILL-E040" => a!("Remove or rewrite the dangerous instruction; describe it instead of instructing it.", "删除或改写危险指令；用描述性文字代替指令式写法。", "pf-skill-e040"),
+        "PF-SKILL-W041" => a!("Review the high-risk pattern; remove it or justify it in the skill text.", "审查这个高风险形态；删掉它，或在 skill 文本里说明理由。", "pf-skill-w041"),
+        "PF-SKILL-I042" => a!("Replace placeholder text (TODO/TBD/lorem ipsum) with real instructions before shipping.", "分发前把占位文字（TODO/TBD/lorem ipsum）换成真实指令。", "pf-skill-i042"),
+        "PF-SKILL-E043" => a!("Remove the embedded secret and rotate it; reference secrets by name, never by value.", "删掉内嵌秘密并轮换它；秘密只按名字引用，绝不写值。", "pf-skill-e043"),
+        _ => (
+            "See the rule registry entry for this code.",
+            "见规则注册表中该编号的条目。",
+            "https://github.com/xiaoyuzhou21/pipefit/blob/main/docs/skill-lint-rules.md",
+        ),
+    }
 }
 
 fn finding(
@@ -73,12 +158,16 @@ fn finding(
     message: impl Into<String>,
     message_zh: impl Into<String>,
 ) -> Finding {
+    let (fix, fix_zh, docs) = advice_for(code);
     Finding {
         severity,
         code,
         file: file.into(),
         message: message.into(),
         message_zh: message_zh.into(),
+        fix,
+        fix_zh,
+        docs,
     }
 }
 
@@ -89,6 +178,15 @@ fn efind(
     message_zh: impl Into<String>,
 ) -> Finding {
     finding(Severity::Error, code, file, message, message_zh)
+}
+
+fn ifind(
+    code: &'static str,
+    file: impl Into<String>,
+    message: impl Into<String>,
+    message_zh: impl Into<String>,
+) -> Finding {
+    finding(Severity::Info, code, file, message, message_zh)
 }
 
 fn wfind(
@@ -168,6 +266,12 @@ impl Validation {
         self.findings
             .iter()
             .filter(|f| f.severity == Severity::Error)
+            .count()
+    }
+    pub fn infos(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == Severity::Info)
             .count()
     }
     pub fn warnings(&self) -> usize {
@@ -1714,6 +1818,26 @@ pub fn validate_skill(root: &Path) -> Validation {
                     ),
                 ));
             }
+            // Info only (I042, quality hint): placeholder text left
+            // in the body. Advisory — never fails, even --strict.
+            let lower = fm.body.to_lowercase();
+            for marker in ["todo", "tbd", "lorem ipsum", "your-skill-name"] {
+                if lower.contains(marker) {
+                    findings.push(ifind(
+                        "PF-SKILL-I042",
+                        "SKILL.md",
+                        format!(
+                            "placeholder text `{}` left in the body; replace it with real instructions before shipping",
+                            marker
+                        ),
+                        format!(
+                            "正文里还留着占位文字 `{}`；分发前换成真实指令",
+                            marker
+                        ),
+                    ));
+                    break;
+                }
+            }
         }
     }
 
@@ -2522,6 +2646,78 @@ mod tests {
                 v.findings
             );
         }
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn every_code_has_specific_fix_advice_and_docs() {
+        // All shipped PF-SKILL codes (docs/skill-lint-rules.md
+        // registry). Each must resolve to specific advice, not
+        // the fallback, with a per-code docs anchor.
+        let all = [
+            "PF-SKILL-E001",
+            "PF-SKILL-E002",
+            "PF-SKILL-W010",
+            "PF-SKILL-E011",
+            "PF-SKILL-W011",
+            "PF-SKILL-E012",
+            "PF-SKILL-E013",
+            "PF-SKILL-E014",
+            "PF-SKILL-W014",
+            "PF-SKILL-W015",
+            "PF-SKILL-W016",
+            "PF-SKILL-W017",
+            "PF-SKILL-E018",
+            "PF-SKILL-E070",
+            "PF-SKILL-E020",
+            "PF-SKILL-W020",
+            "PF-SKILL-E021",
+            "PF-SKILL-W022",
+            "PF-SKILL-E023",
+            "PF-SKILL-W023",
+            "PF-SKILL-W024",
+            "PF-SKILL-E025",
+            "PF-SKILL-W025",
+            "PF-SKILL-E026",
+            "PF-SKILL-W027",
+            "PF-SKILL-W028",
+            "PF-SKILL-E029",
+            "PF-SKILL-W029",
+            "PF-SKILL-W034",
+            "PF-SKILL-W035",
+            "PF-SKILL-E030",
+            "PF-SKILL-E031",
+            "PF-SKILL-W032",
+            "PF-SKILL-W033",
+            "PF-SKILL-E040",
+            "PF-SKILL-W041",
+            "PF-SKILL-I042",
+            "PF-SKILL-E043",
+        ];
+        for code in all {
+            let (fix, fix_zh, docs) = advice_for(code);
+            assert!(!fix.is_empty() && !fix_zh.is_empty(), "{code} advice");
+            assert!(
+                docs.ends_with(&format!("#{}", code.to_lowercase())),
+                "{code} docs anchor: {docs}"
+            );
+        }
+    }
+
+    #[test]
+    fn placeholder_body_is_info_and_never_fails() {
+        let body = "# Demo\n\nTODO: write the real steps.\nMore lines.\nEven more.\n";
+        let dir = skill_with("placeholder", GOOD_FM, body);
+        let v = validate_skill(&dir);
+        assert!(v.ok(), "info must not fail: {:?}", v.findings);
+        assert_eq!(v.errors(), 0);
+        assert_eq!(v.warnings(), 0);
+        assert_eq!(v.infos(), 1);
+        let f = &v.findings[0];
+        assert_eq!(f.code, "PF-SKILL-I042");
+        assert_eq!(f.severity, Severity::Info);
+        assert_eq!(f.severity.as_str(), "info");
+        assert!(!f.fix.is_empty() && f.docs.contains("pf-skill-i042"));
         let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 }

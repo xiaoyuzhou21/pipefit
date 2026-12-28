@@ -485,13 +485,14 @@ verify 面向「拿到别人给的包」场景，输入完全不可信。
 每条诊断的结构（text 与 json 共用同一数据模型）：
 
 ```text
-{ code, severity: error|warning|info, path, line?, message, hint? }
+{ code, severity: error|warning|info, file, message, message_zh, fix, fix_zh, docs }
 ```
 
 - `path` 为相对 Skill 根的路径（归档场景为条目名）；
   无文件归属的诊断（如归档整体结构）`path` 为 `-`。
-- `message` 说清「什么错了」，`hint` 说清「怎么改」
-  （能给就给，如 E030 给出最接近的实际文件名建议）。
+- `message` 说清「什么错了」，`fix`/`fix_zh` 说清「怎么改」，
+  `docs` 直达规则注册表对应编号锚点（v0.2.28 起每条诊断必带；
+  I042 占位文字提示同版落地）。
 - text 格式一行一条：`error[PF-SKILL-E030] SKILL.md:12: 引用文件不存在: references/missing.md`；
   末尾汇总行：`结果: 3 个错误, 1 个警告, 0 个提示`。
 - json 格式：`{ "ok": bool, "diagnostics": [ ... ], "summary": {...} }`，
@@ -504,7 +505,7 @@ verify 面向「拿到别人给的包」场景，输入完全不可信。
 | 0 | 成功：无错误级诊断（警告/提示可存在；`--strict` 下警告已升级，故 0 即全净或仅提示） |
 | 1 | 校验失败：存在错误级诊断（validate/pack 拒绝/verify 内容或完整性失败） |
 | 2 | 用法错误：参数缺失/未知子命令/未知选项（打印用法到 stderr） |
-| 3 | IO/环境错误：路径不存在、不可读、产物已存在且未 `--force`、磁盘写失败 |
+| 3 | 内部/IO 失败：pipefit 自身没能完成（输出写失败、`--file`/基线/verify 包读失败、pack 时 IO 失败、MCP stdout 断裂、意外内部错误被捕获）；skill 目录不存在是诊断 E001（退出 1），不是 3 |
 
 区分 1 与 3 的理由：CI 中「Skill 写错了」与「流水线环境坏了」
 需要不同的告警路由；把两者混成一个非零码是常见但糟糕的做法。

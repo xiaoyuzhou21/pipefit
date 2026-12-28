@@ -257,6 +257,8 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
                         ("score", Json::Num(c.score as f64)),
                         ("max", Json::Num(c.max as f64)),
                         ("status", Json::Str(c.status.as_str().into())),
+                        ("severity", Json::Str(c.status.severity().into())),
+                        ("docs", Json::Str(crate::probe::check_docs(c.id).into())),
                         ("name", Json::Str(c.name.into())),
                         ("name_zh", Json::Str(c.name_zh.into())),
                         ("detail", Json::Str(sanitize(&c.detail))),
@@ -288,20 +290,14 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
                 .iter()
                 .map(|f| {
                     Json::obj(vec![
-                        (
-                            "severity",
-                            Json::Str(
-                                match f.severity {
-                                    crate::skill::Severity::Error => "error",
-                                    crate::skill::Severity::Warning => "warning",
-                                }
-                                .into(),
-                            ),
-                        ),
+                        ("severity", Json::Str(f.severity.as_str().into())),
                         ("code", Json::Str(f.code.into())),
                         ("file", Json::Str(f.file.clone())),
                         ("message", Json::Str(f.message.clone())),
                         ("message_zh", Json::Str(f.message_zh.clone())),
+                        ("fix", Json::Str(f.fix.into())),
+                        ("fix_zh", Json::Str(f.fix_zh.into())),
+                        ("docs", Json::Str(f.docs.into())),
                     ])
                 })
                 .collect();
@@ -310,6 +306,7 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
                 ("ok", Json::Bool(v.ok())),
                 ("errors", Json::Num(v.errors() as f64)),
                 ("warnings", Json::Num(v.warnings() as f64)),
+                ("infos", Json::Num(v.infos() as f64)),
                 ("files", Json::Num(v.files.len() as f64)),
                 ("findings", Json::Arr(findings)),
             ]);
@@ -343,10 +340,11 @@ pub fn handle_message(msg: &Json) -> Option<Json> {
 pub fn handle_message_lang(msg: &Json, lang: Lang) -> Option<Json> {
     let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
     let id = msg.get("id").cloned();
-    if method.starts_with("notifications/") || id.is_none() {
+    if method.starts_with("notifications/") {
         return None;
     }
-    let id = id.unwrap();
+    // No id = notification: nothing to answer.
+    let id = id?;
     let params = msg.get("params").cloned().unwrap_or(Json::Null);
     // Modern-era requests carry protocol version in params._meta.
     let modern_version = params
@@ -484,7 +482,9 @@ pub fn serve(lang: Lang) -> i32 {
         };
         if let Some(response) = response {
             if writeln!(stdout, "{}", response.to_string_compact()).is_err() {
-                return 1;
+                // Broken stdout is an internal/IO failure (exit 3),
+                // not a verdict on the request.
+                return 3;
             }
             let _ = stdout.flush();
         }

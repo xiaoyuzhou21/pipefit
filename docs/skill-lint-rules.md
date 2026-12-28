@@ -14,7 +14,7 @@
 `pipefit skill validate` 对 Claude Code / Codex 共用的 Agent Skills
 格式（`SKILL.md` + 附带文件）做只读 lint：不执行 skill 内的任何
 脚本或指令。硬性规范上限是**错误**（退出码 1，`pack` 拒绝打包）；
-质量与可移植性问题是**警告**（退出码 0，`--strict` 时也失败）。
+质量与可移植性问题是**警告**（退出码 0，`--strict` 时也失败）；占位文字等质量提示是 **info**（永不失败）。每条诊断都带修复建议与文档链接。
 
 `pipefit skill validate` is a read-only lint for the Agent Skills
 format shared by Claude Code and Codex (`SKILL.md` plus supporting
@@ -52,7 +52,7 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 
 ## 规则注册表 / Rule registry
 
-级别：`E` = 错误 error，`W` = 警告 warning。编号按组分配：
+级别：`E` = 错误 error，`W` = 警告 warning，`I` = 提示 info（仅建议，永不影响退出码，`--strict` 也不升级）。编号按组分配：
 00x 入口、01x 结构、02x frontmatter 与正文、03x 引用与清单面、
 04x 安全扫描、07x 文件名。
 
@@ -60,41 +60,41 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| `PF-SKILL-E001` | E | 技能目录不存在或不可读 / skill dir missing or unreadable |
-| `PF-SKILL-E002` | E | 根目录缺少恰好名为 `SKILL.md` 的入口（大小写敏感）/ no exact-case `SKILL.md` at root |
-| `PF-SKILL-W010` | W | 顶层出现非常规条目（常规：`scripts/` `references/` `assets/` `agents/` `templates/` `examples/` 及 LICENSE/README 等）/ unconventional top-level entry |
-| `PF-SKILL-E011` | E | 含秘密、版本控制或构建产物条目（`.env`、`.ssh`、`.git`、`target/` 等）不得进包 / secret-bearing, VCS or build-output entry must not ship |
-| `PF-SKILL-W011` | W | 隐藏条目或编辑器备份文件（`*~`、`*.swp`）会进包，请确认有意 / hidden or editor-backup entry will ship |
-| `PF-SKILL-E012` | E | 空目录（打包不存目录条目，会静默消失）/ empty directory would vanish from the pack |
-| `PF-SKILL-E013` | E | 符号链接不允许（可能逃逸出技能文件夹）/ symlink not allowed |
-| `PF-SKILL-E014` | E | 超限：文件数 > 1000、总大小 > 50 MiB 或单文件 > 10 MiB / file-count or size limits exceeded |
-| `PF-SKILL-W014` | W | 单文件 > 1 MiB，未做内容扫描 / file too large to content-scan |
-| `PF-SKILL-W015` | W | `SKILL.md` 使用 CRLF（打包字节保真，哈希与 LF 副本不同）/ CRLF line endings |
-| `PF-SKILL-W016` | W | `assets/` 之外的二进制文件，无法审查与扫描 / binary file outside `assets/` |
-| `PF-SKILL-W017` | W | 嵌套的 `SKILL.md`（子目录里还有入口文件）/ nested `SKILL.md` |
-| `PF-SKILL-E018` | E | 文本文件不是合法 UTF-8 / text file is not valid UTF-8 |
-| `PF-SKILL-E070` | E | 文件名非法：控制字符、反斜杠、Windows 保留名、大小写冲突、保留名 `MANIFEST.sha256` / illegal or case-colliding file name |
+| <a id="pf-skill-e001"></a>`PF-SKILL-E001` | E | 技能目录不存在或不可读 / skill dir missing or unreadable |
+| <a id="pf-skill-e002"></a>`PF-SKILL-E002` | E | 根目录缺少恰好名为 `SKILL.md` 的入口（大小写敏感）/ no exact-case `SKILL.md` at root |
+| <a id="pf-skill-w010"></a>`PF-SKILL-W010` | W | 顶层出现非常规条目（常规：`scripts/` `references/` `assets/` `agents/` `templates/` `examples/` 及 LICENSE/README 等）/ unconventional top-level entry |
+| <a id="pf-skill-e011"></a>`PF-SKILL-E011` | E | 含秘密、版本控制或构建产物条目（`.env`、`.ssh`、`.git`、`target/` 等）不得进包 / secret-bearing, VCS or build-output entry must not ship |
+| <a id="pf-skill-w011"></a>`PF-SKILL-W011` | W | 隐藏条目或编辑器备份文件（`*~`、`*.swp`）会进包，请确认有意 / hidden or editor-backup entry will ship |
+| <a id="pf-skill-e012"></a>`PF-SKILL-E012` | E | 空目录（打包不存目录条目，会静默消失）/ empty directory would vanish from the pack |
+| <a id="pf-skill-e013"></a>`PF-SKILL-E013` | E | 符号链接不允许（可能逃逸出技能文件夹）/ symlink not allowed |
+| <a id="pf-skill-e014"></a>`PF-SKILL-E014` | E | 超限：文件数 > 1000、总大小 > 50 MiB 或单文件 > 10 MiB / file-count or size limits exceeded |
+| <a id="pf-skill-w014"></a>`PF-SKILL-W014` | W | 单文件 > 1 MiB，未做内容扫描 / file too large to content-scan |
+| <a id="pf-skill-w015"></a>`PF-SKILL-W015` | W | `SKILL.md` 使用 CRLF（打包字节保真，哈希与 LF 副本不同）/ CRLF line endings |
+| <a id="pf-skill-w016"></a>`PF-SKILL-W016` | W | `assets/` 之外的二进制文件，无法审查与扫描 / binary file outside `assets/` |
+| <a id="pf-skill-w017"></a>`PF-SKILL-W017` | W | 嵌套的 `SKILL.md`（子目录里还有入口文件）/ nested `SKILL.md` |
+| <a id="pf-skill-e018"></a>`PF-SKILL-E018` | E | 文本文件不是合法 UTF-8 / text file is not valid UTF-8 |
+| <a id="pf-skill-e070"></a>`PF-SKILL-E070` | E | 文件名非法：控制字符、反斜杠、Windows 保留名、大小写冲突、保留名 `MANIFEST.sha256` / illegal or case-colliding file name |
 
 ### frontmatter 与正文 / Frontmatter & body
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| `PF-SKILL-E020` | E | frontmatter 缺失/未闭合/语法超出支持子集（含 Tab 缩进、锚点别名、非 UTF-8）/ missing, unterminated or unsupported frontmatter |
-| `PF-SKILL-W020` | W | frontmatter 超过 128 行（元数据会对每个已装 skill 加载）/ frontmatter over 128 lines |
-| `PF-SKILL-E021` | E | frontmatter 重复键 / duplicate frontmatter key |
-| `PF-SKILL-W022` | W | 未知字段（已知字段集见下；拼写错误如 `descripton:` 不会静默通过）/ unknown field |
-| `PF-SKILL-E023` | E | `name` 缺失或非法：1–64 字符、小写 kebab-case、无首尾/连续连字符 / missing or invalid `name` |
-| `PF-SKILL-W023` | W | `name` 含 `claude` / `anthropic`（宿主可能拒绝）/ reserved vendor word in `name` |
-| `PF-SKILL-W024` | W | `name` 与文件夹名不一致（有些宿主拒绝加载）/ `name` differs from folder name |
-| `PF-SKILL-E025` | E | `description` 缺失、为空、超过 1024 字符或与 `name` 相同 / missing, empty, over-long or name-identical `description` |
-| `PF-SKILL-W025` | W | `description` 触发质量不足：太短、只说做什么没说何时用（无触发语且无 `when_to_use`）、含尖括号 / weak trigger description |
-| `PF-SKILL-E026` | E | 正文为空 / empty body |
-| `PF-SKILL-W027` | W | 正文不足 3 行 / body under 3 lines |
-| `PF-SKILL-W028` | W | 上下文预算：`SKILL.md` 超过 500 行或约 5000 估算 token，细节应移入 `references/` / context budget exceeded |
-| `PF-SKILL-E029` | E | `compatibility` 为空或超过 500 字符 / invalid `compatibility` |
-| `PF-SKILL-W029` | W | 可选字段格式问题（`version`、`tags`、布尔字段、`allowed-tools` 裸工具名、`metadata` 为空等）/ optional-field format issue |
-| `PF-SKILL-W034` | W | Codex `agents/openai.yaml` 缺 `display_name` / `short_description` / incomplete Codex UI metadata |
-| `PF-SKILL-W035` | W | `description` + `when_to_use` 超过 1536 字符清单上限（宿主会截断）/ listing text over 1536 chars |
+| <a id="pf-skill-e020"></a>`PF-SKILL-E020` | E | frontmatter 缺失/未闭合/语法超出支持子集（含 Tab 缩进、锚点别名、非 UTF-8）/ missing, unterminated or unsupported frontmatter |
+| <a id="pf-skill-w020"></a>`PF-SKILL-W020` | W | frontmatter 超过 128 行（元数据会对每个已装 skill 加载）/ frontmatter over 128 lines |
+| <a id="pf-skill-e021"></a>`PF-SKILL-E021` | E | frontmatter 重复键 / duplicate frontmatter key |
+| <a id="pf-skill-w022"></a>`PF-SKILL-W022` | W | 未知字段（已知字段集见下；拼写错误如 `descripton:` 不会静默通过）/ unknown field |
+| <a id="pf-skill-e023"></a>`PF-SKILL-E023` | E | `name` 缺失或非法：1–64 字符、小写 kebab-case、无首尾/连续连字符 / missing or invalid `name` |
+| <a id="pf-skill-w023"></a>`PF-SKILL-W023` | W | `name` 含 `claude` / `anthropic`（宿主可能拒绝）/ reserved vendor word in `name` |
+| <a id="pf-skill-w024"></a>`PF-SKILL-W024` | W | `name` 与文件夹名不一致（有些宿主拒绝加载）/ `name` differs from folder name |
+| <a id="pf-skill-e025"></a>`PF-SKILL-E025` | E | `description` 缺失、为空、超过 1024 字符或与 `name` 相同 / missing, empty, over-long or name-identical `description` |
+| <a id="pf-skill-w025"></a>`PF-SKILL-W025` | W | `description` 触发质量不足：太短、只说做什么没说何时用（无触发语且无 `when_to_use`）、含尖括号 / weak trigger description |
+| <a id="pf-skill-e026"></a>`PF-SKILL-E026` | E | 正文为空 / empty body |
+| <a id="pf-skill-w027"></a>`PF-SKILL-W027` | W | 正文不足 3 行 / body under 3 lines |
+| <a id="pf-skill-w028"></a>`PF-SKILL-W028` | W | 上下文预算：`SKILL.md` 超过 500 行或约 5000 估算 token，细节应移入 `references/` / context budget exceeded |
+| <a id="pf-skill-e029"></a>`PF-SKILL-E029` | E | `compatibility` 为空或超过 500 字符 / invalid `compatibility` |
+| <a id="pf-skill-w029"></a>`PF-SKILL-W029` | W | 可选字段格式问题（`version`、`tags`、布尔字段、`allowed-tools` 裸工具名、`metadata` 为空等）/ optional-field format issue |
+| <a id="pf-skill-w034"></a>`PF-SKILL-W034` | W | Codex `agents/openai.yaml` 缺 `display_name` / `short_description` / incomplete Codex UI metadata |
+| <a id="pf-skill-w035"></a>`PF-SKILL-W035` | W | `description` + `when_to_use` 超过 1536 字符清单上限（宿主会截断）/ listing text over 1536 chars |
 
 已知字段（W022 的白名单）：Agent Skills 规范的 `name`、
 `description`、`license`、`compatibility`、`metadata`、
@@ -110,18 +110,19 @@ Claude Code fields, and common ecosystem fields listed above.
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| `PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感）/ referenced file does not exist |
-| `PF-SKILL-E031` | E | 引用路径逃出技能根目录 / reference escapes the skill root |
-| `PF-SKILL-W032` | W | 引用指向目录而非文件 / reference points at a directory |
-| `PF-SKILL-W033` | W | `references/` 下的孤儿文件（未被任何文件引用）/ orphan file under `references/` |
+| <a id="pf-skill-e030"></a>`PF-SKILL-E030` | E | 引用的文件不存在（Markdown 链接、行内代码路径、文件型 `license`；大小写敏感）/ referenced file does not exist |
+| <a id="pf-skill-e031"></a>`PF-SKILL-E031` | E | 引用路径逃出技能根目录 / reference escapes the skill root |
+| <a id="pf-skill-w032"></a>`PF-SKILL-W032` | W | 引用指向目录而非文件 / reference points at a directory |
+| <a id="pf-skill-w033"></a>`PF-SKILL-W033` | W | `references/` 下的孤儿文件（未被任何文件引用）/ orphan file under `references/` |
 
 ### 安全扫描（启发式）/ Safety scan (heuristic)
 
 | 编号 Code | 级别 | 规则 Rule |
 |---|---|---|
-| `PF-SKILL-E040` | E | 危险指令形态：下载即执行、递归删根/家目录、反向 shell、提示注入措辞、索取凭据等 / dangerous instruction pattern |
-| `PF-SKILL-W041` | W | 高风险形态：`sudo`、`chmod 777`、动态执行、解码不透明载荷、访问密钥目录、提及 API 密钥等 / high-risk pattern, review it |
-| `PF-SKILL-E043` | E | 疑似内嵌秘密（私钥头、已知令牌前缀 + 足够尾长）/ embedded-secret shape |
+| <a id="pf-skill-e040"></a>`PF-SKILL-E040` | E | 危险指令形态：下载即执行、递归删根/家目录、反向 shell、提示注入措辞、索取凭据等 / dangerous instruction pattern |
+| <a id="pf-skill-w041"></a>`PF-SKILL-W041` | W | 高风险形态：`sudo`、`chmod 777`、动态执行、解码不透明载荷、访问密钥目录、提及 API 密钥等 / high-risk pattern, review it |
+| <a id="pf-skill-i042"></a>`PF-SKILL-I042` | I | 质量提示：正文残留占位文字（TODO/TBD/lorem ipsum/your-skill-name），分发前应替换 / placeholder text left in the body |
+| <a id="pf-skill-e043"></a>`PF-SKILL-E043` | E | 疑似内嵌秘密（私钥头、已知令牌前缀 + 足够尾长）/ embedded-secret shape |
 
 扫描是逐行模式匹配的**启发式 lint，不是安全证明**：混淆能绕过，
 安全教学文档引用反例也会命中。无豁免注释语法——正当引用请改写
@@ -140,18 +141,42 @@ no allowlist-comment syntax by design.
   "strict": true,
   "errors": 0,
   "warnings": 0,
+  "infos": 0,
   "files": 3,
   "findings": []
 }
 ```
 
-每条 finding：`{code, severity, file, message, message_zh}`，
-安全扫描命中另带行号信息于 message。退出码：`0` 通过（可有
-警告；`--strict` 下警告即失败）· `1` 有错误级诊断 · `2` 用法错误。
-多目录一次 lint 时任一失败即整体失败，逐个输出报告。
+每条 finding：`{code, severity, file, message, message_zh, fix,
+fix_zh, docs}`——`severity` 为 `error|warning|info`，`fix/fix_zh`
+是该编号的修复建议，`docs` 直达本页对应编号锚点；安全扫描命中
+另带行号信息于 message。人类输出同样逐条打印修复建议与 docs
+链接。CLI 打分检查同理：`severity`（fail=error、partial=warning、
+pass=info）+ `fix/fix_zh` + `docs`（评分规则链接）。
 
-Exit codes: `0` pass (warnings allowed unless `--strict`) ·
-`1` error-level findings · `2` usage error.
+退出码（全命令统一）：
+
+| 码 | 语义 |
+|---|---|
+| 0 | 通过/门禁过（可有警告/info；`--strict` 下警告即失败，info 永不失败） |
+| 1 | 有问题：错误级诊断、分数低于 `--fail-under`、基线回归、verify 不匹配、pack 因校验拒绝 |
+| 2 | 用法错误：未知命令/选项、参数缺失或非法；probe 目标无法启动；describe 输入错误 |
+| 3 | 内部/IO 失败：pipefit 自身没能完成（输出文件写失败、`--file`/基线/verify 包读失败、pack 时 IO 失败、MCP stdout 断裂、意外内部错误被捕获）——不是对目标的判定，CI 应与 1 分开告警 |
+
+注：skill 目录不存在是诊断 `PF-SKILL-E001`（退出 1），不是 3；
+它是对目标的判定。多目录一次 lint 时任一失败即整体失败。
+
+Exit codes (all commands): `0` pass (warnings/info allowed;
+`--strict` fails warnings, info never fails) · `1` findings or
+gate failure (error diagnostics, score below `--fail-under`,
+baseline regression, verify mismatch, pack refused) · `2` usage
+error (unknown command/flag, bad arguments; probe target could
+not be started; describe input errors) · `3` internal/IO failure
+(pipefit itself could not complete: output write failure,
+unreadable `--file`/baseline/verify pack, pack IO failure,
+broken MCP stdout, caught internal error) — not a verdict on
+the target, so CI should alert on it separately from `1`.
+A missing skill folder is diagnostic `PF-SKILL-E001` (exit 1).
 
 ## 分数徽章规范 / Score badge
 

@@ -30,7 +30,7 @@ pipefit 只是把面向自动化的那一面变得可见、可测、好改进。
 
 把 CLI 程序文件拖进窗口（或输入命令名如 `git`），就能看到 0-100 分的 Agent 友好度体检报告：每项检查的中文说明、丢分原因和可直接抄的修法。拖 Skill 文件夹进来则校验 SKILL.md 包。
 
-**[⬇️ 下载桌面 App（v0.2.27，与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.27)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
+**[⬇️ 下载桌面 App（v0.2.28，与命令行版同页）](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28)**：macOS `.dmg` / Windows `setup.exe` / Linux `.deb`（另有免安装 AppImage），双击安装即可，不用解压 tar.gz。未签名（没买证书）：macOS 首次右键点 App → 打开；Windows 点「更多信息 → 仍要运行」。Intel Mac 暂未覆盖。说明见 [app/README.md](app/README.md)。
 
 ## 安装（一键 / 让 AI 装 / 手动）
 
@@ -56,18 +56,18 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 ## 快速开始
 
-从 [v0.2.27 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.27)
+从 [v0.2.28 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.28)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.27-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.27-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.27-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.27-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.27-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.28-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.28-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.28-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.28-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.28-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -215,7 +215,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.27
+- uses: xiaoyuzhou21/pipefit@v0.2.28
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -315,9 +315,19 @@ lint 规则是公开的版本化注册表——**skill-lint/1**，诊断编号
 `PF-SKILL-*` 稳定不变（永不复用、永不改义）：
 [docs/skill-lint-rules.md](docs/skill-lint-rules.md)。
 `validate` 只读，适合在 CI 里对每次 skill 变更都跑一遍。
+诊断分三级——`error` 严重、`warning` 警告、`info` 提示
+（正文残留 TODO 等占位文字；info 永不失败）——每条诊断都带
+修复建议与直达规则条目的文档链接（JSON 里是 `fix`/`fix_zh`/`docs`，
+人类输出逐条打印在诊断下方；CLI 打分检查同理）。
 警告默认放行；`--strict` 让警告也失败（退出码 1，JSON 里
 `ok:false` 且 `"strict":true`），`pack --strict` 则拒绝打包
 仍带警告的 skill。
+
+退出码全命令统一：`0` 通过/门禁过（可有警告/info）·
+`1` 有问题或门禁未过 · `2` 用法错误（或 probe 目标无法启动）·
+`3` 内部/IO 失败——pipefit 自身没能完成（输出写失败、
+`--file`/基线/verify 包读失败、MCP stdout 断裂、意外内部
+错误被捕获），不是对目标的判定，CI 里应与 1 分开告警。
 `verify` 会复查 CRC 与清单哈希、拒绝路径穿越条目，并对任何哈希不符、
 缺文件、或清单外多出的文件明确报错。
 

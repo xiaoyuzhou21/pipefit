@@ -9,6 +9,57 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.28] - 2026-12-28
+
+### Added
+
+- Three-level diagnostic severity (`error` / `warning` / `info`)
+  with a fix suggestion and a docs link on every diagnostic.
+  Skill findings gain additive JSON fields `fix`, `fix_zh`,
+  `docs` (per-code advice, link straight to the rule-registry
+  anchor) and an `infos` count; human output prints the fix and
+  link under each finding. New info code `PF-SKILL-I042` flags
+  placeholder text (TODO/TBD/lorem ipsum) left in the body —
+  advisory only, never fails, even under `--strict`. Probe
+  checks gain `severity` (fail=error, partial=warning,
+  pass=info) and `docs` alongside their existing fix text, in
+  both `--json` and MCP output. 诊断分三级
+  （error/warning/info），每条诊断都带修复建议与文档链接：
+  skill 诊断 JSON 新增 `fix`/`fix_zh`/`docs` 与 `infos` 计数，
+  人类输出逐条打印；新 info 编号 `PF-SKILL-I042` 提示正文
+  残留占位文字，永不失败；probe 检查新增 `severity` 与 `docs`。
+- Deterministic mutation fuzzing in the regular test suite
+  (zero dependencies, seeded xorshift mutator — no cargo-fuzz
+  dependency tree): ~5,600 mutated samples per run across
+  SKILL.md validation (invalid UTF-8, oversized files, 50k-key
+  frontmatter, symlink loops, deep nesting), both JSON parsers,
+  MCP messages, and the ZIP reader/pack verifier. Hostile input
+  must yield a graceful error, never a panic or hang.
+  零依赖确定性变异 fuzz 进常规测试：每轮约 5600 个变异样本
+  覆盖 SKILL.md 校验（非法 UTF-8、超大文件、符号链接环、
+  深嵌套）、两个 JSON 解析器、MCP 消息与 ZIP 读取/验证。
+
+### Changed
+
+- Exit codes are now fixed and uniform: `0` pass, `1` findings
+  or gate failure, `2` usage error, `3` internal/IO failure
+  (pipefit itself could not complete — unwritable output,
+  unreadable `--file`/baseline/verify pack, pack IO failure,
+  broken MCP stdout, caught internal error). Previously those
+  IO failures exited `1` (or `2` for `--file`/baseline), which
+  CI could not tell apart from a verdict on the target; they
+  now exit `3`. Findings, gates, usage errors and probe
+  spawn failures keep their previous codes. 退出码固定为
+  0 通过 / 1 有问题 / 2 用法错 / 3 内部或 IO 失败；此前
+  IO 失败混在 1（或 2）里，现统一为 3，其余不变。
+- No panics on user input: production code is now lint-denied
+  `unwrap`/`expect`/`panic` (the last few reachable ones became
+  graceful errors), `panic = "abort"` was removed from the
+  release profile, and `main()` catches any residual panic into
+  exit `3` with a graceful message instead of aborting.
+  生产代码禁用 unwrap/expect/panic（lint 强制），去掉
+  `panic = "abort"`，残余 panic 被捕获为退出码 3。
+
 ## [0.2.27] - 2026-12-28
 
 ### Fixed

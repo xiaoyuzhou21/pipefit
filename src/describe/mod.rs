@@ -1068,13 +1068,23 @@ pub fn stress(
             .collect();
         skills.push(target.clone());
         let sim = simulate(&skills, agent, context_tokens);
-        let e = sim.entries.last().expect("target present");
-        StressRow {
-            installed,
-            status: e.status,
-            visible_chars: e.visible_chars,
-            full_chars: e.full_chars,
-            lost_triggers: e.lost_triggers.clone(),
+        // Target was pushed last, so an entry exists; if simulate
+        // ever changes that, report name-only instead of panicking.
+        match sim.entries.last() {
+            Some(e) => StressRow {
+                installed,
+                status: e.status,
+                visible_chars: e.visible_chars,
+                full_chars: e.full_chars,
+                lost_triggers: e.lost_triggers.clone(),
+            },
+            None => StressRow {
+                installed,
+                status: Status::NameOnly,
+                visible_chars: 0,
+                full_chars: 0,
+                lost_triggers: Vec::new(),
+            },
         }
     };
     let rows: Vec<StressRow> = counts.iter().map(|&c| run(c)).collect();

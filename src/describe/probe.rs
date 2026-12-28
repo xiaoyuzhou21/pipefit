@@ -44,8 +44,13 @@ pub fn probe_server(server: &McpServer, timeout: Duration) -> ProbeResult {
         // Never echo the command/args (may embed secrets); kind only.
         Err(e) => return fail(format!("spawn failed ({:?})", e.kind())),
     };
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
+    // Piped above, so these are present; still fail gracefully
+    // instead of panicking if the platform ever says otherwise.
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return fail("spawned server has no piped stdio".into());
+    };
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {

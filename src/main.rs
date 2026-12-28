@@ -1,12 +1,22 @@
 //! pipefit — Is your CLI agent-friendly? Find out in 10 seconds.
 //!
-//! Exit codes: 0 = ok / gate passed, 1 = check failed / gate not met,
-//! 2 = usage error. Errors go to stderr; results go to stdout.
+//! Exit codes: 0 = ok / gate passed, 1 = findings / gate not met,
+//! 2 = usage error, 3 = internal or IO/environment failure (pipefit
+//! itself could not complete; not a verdict on the target).
+//! Errors go to stderr; results go to stdout.
 
 #![forbid(unsafe_code)]
+// No panicking shortcuts in production code: user input must yield
+// a graceful error, never a panic/abort. Tests may unwrap fixtures.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 #[allow(dead_code)] // merged descfit API surface; some helpers only used by tests
 mod describe;
+#[cfg(test)]
+mod fuzz_tests;
 mod i18n;
 mod json;
 mod mcp;
@@ -98,9 +108,12 @@ Environment:
   NO_COLOR   Accepted; output is always plain text, never colored
 
 Exit codes:
-  0  ok / gate passed
-  1  check or gate failed (score below --fail-under, regression, ...)
-  2  usage error, or target could not be started
+  0  ok / gate passed (warnings/info may exist; --strict fails warnings)
+  1  findings or gate failed (error diagnostics, score below
+     --fail-under, regression, verify mismatch, ...)
+  2  usage error, or probe target could not be started
+  3  internal or IO failure (cannot read/write files, broken pipe
+     on the MCP transport, unexpected internal error)
 
 Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
@@ -157,9 +170,11 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   NO_COLOR   接受；输出始终是纯文本，从不上色
 
 退出码 Exit codes:
-  0  正常 / 门禁通过
-  1  检查或门禁未通过（分数低于 --fail-under、出现回归等）
-  2  用法错误，或目标无法启动
+  0  正常 / 门禁通过（可有警告/提示；--strict 下警告也失败）
+  1  有问题或门禁未通过（错误级诊断、分数低于 --fail-under、
+     出现回归、verify 不匹配等）
+  2  用法错误，或 probe 目标无法启动
+  3  内部或 IO 失败（文件读写失败、MCP 管道断裂、意外内部错误）
 
 文档 Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
@@ -235,18 +250,20 @@ fn report_json_with_baseline(report: &Report, baseline: Option<&BaselineDiff>) -
     ));
     for (i, c) in report.checks.iter().enumerate() {
         s.push_str(&format!(
-             "    {{\"id\": \"{}\", \"name\": \"{}\", \"name_zh\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"detail\": \"{}\", \"detail_zh\": \"{}\", \"fix\": \"{}\", \"fix_en\": \"{}\", \"fix_zh\": \"{}\", \"snippet\": \"{}\"}}{}\n",
+             "    {{\"id\": \"{}\", \"name\": \"{}\", \"name_zh\": \"{}\", \"score\": {}, \"max\": {}, \"status\": \"{}\", \"severity\": \"{}\", \"detail\": \"{}\", \"detail_zh\": \"{}\", \"fix\": \"{}\", \"fix_en\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\", \"snippet\": \"{}\"}}{}\n",
             c.id,
             json_escape(c.name),
             json_escape(c.name_zh),
             c.score,
             c.max,
             c.status.as_str(),
+            c.status.severity(),
             json_escape(&sanitize(&c.detail)),
             json_escape(&sanitize(&c.detail_zh)),
             json_escape(c.fix),
             json_escape(c.fix),
             json_escape(c.fix_zh),
+            probe::check_docs(c.id),
             json_escape(c.snippet),
             if i + 1 == report.checks.len() { "" } else { "," }
         ));
@@ -328,6 +345,7 @@ fn print_report(report: &Report, lang: Lang, show_fix: bool, quiet: bool, rulese
                 Lang::En => outln!("       fix: {}", c.fix),
                 Lang::Zh => outln!("       修复建议: {}", c.fix_zh),
             }
+            outln!("       docs: {}", probe::check_docs(c.id));
             if show_fix {
                 for line in c.snippet.lines() {
                     outln!("       | {}", line);
@@ -577,11 +595,12 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--no-color" => no_value("--no-color")?,
             "--fail-under" => {
                 let v = take_value(args, &mut i, inline, "--fail-under", lang)?;
-                opts.fail_under = Some(v.parse::<u32>().map_err(|_| match lang {
+                let n = v.parse::<u32>().map_err(|_| match lang {
                     Lang::Zh => format!("--fail-under 必须是 0-100，拿到的是 `{}`", v),
                     Lang::En => format!("--fail-under must be 0-100, got `{}`", v),
-                })?);
-                if opts.fail_under.unwrap() > 100 {
+                })?;
+                opts.fail_under = Some(n);
+                if n > 100 {
                     return Err(lang
                         .pick("--fail-under must be 0-100", "--fail-under 必须是 0-100")
                         .to_string());
@@ -674,6 +693,15 @@ fn usage_error(msg: &str, lang: Lang) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Internal / IO-environment failure (exit 3): pipefit itself
+/// could not complete — unreadable input files, unwritable
+/// outputs. Distinct from 1 (findings about the target) and 2
+/// (the invocation itself was wrong), so CI can route alerts.
+fn internal_error(msg: &str, lang: Lang) -> ExitCode {
+    eprintln!("{}: {}", lang.pick("error", "错误"), msg);
+    ExitCode::from(3)
+}
+
 /// An option the command does not implement must be a usage error,
 /// never silently ignored — an agent that passed `--fail-under` to
 /// `badge` must not believe a gate ran.
@@ -705,9 +733,16 @@ fn compute_baseline_diff(
     ruleset_v1: bool,
     lang: Lang,
 ) -> Result<BaselineDiff, String> {
-    let text = std::fs::read_to_string(baseline_path).map_err(|e| match lang {
-        Lang::Zh => format!("无法读取基线 {}：{}", baseline_path.display(), e),
-        Lang::En => format!("cannot read baseline {}: {}", baseline_path.display(), e),
+    let text = std::fs::read_to_string(baseline_path).map_err(|e| {
+        // "\u{1}io:" marks an IO failure (exit 3) vs invalid
+        // baseline content (usage error, exit 2); stripped by caller.
+        format!(
+            "\u{1}io:{}",
+            match lang {
+                Lang::Zh => format!("无法读取基线 {}：{}", baseline_path.display(), e),
+                Lang::En => format!("cannot read baseline {}: {}", baseline_path.display(), e),
+            }
+        )
     })?;
     let base = json::parse(strip_bom(&text)).map_err(|e| match lang {
         Lang::Zh => format!(
@@ -888,7 +923,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
             use std::io::Read;
             let mut buf = String::new();
             if std::io::stdin().read_to_string(&mut buf).is_err() {
-                return usage_error(
+                return internal_error(
                     lang.pick(
                         "cannot read target list from stdin",
                         "无法从 stdin 读取目标清单",
@@ -901,7 +936,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
             match std::fs::read_to_string(file) {
                 Ok(t) => t,
                 Err(e) => {
-                    return usage_error(
+                    return internal_error(
                         &match lang {
                             Lang::Zh => format!("无法读取 --file {}：{}", file.display(), e),
                             Lang::En => {
@@ -1003,7 +1038,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
                         Lang::En => format!("cannot write {}: {}", path.display(), e),
                     }
                 );
-                return ExitCode::from(1);
+                return ExitCode::from(3); // IO failure, not a verdict
             }
             match opts.lang {
                 Lang::En => outln!(
@@ -1034,7 +1069,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
                             Lang::En => format!("cannot write {}: {}", path.display(), e),
                         }
                     );
-                    return ExitCode::from(1);
+                    return ExitCode::from(3); // IO failure, not a verdict
                 }
                 match opts.lang {
                     Lang::En => outln!(
@@ -1070,7 +1105,12 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
         (Some(path), false) => {
             match compute_baseline_diff(&reports[0], path, opts.ruleset_v1, lang) {
                 Ok(diff) => Some(diff),
-                Err(e) => return usage_error(&e, lang),
+                Err(e) => {
+                    return match e.strip_prefix("\u{1}io:") {
+                        Some(msg) => internal_error(msg, lang),
+                        None => usage_error(&e, lang),
+                    }
+                }
             }
         }
         _ => None,
@@ -1178,7 +1218,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
                     Lang::En => format!("cannot write badge {}: {}", path.display(), e),
                 }
             );
-            return ExitCode::from(1);
+            return ExitCode::from(3); // IO failure, not a verdict
         }
     }
     if let Some(path) = &opts.endpoint {
@@ -1193,7 +1233,7 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
                     Lang::En => format!("cannot write endpoint {}: {}", path.display(), e),
                 }
             );
-            return ExitCode::from(1);
+            return ExitCode::from(3); // IO failure, not a verdict
         }
     }
 
@@ -1249,7 +1289,7 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
     let mut s = String::new();
     s.push_str("{\n");
     s.push_str(&format!(
-            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"files\": {},\n  \"findings\": [\n",
+            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"infos\": {},\n  \"files\": {},\n  \"findings\": [\n",
             json_escape(&dir.display().to_string()),
             v.name
                 .as_ref()
@@ -1260,19 +1300,20 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
             strict,
             v.errors(),
             v.warnings(),
+            v.infos(),
             v.files.len()
         ));
     for (i, f) in v.findings.iter().enumerate() {
         s.push_str(&format!(
-                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}{}\n",
-                match f.severity {
-                    Severity::Error => "error",
-                    Severity::Warning => "warning",
-                },
+                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\"}}{}\n",
+                f.severity.as_str(),
                 f.code,
                 json_escape(&f.file),
                 json_escape(&f.message),
                 json_escape(&f.message_zh),
+                json_escape(f.fix),
+                json_escape(f.fix_zh),
+                f.docs,
                 if i + 1 == v.findings.len() { "" } else { "," }
             ));
     }
@@ -1306,20 +1347,29 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             match (lang, &f.severity) {
                 (Lang::Zh, Severity::Error) => "严重",
                 (Lang::Zh, Severity::Warning) => "警告",
+                (Lang::Zh, Severity::Info) => "提示",
                 (_, Severity::Error) => "ERROR",
                 (_, Severity::Warning) => "WARN ",
+                (_, Severity::Info) => "INFO ",
             },
             f.code,
             f.file,
             lang.pick(&f.message, &f.message_zh)
         );
+        outln!(
+            "  {}: {}",
+            lang.pick("fix", "修复建议"),
+            lang.pick(f.fix, f.fix_zh)
+        );
+        outln!("  docs: {}", f.docs);
     }
     match lang {
         Lang::Zh => outln!(
-            "{} 个文件，{} 个严重，{} 个警告 -> {}",
+            "{} 个文件，{} 个严重，{} 个警告，{} 个提示 -> {}",
             v.files.len(),
             v.errors(),
             v.warnings(),
+            v.infos(),
             if v.ok() && (!strict || v.warnings() == 0) {
                 "通过"
             } else if strict && v.ok() {
@@ -1329,10 +1379,11 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             }
         ),
         Lang::En => outln!(
-            "{} files, {} errors, {} warnings -> {}",
+            "{} files, {} errors, {} warnings, {} infos -> {}",
             v.files.len(),
             v.errors(),
             v.warnings(),
+            v.infos(),
             if v.ok() && (!strict || v.warnings() == 0) {
                 "OK"
             } else if strict && v.ok() {
@@ -1538,7 +1589,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                             e
                         }
                     );
-                    return ExitCode::from(1);
+                    return ExitCode::from(3); // IO failure, not a verdict
                 }
             };
             let default_out = format!(
@@ -1558,17 +1609,18 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                         Lang::En => format!("cannot write {}: {}", out.display(), e),
                     }
                 );
-                return ExitCode::from(1);
+                return ExitCode::from(3); // IO failure, not a verdict
             }
             let hash = sha256::sha256_hex(&zip);
             if opts.json {
                 outln!(
-                    "{{\"tool\": \"pipefit\", \"packed\": \"{}\", \"bytes\": {}, \"sha256\": \"{}\", \"files\": {}, \"warnings\": {}}}",
+                    "{{\"tool\": \"pipefit\", \"packed\": \"{}\", \"bytes\": {}, \"sha256\": \"{}\", \"files\": {}, \"warnings\": {}, \"infos\": {}}}",
                     json_escape(&out.display().to_string()),
                     zip.len(),
                     hash,
                     v.files.len(),
-                    v.warnings()
+                    v.warnings(),
+                    v.infos()
                 );
             } else {
                 match lang {
@@ -1620,7 +1672,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                             Lang::En => format!("cannot read {}: {}", target, e),
                         }
                     );
-                    return ExitCode::from(1);
+                    return ExitCode::from(3); // IO failure, not a verdict
                 }
             };
             let report = verify_pack(&bytes);
@@ -1773,6 +1825,23 @@ fn only_lang_args(args: &[String]) -> bool {
 }
 
 fn main() -> ExitCode {
+    // Last-resort guard: an unexpected panic is an internal error
+    // (exit 3) with a graceful message, never an abort or a raw
+    // backtrace dump. Production code is unwrap/expect/panic-free
+    // by lint; this covers indexing/arithmetic surprises on
+    // hostile input. (panic = "unwind", not "abort".)
+    std::panic::set_hook(Box::new(|_| {
+        eprintln!(
+            "pipefit: internal error (unexpected panic); please report it at https://github.com/xiaoyuzhou21/pipefit/issues"
+        );
+    }));
+    match std::panic::catch_unwind(run) {
+        Ok(code) => code,
+        Err(_) => ExitCode::from(3),
+    }
+}
+
+fn run() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let (lang, args, lang_error) = strip_leading_lang(&raw);
     if let Some(e) = lang_error {

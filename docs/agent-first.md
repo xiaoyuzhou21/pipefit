@@ -6,7 +6,7 @@ and predict the rest:
 
 1. **Agent-first interface**
    - CLI with `--help`/`--version` exiting 0, usage errors exiting 2,
-     check/gate failures exiting 1.
+     check/gate failures exiting 1, internal/IO failures exiting 3.
    - `--json` machine-readable output on stdout; diagnostics on stderr;
      no ANSI codes when piped; never prompt when stdin is not a TTY.
    - A shipped `SKILL.md` (see `skills/pipefit/`) so agents can discover

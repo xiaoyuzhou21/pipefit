@@ -212,6 +212,15 @@ pub enum Status {
 }
 
 impl Status {
+    /// Three-level diagnostic severity shared with skill lint:
+    /// fail = error, partial = warning, pass = info.
+    pub fn severity(&self) -> &'static str {
+        match self {
+            Status::Fail => "error",
+            Status::Partial => "warning",
+            Status::Pass => "info",
+        }
+    }
     pub fn as_str(&self) -> &'static str {
         match self {
             Status::Pass => "pass",
@@ -225,6 +234,12 @@ impl Status {
 /// ruleset; v2 (pipefit 0.2.0) rebalanced the original ten checks to
 /// 80 points and added six documentation-surface checks worth 20.
 pub const RULESET: u32 = 2;
+
+/// Documentation link for a probe check id (scoring rubric in the
+/// README). Every check diagnostic carries fix text + this link.
+pub fn check_docs(_id: &str) -> &'static str {
+    "https://github.com/xiaoyuzhou21/pipefit#scoring-rubric"
+}
 
 #[derive(Debug, Clone)]
 pub struct Check {
