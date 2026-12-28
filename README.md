@@ -11,6 +11,7 @@ pipefit is a SKILL.md validator and skill lint tool for Claude Code skills and C
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#badge)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pipefit-blue?logo=github)](https://github.com/marketplace/actions/pipefit-is-your-cli-agent-friendly)
+[![xiaoyuzhou21/pipefit MCP server](https://glama.ai/mcp/servers/xiaoyuzhou21/pipefit/badges/score.svg)](https://glama.ai/mcp/servers/xiaoyuzhou21/pipefit)
 
 **16 checks · 100 points · ~634 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
