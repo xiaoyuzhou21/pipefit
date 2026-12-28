@@ -131,7 +131,7 @@ pipefit probe ./my-cli --fix --lang zh
 ## Scoring rubric
 
 100 points across sixteen checks (**ruleset v2**, since v0.2.0).
-Every rule is checked from safe probes only (see [Safety](#safety));
+Every rule is checked from safe probes only (see [Safety & trust](#safety--trust));
 pipefit never runs your tool's real subcommands. Rules are
 heuristics — each finding comes with the evidence it was based on,
 so you can judge for yourself.
@@ -406,41 +406,86 @@ pipefit describe stress ./my-skill --installed 15,30,60
 
 Options: `--path/--mcp-config/--include-defaults/--agent/--context/--lang/--json/--no-fail`. Exit 0 clean/degraded-only, 1 findings, 2 usage error — CI-ready. Read-only and offline by default; configured MCP commands are never executed unless you pass `--probe`; **secrets are always redacted** (URL/command/args/env/header values never printed, only presence and counts). This simulates visibility; it does not guarantee triggering. MCP tools `describe_check/describe_simulate/describe_scan` ship with `pipefit mcp` (legacy `descfit_*` names still accepted).
 
-## Safety
+## Safety & trust
 
 Probing someone else's binary should be boring. pipefit is deliberately
-conservative:
+conservative — here is exactly what it does and does not do.
 
-- **Allowlisted probes only.** pipefit runs `--help` (fallback `-h`), `--version`
-  (fallback `-V`), and one deliberately invalid flag
-  (`--pipefit-invalid-flag-xyz`). It never runs your
-  tool's real subcommands, never passes file paths or user data, and never
-  touches the network.
-- **No TTY, no stdin.** Probes run with stdin closed and stdout/stderr
-  piped — the same conditions an agent or CI job would create. A tool that
-  waits for input simply times out and loses the relevant points.
-- **Timeouts.** Each probe has a hard 3-second timeout; a process that
-  overruns is killed, and the timeout itself is reported as evidence
-  (that's the `headless` check failing, not pipefit hanging).
-- **Output caps.** Captured output is capped (default 256 KiB per stream);
-  anything beyond that is truncated and noted in the evidence.
-- **Pager-neutral environment.** `PAGER`, `GIT_PAGER`, and `MANPAGER` are
-  set to `cat` (and `EDITOR`/`VISUAL` to `false`), so a tool that pages
-  its help can't hang the probe — the same courtesy CI environments
-  extend. Color settings are deliberately left alone: whether a tool
-  emits ANSI codes into a pipe is exactly what the `no-ansi` check
-  measures.
-- **Known limitation — detached grandchildren.** On Unix each probe runs
-  in its own process group, and on timeout pipefit kills that group.
-  A grandchild process that calls `setsid` (or otherwise leaves the
-  group) escapes that kill: pipefit still returns within its bounded
-  timeout instead of hanging, but such a detached process may keep
-  running afterwards. pipefit does not claim to reap processes that
-  deliberately detach themselves.
+**Network, uploads, telemetry: none.** pipefit itself makes no network
+connections, uploads nothing, and has no telemetry, analytics, or crash
+reporting. It is a single binary with zero external dependencies, so
+there is no HTTP client in it to phone home with. The only network
+traffic in the whole install story is you (or `install.sh` /
+`install.ps1`) downloading the release from GitHub; reports, `--json`
+output, and badges are local files/stdout under your control.
 
-If even that is too much for a particular binary, don't probe it — pipefit
-is a measuring tool, not a sandbox, and it makes no claims about what a
-binary does outside the probes above.
+**Execution: allowlisted probes only.** Probing runs `--help`
+(fallback `-h`), `--version` (fallback `-V`), and one deliberately
+invalid flag (`--pipefit-invalid-flag-xyz`) — never your tool's real
+subcommands, never file paths or user data as arguments. Probes run
+with stdin closed, stdout/stderr piped, a hard 3-second timeout per
+probe (overruns are killed and reported as evidence), captured output
+capped (default 256 KiB per stream), an isolated scratch working
+directory, and a pager-neutral environment (`PAGER`/`GIT_PAGER`/
+`MANPAGER` set to `cat`, `EDITOR`/`VISUAL` to `false`) so a tool that
+pages its help can't hang the probe. Color settings are deliberately
+left alone: whether a tool emits ANSI codes into a pipe is exactly
+what the `no-ansi` check measures.
+
+One explicit exception: `pipefit describe mcp --probe` spawns the MCP
+server command *from your own config* and sends it `initialize` +
+`tools/list` to measure the real tool-definition bill. That only ever
+happens behind the explicit `--probe` flag — by default `describe`
+never executes configured commands, and remote (URL) servers are
+never probed.
+
+**File modification: read-only unless you ask for a write.**
+`probe`, `skill validate`, `skill verify`, and `describe` do not
+modify your files (probe scratch directories under the system temp
+dir are created and removed). Writes happen only where you name them:
+`skill fix` is a dry-run diff by default and writes `SKILL.md` only
+with `--apply` (via a same-directory temp file + rename, refusing a
+symlinked `SKILL.md`); `skill pack --out`, `badge --out`, `--badge`,
+and `--endpoint` write exactly the output file you specified.
+
+**Threat model.** pipefit assumes the probed binary, the skill
+folder, and MCP configs may be untrusted — but a probe is still real
+code running with your privileges. A malicious binary can do anything
+in its `--help`; pipefit limits *what it asks for*, it does not
+sandbox what the target does. Only probe binaries you trust, ideally
+in CI, a container, or a VM. Likewise, skill validation is a lint over
+known dangerous patterns, not a safety proof, and a pack's
+`MANIFEST.sha256` proves integrity, not trustworthiness. Probe
+evidence quotes whatever the target printed — glance at a report
+before sharing it publicly.
+
+**Known limitations.** On Unix each probe runs in its own process
+group and pipefit kills that group on timeout, but a grandchild that
+calls `setsid` (or otherwise leaves the group) escapes that kill:
+pipefit still returns within its bounded timeout instead of hanging,
+but such a detached process may keep running afterwards. Scores and
+lint findings are heuristics with evidence attached, not verdicts.
+
+**Release integrity — checksums yes, signatures no.** Every release
+ships `SHA256SUMS.txt` covering all assets on the page; verify before
+installing (`sha256sum -c SHA256SUMS.txt`, macOS:
+`shasum -a 256 -c SHA256SUMS.txt`). `install.sh` / `install.ps1`
+verify the checksum automatically and refuse to install on mismatch.
+Plainly stated: builds are **not code-signed** — no Apple Developer
+ID signature or notarization for the macOS app (ad-hoc signature
+only), no Windows Authenticode signature, and `SHA256SUMS.txt` itself
+carries no GPG/cosign signature. A checksum proves the file you got
+matches the release page; it does not independently prove who
+published it. If that bar is too low, build from source
+(`cargo install pipefit` or clone and `cargo build --release`).
+
+**Reporting a security issue.** Please report privately via GitHub
+Private Vulnerability Reporting — see [SECURITY.md](SECURITY.md) —
+instead of opening a public issue.
+
+If even the allowlisted probes are too much for a particular binary,
+don't probe it — pipefit is a measuring tool, not a sandbox, and it
+makes no claims about what a binary does outside the probes above.
 
 ## FAQ
 

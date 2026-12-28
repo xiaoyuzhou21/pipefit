@@ -15,11 +15,20 @@ but such a detached process may keep running afterwards.
 Skill validation is a lint over known dangerous patterns, not a safety
 proof. A pack hash proves integrity, not trustworthiness.
 
+pipefit itself makes no network connections and has no telemetry.
+The one other execution path is `pipefit describe mcp --probe`, which
+spawns the MCP server command from your own config (only behind that
+explicit flag; remote URL servers are never probed). Release builds
+are not code-signed; verify downloads against the release's
+`SHA256SUMS.txt`. See "Safety & trust" in the README for the full
+picture.
+
 ## Supported versions
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | Yes       |
+| 0.2.x   | Yes       |
+| < 0.2   | No        |
 
 ## Reporting a vulnerability
 

@@ -116,7 +116,7 @@ pipefit probe ./my-cli --fix --lang zh
 
 ## 评分规则
 
-满分 100，共十六条检查（评分口径 v2，v0.2.0 起）。每条规则都只靠安全探测判定（见[安全边界](#安全边界)），
+满分 100，共十六条检查（评分口径 v2，v0.2.0 起）。每条规则都只靠安全探测判定（见[安全边界与信任](#安全边界与信任)），
 pipefit 绝不运行被测工具的真实子命令。规则是启发式的——每条结论都附
 判定依据，你可以自己判断是否认同。
 
@@ -372,31 +372,71 @@ pipefit describe stress ./my-skill --installed 15,30,60
 
 选项 `--path/--mcp-config/--include-defaults/--agent/--context/--lang/--json/--no-fail`，退出码 0 干净或仅降级、1 有发现、2 用法错误，可进 CI。默认只读离线，配置里的 MCP 命令绝不执行（除非显式 `--probe`）；**密钥一律脱敏**，URL/command/参数/env/header 值永不打印，只报存在与计数。这是可见性模拟，不保证触发率。MCP 工具 `describe_check/describe_simulate/describe_scan` 随 `pipefit mcp` 提供（旧名 `descfit_*` 仍兼容）。
 
-## 安全边界
+## 安全边界与信任
 
-探测别人的二进制应该无聊且可预期。pipefit 刻意保守：
+探测别人的二进制应该无聊且可预期。pipefit 刻意保守——下面说清它
+到底做什么、不做什么。
 
-- **只跑白名单探测。** 只运行 `--help`（回退 `-h`）、`--version`
-  （回退 `-V`）和一个故意写错的开关（`--pipefit-invalid-flag-xyz`）。绝不运行被测工具的真实子命令，绝不传
-  文件路径或用户数据，绝不联网。
-- **无 TTY、无 stdin。** 探测时 stdin 关闭、stdout/stderr 走管道——
-  和 Agent/CI 制造的条件一致。等输入的工具只会超时并丢掉相应分数。
-- **超时。** 每个探测有 3 秒硬超时；超时的进程会被杀掉，超时本身会
-  作为判定依据报告（那是 `headless` 检查没过，不是 pipefit 卡住）。
-- **输出上限。** 捕获输出有上限（默认每流 256 KiB），超出的部分截断
-  并在判定依据里注明。
-- **分页器中和环境。** `PAGER`、`GIT_PAGER`、`MANPAGER` 设为 `cat`
-  （`EDITOR`/`VISUAL` 设为 `false`），给帮助走分页器的工具不会挂住
-  探测——和 CI 环境的做法一致。颜色设置刻意不动：工具往管道里打不
-  打 ANSI 码，正是 `no-ansi` 检查要测的。
-- **已知限制——脱组孙进程。** Unix 上每个探针在独立进程组中运行，
-  超时时 pipefit 会杀掉整个进程组。但孙进程若调用 `setsid`
-  （或以其他方式脱离进程组），就能逃过这次清理：pipefit 仍会在
-  有界超时内返回、不会挂死，但脱组进程可能在 pipefit 返回后继续
-  残留运行。pipefit 不声称能回收故意脱离的进程。
+**联网、上报、遥测：都没有。** pipefit 本身不发起任何网络连接、
+不上传任何东西，没有遥测、统计或崩溃上报。它是零外部依赖的单
+二进制，里面根本没有能「打电话回家」的 HTTP 客户端。整个安装过程
+里唯一的网络流量，是你（或 `install.sh` / `install.ps1`）从 GitHub
+下载 Release；报告、`--json` 输出和徽章都是你自己掌控的本地文件/
+stdout。
 
-如果某个二进制连这点探测都嫌多，那就别测它——pipefit 是测量工具，
-不是沙箱，它不对二进制在上述探测之外的行为做任何保证。
+**执行：只跑白名单探测。** 探测只运行 `--help`（回退 `-h`）、
+`--version`（回退 `-V`）和一个故意写错的开关
+（`--pipefit-invalid-flag-xyz`）——绝不运行被测工具的真实子命令，
+绝不把文件路径或用户数据当参数传进去。探测时 stdin 关闭、stdout/
+stderr 走管道、每个探针 3 秒硬超时（超时的进程会被杀掉，超时本身
+作为判定依据报告）、捕获输出有上限（默认每流 256 KiB）、工作目录
+是隔离的临时目录、分页器环境被中和（`PAGER`/`GIT_PAGER`/`MANPAGER`
+设为 `cat`，`EDITOR`/`VISUAL` 设为 `false`），给帮助走分页器的工具
+不会挂住探测。颜色设置刻意不动：工具往管道里打不打 ANSI 码，正是
+`no-ansi` 检查要测的。
+
+一个明说的例外：`pipefit describe mcp --probe` 会启动*你自己配置里*
+的 MCP server 命令，向它发送 `initialize` + `tools/list` 来实测工具
+定义账单。这只在你显式加 `--probe` 时发生——默认情况下 `describe`
+绝不执行配置里的命令，远程（URL）server 也从不探测。
+
+**改文件：不点名就不写。** `probe`、`skill validate`、
+`skill verify`、`describe` 都不修改你的文件（探测用的系统临时目录
+会创建并清理）。写盘只发生在你点名的地方：`skill fix` 默认是
+dry-run diff，加 `--apply` 才写 `SKILL.md`（同目录临时文件 + rename，
+且拒绝符号链接的 `SKILL.md`）；`skill pack --out`、`badge --out`、
+`--badge`、`--endpoint` 只写你指定的那个输出文件。
+
+**威胁模型。** pipefit 假设被测二进制、skill 文件夹和 MCP 配置都
+可能不可信——但探测终究是真代码以你的权限运行。恶意二进制在
+`--help` 里什么都能做；pipefit 限制的是*它要求对方做什么*，不沙箱
+对方实际做什么。只探测你信任的二进制，最好在 CI、容器或虚拟机里。
+同理，skill 校验是对已知危险模式的 lint，不是安全证明；打包的
+`MANIFEST.sha256` 证明完整性，不证明可信。探测证据会引用被测工具
+打印的原文——公开分享报告前先扫一眼。
+
+**已知限制。** Unix 上每个探针在独立进程组中运行，超时时 pipefit
+会杀掉整个进程组；但孙进程若调用 `setsid`（或以其他方式脱离进程
+组），就能逃过这次清理：pipefit 仍会在有界超时内返回、不会挂死，
+但脱组进程可能在 pipefit 返回后继续残留运行。分数和 lint 结论都是
+附判定依据的启发式判断，不是终审裁决。
+
+**发布完整性——有校验和，没有签名。** 每个 Release 都附
+`SHA256SUMS.txt`，覆盖该页全部文件；安装前先校验
+（`sha256sum -c SHA256SUMS.txt`，macOS 用
+`shasum -a 256 -c SHA256SUMS.txt`）。`install.sh` / `install.ps1`
+会自动校验、对不上就拒绝安装。明说：构建**没有代码签名**——macOS
+App 没有 Apple Developer ID 签名与公证（只有 ad-hoc 签名），Windows
+没有 Authenticode 签名，`SHA256SUMS.txt` 本身也没有 GPG/cosign
+签名。校验和证明你拿到的文件与 Release 页一致，不独立证明发布者
+身份。觉得这个门槛不够，就从源码构建（`cargo install pipefit`，
+或克隆后 `cargo build --release`）。
+
+**报告安全问题。** 请通过 GitHub 私有漏洞报告私下提交，见
+[SECURITY.md](SECURITY.md)，不要开公开 issue。
+
+如果某个二进制连白名单探测都嫌多，那就别测它——pipefit 是测量
+工具，不是沙箱，它不对二进制在上述探测之外的行为做任何保证。
 
 ## FAQ
 
