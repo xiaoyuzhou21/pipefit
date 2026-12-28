@@ -2,7 +2,9 @@
 
 # pipefit
 
-**Is your CLI agent-friendly? Find out in 10 seconds.**
+**Lint your Claude Code / Codex skills before they silently fail to trigger.**
+
+pipefit is a SKILL.md validator and skill lint tool for Claude Code skills and Codex skills (Agent Skills): frontmatter, trigger description, referenced files, dangerous instructions, and context budget — plus deterministic pack/verify. It also scores how agent-friendly any CLI is.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,18 +13,16 @@
 
 **16 checks · 100 points · ~634 KiB · zero dependencies.** Install: grab a [release binary](https://github.com/xiaoyuzhou21/pipefit/releases) (Linux/macOS/Windows), or `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
-Coding agents, CI scripts, and shell pipelines all drive CLIs the same way:
-no TTY, no human watching, output piped into a parser. Plenty of excellent
-tools were designed for a person at a terminal first — interactive prompts,
-colored spinners, progress bars on stdout, success with no output at all —
-and those choices quietly break automation.
+A skill that never triggers is worse than no skill: bad frontmatter, a
+description with no trigger phrasing, a referenced file that does not exist,
+or a SKILL.md so long it eats the context budget — hosts fail silently.
+`pipefit skill validate ./my-skill` lints a Claude Code / Codex skill folder
+against the Agent Skills spec with stable diagnostic codes (`PF-SKILL-*`),
+then `pack`/`verify` share it deterministically by hash. Run it in CI with
+the GitHub Action (`skill-dir` input) on every skill change.
 
-`pipefit` checks how well a CLI behaves when nobody is watching. It runs a
-small set of safe probes (`--help`, `--version`, and friends), scores what it
-finds against a published rubric, and tells you exactly what to fix. It also
-ships `pipefit skill`, a validator/packer for agent skill folders
-(`SKILL.md` + supporting files), so skills can be checked, packed
-deterministically, and verified by hash before you share them.
+Second capability: `pipefit <command>` scores how agent-friendly any CLI is
+(16 checks, 100 points) with safe probes and exact fixes.
 
 pipefit is a single binary with zero external dependencies — about
 634 KiB for the stripped Linux x86_64 binary (local release
@@ -56,14 +56,14 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 **Let your AI install it** — paste this one sentence to your AI agent:
 
-> Please install pipefit for me: download the build for my OS from the latest Release at https://github.com/xiaoyuzhou21/pipefit, verify its SHA256, put it on my PATH, run `pipefit --version` to verify, then tell me how to use it (in one line: score how agent-friendly a CLI is: `pipefit <command>`).
+> Please install pipefit for me: download the build for my OS from the latest Release at https://github.com/xiaoyuzhou21/pipefit, verify its SHA256, put it on my PATH, run `pipefit --version` to verify, then tell me how to use it (in one line: lint a Claude Code / Codex skill: `pipefit skill validate ./my-skill`).
 
 With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit): `cargo install pipefit`
 
 ## Quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.16 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.16),
+[v0.2.17 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.17),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -71,11 +71,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.16-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.16-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.16-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.16-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.16-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.17-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.17-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.17-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.17-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.17-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -231,7 +231,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.16
+- uses: xiaoyuzhou21/pipefit@v0.2.17
   with:
     command: ./target/release/my-tool
     fail-under: "80"

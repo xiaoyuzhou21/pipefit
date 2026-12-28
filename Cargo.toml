@@ -1,12 +1,12 @@
 [package]
 name = "pipefit"
-version = "0.2.16"
+version = "0.2.17"
 edition = "2021"
-description = "Is your CLI agent-friendly? Find out in 10 seconds. Probe any CLI for agent-friendliness and validate/pack agent skills deterministically."
+description = "Lint Claude Code / Codex skills: SKILL.md validator with trigger, reference, safety and context-budget checks, deterministic pack/verify, plus CLI agent-friendliness scoring."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/xiaoyuzhou21/pipefit"
-keywords = ["cli", "agent", "lint", "skill"]
+keywords = ["claude-code", "codex", "skill", "lint", "agent"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]

@@ -2,7 +2,9 @@
 
 # pipefit
 
-**你的 CLI 对 Agent 友好吗？10 秒见分晓。**
+**Claude Code / Codex 技能包的 lint 工具：技能静默不触发前先体检。**
+
+pipefit 是面向 Claude Code skills 与 Codex skills（Agent Skills）的 SKILL.md 校验器：frontmatter、触发描述、引用文件、危险指令、上下文预算一并检查，还能确定性打包/验包；另外也能给任意 CLI 打 agent 友好分。
 
 [![CI](https://img.shields.io/github/actions/workflow/status/xiaoyuzhou21/pipefit/ci.yml?branch=main&label=CI)](https://github.com/xiaoyuzhou21/pipefit/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,15 +13,9 @@
 
 **16 项检查 · 100 分 · 约 634 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
-编码 Agent、CI 脚本、Shell 管线驱动 CLI 的方式都一样：没有 TTY、没有人
-盯着、输出被管道送进解析器。很多优秀工具是先为终端前的人设计的——交互
-式提问、彩色 spinner、往 stdout 打进度条、成功了却什么都不输出——这些
-选择会悄悄弄坏自动化。
+技能不触发比没技能更糟：frontmatter 写坏、description 没有触发语、引用文件不存在、SKILL.md 太长吃光上下文预算——宿主都是静默失效。`pipefit skill validate ./my-skill` 按 Agent Skills 规范体检 Claude Code / Codex 技能文件夹，诊断带稳定代码（`PF-SKILL-*`），再用 `pack`/`verify` 按哈希确定性分享；GitHub Action 的 `skill-dir` 输入可放进 CI 每次变更自动 lint。
 
-`pipefit` 检查一个 CLI 在「没人看着」时表现如何。它只跑一小组安全探测
-（`--help`、`--version` 等），按公开的评分规则打分，并明确告诉你该修
-什么。它还带 `pipefit skill`，用来校验/打包 Agent 的 skill 文件夹
-（`SKILL.md` + 附带文件），分享前可以先校验、确定性打包、按哈希验证。
+第二能力：`pipefit <命令>` 给任意 CLI 打 agent 友好分（16 项检查、100 分），安全探测并给出确切修法。
 
 pipefit 是零外部依赖的单二进制——strip 后的 Linux x86_64 release
 二进制约 634 KiB（本地 release 构建 649,024 字节，2026-12-28 实测；构建随工具链略有差异）。
@@ -51,24 +47,24 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 **让 AI 帮你装**——把这一句话复制给你的 AI agent：
 
-> 请帮我安装 pipefit：从 https://github.com/xiaoyuzhou21/pipefit 的最新 Release 下载适合我系统的版本，校验 SHA256，装到 PATH 并运行 `pipefit --version` 验证，装好告诉我怎么用（一句话：给 CLI 打 agent 友好分：`pipefit <命令>`）。
+> 请帮我安装 pipefit：从 https://github.com/xiaoyuzhou21/pipefit 的最新 Release 下载适合我系统的版本，校验 SHA256，装到 PATH 并运行 `pipefit --version` 验证，装好告诉我怎么用（一句话：体检 Claude Code / Codex 技能包：`pipefit skill validate ./my-skill`）。
 
 有 Rust 工具链也可以从 [crates.io](https://crates.io/crates/pipefit) 装：`cargo install pipefit`
 
 ## 快速开始
 
-从 [v0.2.16 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.16)
+从 [v0.2.17 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.17)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.16-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.16-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.16-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.16-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.16-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.17-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.17-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.17-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.17-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.17-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -216,7 +212,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.16
+- uses: xiaoyuzhou21/pipefit@v0.2.17
   with:
     command: ./target/release/my-tool
     fail-under: "80"
