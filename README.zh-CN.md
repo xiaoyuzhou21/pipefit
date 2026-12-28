@@ -10,6 +10,8 @@ pipefit 是面向 Claude Code skills 与 Codex skills（Agent Skills）的 SKILL
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/xiaoyuzhou21/pipefit)](https://github.com/xiaoyuzhou21/pipefit/releases)
 [![pipefit score](https://img.shields.io/badge/pipefit-self--checked-brightgreen.svg)](#徽章)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-xiaoyuzhou21-pipefit-59014cfd/badge.svg)](https://www.tensorblock.co/mcp/servers/github-xiaoyuzhou21-pipefit-59014cfd)
+
 
 **16 项检查 · 100 分 · 约 634 KiB · 零依赖。** 安装：下载 [Release 二进制](https://github.com/xiaoyuzhou21/pipefit/releases)（Linux/macOS/Windows），或 `git clone https://github.com/xiaoyuzhou21/pipefit && cd pipefit && cargo install --path .`
 
