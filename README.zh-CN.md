@@ -47,6 +47,8 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 > 请帮我安装 pipefit：从 https://github.com/xiaoyuzhou21/pipefit 的最新 Release 下载适合我系统的版本，校验 SHA256，装到 PATH 并运行 `pipefit --version` 验证，装好告诉我怎么用（一句话：给 CLI 打 agent 友好分：`pipefit <命令>`）。
 
+有 Rust 工具链也可以从 [crates.io](https://crates.io/crates/pipefit) 装：`cargo install pipefit`
+
 ## 快速开始
 
 从 [v0.2.15 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.15)
@@ -70,8 +72,8 @@ cd pipefit
 cargo install --path .
 ```
 
-pipefit 尚未发布到 crates.io，所以现在 `cargo install pipefit`
-还不能用——请用上面的 Release 二进制或源码构建。
+pipefit 也已发布到 [crates.io](https://crates.io/crates/pipefit)，
+`cargo install pipefit` 同样可用。
 
 探测 `PATH` 上的任意 CLI（也可以直接给二进制路径）：
 

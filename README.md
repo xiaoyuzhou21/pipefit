@@ -52,6 +52,8 @@ irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | ie
 
 > Please install pipefit for me: download the build for my OS from the latest Release at https://github.com/xiaoyuzhou21/pipefit, verify its SHA256, put it on my PATH, run `pipefit --version` to verify, then tell me how to use it (in one line: score how agent-friendly a CLI is: `pipefit <command>`).
 
+With a Rust toolchain, install from [crates.io](https://crates.io/crates/pipefit): `cargo install pipefit`
+
 ## Quick start
 
 Download the prebuilt binary for your platform from the
@@ -77,8 +79,8 @@ cd pipefit
 cargo install --path .
 ```
 
-pipefit is not published on crates.io yet, so `cargo install pipefit`
-does not work for now — use the release binary or the source build above.
+pipefit is also on [crates.io](https://crates.io/crates/pipefit):
+`cargo install pipefit` works too.
 
 Probe any CLI on your `PATH` (or pass a path to a binary):
 
