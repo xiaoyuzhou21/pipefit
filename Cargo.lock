@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "pipefit"
-version = "0.2.43"
+version = "0.2.44"

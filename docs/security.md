@@ -5,9 +5,13 @@
 Probing someone else's binary should be boring. pipefit is deliberately
 conservative — here is exactly what it does and does not do.
 
-**Network, uploads, telemetry: none.** pipefit itself makes no network
-connections, uploads nothing, and has no telemetry, analytics, or crash
-reporting. It is a single binary with zero external dependencies, so
+**Network, uploads, telemetry: none by default.** pipefit itself makes
+no network connections, uploads nothing, and has no telemetry,
+analytics, or crash reporting. The one exception is explicit
+`skill test --host-exec`, which runs your locally installed,
+logged-in Claude Code/Codex host per test case — the host itself may
+use the network and spend model quota; pipefit adds no traffic of
+its own. It is a single binary with zero external dependencies, so
 there is no HTTP client in it to phone home with. The only network
 traffic in the whole install story is you (or `install.sh` /
 `install.ps1`) downloading the release from GitHub; reports, `--json`
@@ -26,7 +30,12 @@ pages its help can't hang the probe. Color settings are deliberately
 left alone: whether a tool emits ANSI codes into a pipe is exactly
 what the `no-ansi` check measures.
 
-One explicit exception: `pipefit describe mcp --probe` spawns the MCP
+Two explicit exceptions: `skill test --host-exec <host>` drives your
+local host CLI per case in an isolated temp workspace (project-local
+skill install, closed stdin, per-case timeout with process-group
+kill, capped output; Codex read-only sandbox, Claude Code with no
+permission bypass). It never runs without the flag. And
+`pipefit describe mcp --probe` spawns the MCP
 server command *from your own config* and sends it `initialize` +
 `tools/list` to measure the real tool-definition bill. That only ever
 happens behind the explicit `--probe` flag — by default `describe`
@@ -89,8 +98,10 @@ makes no claims about what a binary does outside the probes above.
 探测别人的二进制应该无聊且可预期。pipefit 刻意保守——下面说清它
 到底做什么、不做什么。
 
-**联网、上报、遥测：都没有。** pipefit 本身不发起任何网络连接、
-不上传任何东西，没有遥测、统计或崩溃上报。它是零外部依赖的单
+**联网、上报、遥测：默认都没有。** pipefit 本身不发起任何网络
+连接、不上传任何东西，没有遥测、统计或崩溃上报。唯一例外是显式
+`skill test --host-exec` 调用你本机已登录的 Claude Code/Codex
+逐条跑用例——宿主自身可能联网并消耗模型额度，pipefit 不另加流量。它是零外部依赖的单
 二进制，里面根本没有能「打电话回家」的 HTTP 客户端。整个安装过程
 里唯一的网络流量，是你（或 `install.sh` / `install.ps1`）从 GitHub
 下载 Release；报告、`--json` 输出和徽章都是你自己掌控的本地文件/
@@ -107,7 +118,10 @@ stderr 走管道、每个探针 3 秒硬超时（超时的进程会被杀掉，�
 不会挂住探测。颜色设置刻意不动：工具往管道里打不打 ANSI 码，正是
 `no-ansi` 检查要测的。
 
-一个明说的例外：`pipefit describe mcp --probe` 会启动*你自己配置里*
+两个明说的例外：`skill test --host-exec <宿主>` 在隔离临时工作区
+调用本机宿主逐条跑用例（skill 项目本地安装、stdin 关闭、单条超时
+杀进程组、输出有上限；Codex 只读沙箱、Claude Code 无权限绕过），
+不加该参数绝不运行；以及 `pipefit describe mcp --probe` 会启动*你自己配置里*
 的 MCP server 命令，向它发送 `initialize` + `tools/list` 来实测工具
 定义账单。这只在你显式加 `--probe` 时发生——默认情况下 `describe`
 绝不执行配置里的命令，远程（URL）server 也从不探测。

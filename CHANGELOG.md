@@ -9,6 +9,40 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.44] - 2026-12-29
+
+### Added / 新增
+
+- 自动宿主回归 `skill test --host-exec claude-code|codex`：
+  pipefit 亲自调用本机已登录宿主 CLI，在隔离临时工作区逐条
+  真跑用例（skill 项目本地安装、stdin 关闭、单条超时杀进程组、
+  输出上限 1 MiB/流、Codex 只读沙箱+ephemeral+忽略用户配置、
+  Claude Code 无权限绕过），从宿主事件流证据判定实际触发
+  skill 与工具调用，生成 `pipefit-host-run/1` 记录
+  （`--host-out`）并直接输出模拟-真实偏差；实际≠期望退出 1，
+  宿主缺失/未登录/超时退出 3 中英报错、绝不伪造记录。
+  配套 `--host-bin`/`--host-cmd` 模板（{prompt}/{cwd}/{case_id}/
+  {model}，不经 shell）/`--host-model`/`--host-timeout`/
+  `--host-isolated-home`。默认行为不变：不加 `--host-exec`
+  绝不运行宿主。零依赖保持。
+- Automatic host regression `skill test --host-exec
+  claude-code|codex`: pipefit drives the locally installed,
+  logged-in host CLI itself, one fresh session per case in an
+  isolated temp workspace (project-local skill install, closed
+  stdin, per-case timeout with process-group kill, 1 MiB/stream
+  output cap, Codex read-only sandbox + ephemeral +
+  ignore-user-config, Claude Code with no permission bypass),
+  decides the actually-triggered skill and tool calls from host
+  event evidence, emits `pipefit-host-run/1` records
+  (`--host-out`) and the sim-vs-real deviation report in the
+  same run. Actual != expected exits 1; missing host / not
+  logged in / timeout exits 3 with a bilingual message and no
+  fabricated record. Companions: `--host-bin`, `--host-cmd`
+  template ({prompt}/{cwd}/{case_id}/{model}, no shell),
+  `--host-model`, `--host-timeout`, `--host-isolated-home`.
+  Default behavior unchanged: without `--host-exec` no host
+  ever runs. Zero dependencies kept.
+
 ## [0.2.43] - 2026-12-29
 
 ### Fixed

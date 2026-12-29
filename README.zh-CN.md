@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.43
+      - uses: xiaoyuzhou21/pipefit@v0.2.44
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -49,8 +49,8 @@ jobs:
 危险指令与上下文预算，诊断带稳定代码（`PF-SKILL-*`，
 error/warning/info 三级，每条带修复建议与文档链接），再用
 `pack`/`verify` 按哈希确定性分享。零依赖单二进制（strip 后
-Linux x86_64 约 634 KiB，2026-12-28 实测），不联网、无遥测、
-默认只读。
+Linux x86_64 约 634 KiB，2026-12-28 实测），默认不联网
+（显式 `--host-exec` 才调用本机宿主）、无遥测、默认只读。
 
 ## 安装
 
@@ -120,6 +120,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml
 # （agree / sim-overpredict / sim-underpredict / wrong-skill）
 pipefit skill test ./my-skill --cases skill-tests.yaml --record host-run.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
+# 自动宿主回归：pipefit 亲自调用本机已登录的 codex/claude 逐条真跑
+# （显式 opt-in，隔离临时工作区，可能消耗宿主额度；宿主缺失/未登录退出 3）
+pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
 ```
@@ -202,9 +205,11 @@ agent 与脚本调用，16 项检查 0–100 分，只用安全探测。这是
 
 ## 安全边界与信任
 
-不联网、不上传、无遥测。`skill validate` 只读、从不执行技能
-内容；probe 只跑白名单 `--help`/`--version`/一个无效参数并带
-超时——是测量工具，不是沙箱。Release 完整性：
+不上传、无遥测。`skill validate` 只读、从不执行技能内容；
+probe 只跑白名单 `--help`/`--version`/一个无效参数并带超时。
+唯一例外是显式 `skill test --host-exec`：在隔离临时工作区调用
+你本机已登录的 Claude Code/Codex 逐条真跑用例（可能消耗宿主
+额度、宿主可能联网/调用工具）——是测量工具，不是沙箱。Release 完整性：
 `SHA256SUMS.txt` + 构建证明 + SBOM；构建未做代码签名（如实
 说明）。完整威胁模型、已知限制与校验命令：
 [docs/security.md](docs/security.md) · 报告渠道：
@@ -226,7 +231,7 @@ agent 与脚本调用，16 项检查 0–100 分，只用安全探测。这是
 直接给路径：`pipefit probe ./path/to/binary`，只要可执行就行。
 
 **pipefit 会联网上报结果吗？**
-不会。全部本地运行；`--json` 和徽章都是你自己掌控的文件/stdout。
+不会上报。默认全部本地运行；只有显式 `--host-exec` 会调用你本机宿主，宿主自身是否联网由宿主决定。`--json` 和徽章都是你自己掌控的文件/stdout。
 
 **能加规则或对规则提异议吗？**
 当然——规则本身就是这个产品，它就是用来被讨论的。见

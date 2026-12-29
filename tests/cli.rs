@@ -1774,3 +1774,155 @@ fn team_config_errors_are_usage_errors() {
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Automatic host regression with a FAKE host script: this proves
+// the adapter (isolation, event parsing, records, exit codes),
+// not a real Claude Code/Codex trigger. Real-host verification
+// needs a logged-in host and is reported separately.
+#[cfg(not(windows))]
+#[test]
+fn skill_test_host_exec_fake_host_roundtrip_and_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("pipefit-host-exec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let fake = root.join("fake-host.sh");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-host 1.2.3"; exit 0; fi
+# skill must be installed project-locally in the isolated cwd
+test -f ".agents/skills/csv-review/SKILL.md" || { echo "skill not installed" >&2; exit 9; }
+prompt="$*"
+case "$prompt" in
+  *AUTHFAIL*) echo "Not logged in" >&2; exit 1;;
+  *SLEEP*) sleep 5;;
+  *CSV*)
+    echo '{"type":"thread.started","thread_id":"t"}'
+    echo '{"type":"item.completed","item":{"type":"command_execution","command":"cat .agents/skills/csv-review/SKILL.md"}}'
+    echo '{"type":"turn.completed"}'
+    ;;
+  *)
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"sunny"}}'
+    echo '{"type":"turn.completed"}'
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let skill = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/skill-compat/csv-review");
+    let cases = root.join("cases.yaml");
+    std::fs::write(
+        &cases,
+        "format: pipefit-skill-tests/1\ncases:\n  - id: csv-en\n    prompt: \"review this CSV file for errors\"\n    expect_skill: csv-review\n    host: codex\n  - id: weather\n    prompt: \"what is the weather tomorrow\"\n    expect_skill: none\n    host: codex\n",
+    )
+    .unwrap();
+    let record = root.join("host-run.yaml");
+    let tmpl = format!("{} {{prompt}}", fake.display());
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+            "--host-out",
+            record.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{text} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("host-exec (pipefit drove the local host CLI"),
+        "{text}"
+    );
+    assert!(text.contains("\"host_actual\": \"csv-review\""), "{text}");
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(rec.contains("actual_skill: csv-review"), "{rec}");
+    assert!(rec.contains("host_version: \"fake-host 1.2.3\""), "{rec}");
+
+    // Generated record imports back through --host-run unchanged.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host",
+            "codex",
+            "--host-run",
+            record.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // Missing host: exit 3, bilingual, no fabricated record.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-bin",
+            "/definitely/not/codex-xyz",
+            "--lang",
+            "zh",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("未生成任何记录"));
+
+    // Auth failure + timeout are environment failures (exit 3).
+    for (prompt, extra) in [
+        ("AUTHFAIL now", Vec::new()),
+        ("SLEEP now", vec!["--host-timeout", "1"]),
+    ] {
+        let c = root.join("one.yaml");
+        std::fs::write(
+            &c,
+            format!("cases:\n  - id: x\n    prompt: \"{prompt}\"\n    expect_skill: none\n    host: codex\n"),
+        )
+        .unwrap();
+        let mut args = vec![
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            c.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+        ];
+        args.extend(extra);
+        let out = pipefit().args(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{prompt}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

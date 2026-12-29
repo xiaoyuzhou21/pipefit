@@ -1,0 +1,1148 @@
+//! Automatic host regression (`skill test --host-exec <host>`):
+//! pipefit itself invokes a locally installed Claude Code / Codex
+//! CLI, one fresh non-interactive session per case, in an isolated
+//! temporary workspace with the skills under test installed
+//! project-locally, and turns what the host actually did into
+//! `pipefit-host-run/1` records that feed the same deviation
+//! report as imported records.
+//!
+//! This is the one place pipefit runs a real agent host, and it is
+//! strictly opt-in: nothing here runs unless the user passes
+//! `--host-exec` (or an explicit `--host-cmd` template). The
+//! read-only probe path keeps its whitelist (`--help`/`--version`/
+//! one invalid flag) and never reaches this module. A host run can
+//! spend the user's model quota and the host may call tools, so:
+//! isolated temp cwd, skills copied in (originals untouched),
+//! stdin closed, per-case timeout with process-group kill, capped
+//! output, pagers/editors neutralized, Codex pinned to its
+//! read-only sandbox + ephemeral + ignore-user-config, Claude Code
+//! left in its default permission mode (never a bypass flag).
+//! HOME is inherited by default so the host's existing login keeps
+//! working; `--host-isolated-home` swaps in a temp HOME instead
+//! (auth then has to come from environment API keys).
+//!
+//! Honesty rules: a missing binary, a not-logged-in host, a
+//! timeout, or unparseable host output is an environment failure
+//! (exit 3), never a fabricated record. `actual_skill` is only
+//! claimed from evidence in the host's own event stream (a Skill
+//! tool invocation, an explicit skill field, or the host opening
+//! `skills/<name>/SKILL.md`); no evidence means `none`, and the
+//! record's note says which basis decided it.
+
+use crate::json::{self, Json};
+use crate::skilltest::{Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
+use std::io::Read;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Per-stream capture cap for host events (1 MiB). Longer streams
+/// are truncated and the record note says so.
+pub const HOST_OUTPUT_CAP: usize = 1024 * 1024;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
+
+#[derive(Debug, Clone)]
+pub struct HostExecConfig {
+    /// `claude-code` | `codex`
+    pub host: String,
+    /// Binary override (`--host-bin`); default `claude` / `codex`.
+    pub bin: Option<String>,
+    /// Injectable command template (`--host-cmd`): whitespace-split
+    /// with quote support, `{prompt}` `{cwd}` `{case_id}` `{model}`
+    /// placeholders; without `{prompt}` the prompt is appended.
+    /// The template host must print Claude stream-json, Codex
+    /// `--json` JSONL, or the plain `actual_skill:`/`tool_call:`/
+    /// `model:` lines documented in docs/skill-compat.md.
+    pub cmd_template: Option<String>,
+    pub model: Option<String>,
+    pub timeout_secs: u64,
+    pub isolated_home: bool,
+}
+
+/// (exit code, English, Chinese). Host unavailable / auth / timeout
+/// is 3 (environment), a bad template is 2 (usage).
+pub type HostExecError = (u8, String, String);
+
+fn err3(en: String, zh: String) -> HostExecError {
+    (3, en, zh)
+}
+
+#[derive(Debug)]
+pub struct HostExecOutcome {
+    pub runs: Vec<HostRun>,
+    pub host_version: String,
+    /// Human-readable invocation shape (no prompt content).
+    pub command_label: String,
+}
+
+struct ProcOut {
+    exit_code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+    timed_out: bool,
+    elapsed_ms: u128,
+}
+
+type SharedBuf = Arc<Mutex<(Vec<u8>, bool, bool)>>;
+
+fn read_capped<R: Read + Send + 'static>(mut pipe: R) -> SharedBuf {
+    let shared: SharedBuf = Arc::new(Mutex::new((Vec::new(), false, false)));
+    let writer = Arc::clone(&shared);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Ok(mut guard) = writer.lock() {
+                        let room = HOST_OUTPUT_CAP.saturating_sub(guard.0.len());
+                        if room == 0 {
+                            guard.1 = true;
+                        } else {
+                            let take = room.min(n);
+                            guard.0.extend_from_slice(&chunk[..take]);
+                            if take < n {
+                                guard.1 = true;
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        if let Ok(mut guard) = writer.lock() {
+            guard.2 = true;
+        }
+    });
+    shared
+}
+
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pgid = child.id();
+        let killed = Command::new("/bin/kill")
+            .args(["-KILL", "--", &format!("-{pgid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if killed {
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
+fn run_capped(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    envs: &[(String, String)],
+    timeout: Duration,
+) -> Result<ProcOut, std::io::Error> {
+    let start = Instant::now();
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("PAGER", "cat")
+        .env("GIT_PAGER", "cat")
+        .env("MANPAGER", "cat")
+        .env("EDITOR", "false")
+        .env("VISUAL", "false")
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn()?;
+    let out_buf = child.stdout.take().map(read_capped);
+    let err_buf = child.stderr.take().map(read_capped);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    timed_out = true;
+                    kill_tree(&mut child);
+                    break child.wait().ok();
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(_) => break None,
+        }
+    };
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let done = |b: &Option<SharedBuf>| {
+        b.as_ref()
+            .map(|s| s.lock().map(|g| g.2).unwrap_or(true))
+            .unwrap_or(true)
+    };
+    while Instant::now() < deadline && !(done(&out_buf) && done(&err_buf)) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !(done(&out_buf) && done(&err_buf)) {
+        kill_tree(&mut child);
+        let grace = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < grace && !(done(&out_buf) && done(&err_buf)) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let take = |b: Option<SharedBuf>| -> (String, bool) {
+        match b {
+            None => (String::new(), false),
+            Some(s) => match s.lock() {
+                Ok(g) => (String::from_utf8_lossy(&g.0).to_string(), g.1 || !g.2),
+                Err(_) => (String::new(), true),
+            },
+        }
+    };
+    let (stdout, stdout_truncated) = take(out_buf);
+    let (stderr, stderr_truncated) = take(err_buf);
+    Ok(ProcOut {
+        exit_code: status.and_then(|s| s.code()),
+        stdout,
+        stderr,
+        stdout_truncated,
+        stderr_truncated,
+        timed_out,
+        elapsed_ms: start.elapsed().as_millis(),
+    })
+}
+
+/// Split a command template honoring single/double quotes and
+/// backslash escapes inside double quotes. No shell is involved:
+/// the result is an argv array, so prompts cannot inject flags
+/// through quoting tricks.
+pub fn split_template(template: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut chars = template.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    match chars.next() {
+                        Some(n) => cur.push(n),
+                        None => return Err("trailing backslash in --host-cmd".into()),
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    started = true;
+                }
+                c if c.is_whitespace() => {
+                    if started || !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                        started = false;
+                    }
+                }
+                '\\' => match chars.next() {
+                    Some(n) => {
+                        cur.push(n);
+                        started = true;
+                    }
+                    None => return Err("trailing backslash in --host-cmd".into()),
+                },
+                _ => {
+                    cur.push(c);
+                    started = true;
+                }
+            },
+        }
+    }
+    if quote.is_some() {
+        return Err("unterminated quote in --host-cmd".into());
+    }
+    if started || !cur.is_empty() {
+        out.push(cur);
+    }
+    if out.is_empty() {
+        return Err("--host-cmd is empty".into());
+    }
+    Ok(out)
+}
+
+fn default_bin(host: &str) -> &'static str {
+    if host == "codex" {
+        "codex"
+    } else {
+        "claude"
+    }
+}
+
+/// Built-in invocation shapes, from each host's own documented
+/// non-interactive mode (verified against `codex exec --help`
+/// locally; Claude Code `-p --output-format stream-json` per its
+/// headless docs). Returns (program, args, label).
+fn build_command(
+    cfg: &HostExecConfig,
+    case: &Case,
+    cwd: &Path,
+) -> Result<(String, Vec<String>, String), HostExecError> {
+    if let Some(template) = &cfg.cmd_template {
+        let parts = split_template(template).map_err(|e| {
+            (
+                2,
+                format!("bad --host-cmd: {e}"),
+                format!("--host-cmd 无效：{e}"),
+            )
+        })?;
+        let mut argv: Vec<String> = Vec::new();
+        let mut saw_prompt = false;
+        for part in &parts {
+            let mut v = part.clone();
+            if v.contains("{prompt}") {
+                saw_prompt = true;
+                v = v.replace("{prompt}", &case.prompt);
+            }
+            v = v
+                .replace("{cwd}", &cwd.display().to_string())
+                .replace("{case_id}", &case.id)
+                .replace("{model}", cfg.model.as_deref().unwrap_or(""));
+            argv.push(v);
+        }
+        if !saw_prompt {
+            argv.push(case.prompt.clone());
+        }
+        let program = argv.remove(0);
+        return Ok((program, argv, "custom --host-cmd template".into()));
+    }
+    let bin = cfg
+        .bin
+        .clone()
+        .unwrap_or_else(|| default_bin(&cfg.host).to_string());
+    if cfg.host == "codex" {
+        let mut args: Vec<String> = [
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "--color",
+            "never",
+            "-C",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.push(cwd.display().to_string());
+        if let Some(m) = &cfg.model {
+            args.push("-m".into());
+            args.push(m.clone());
+        }
+        args.push(case.prompt.clone());
+        Ok((
+            bin,
+            args,
+            "codex exec --json --ephemeral --ignore-user-config -s read-only".into(),
+        ))
+    } else {
+        let mut args: Vec<String> = [
+            "-p",
+            &case.prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        if let Some(m) = &cfg.model {
+            args.push("--model".into());
+            args.push(m.clone());
+        }
+        Ok((
+            bin,
+            args,
+            "claude -p <prompt> --output-format stream-json --verbose".into(),
+        ))
+    }
+}
+
+fn copy_skill_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
+    let entries =
+        std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if name == ".git" || name == "skill.lock" {
+            continue;
+        }
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+        if ft.is_symlink() {
+            // Never follow symlinks out of the skill folder.
+            continue;
+        }
+        if ft.is_dir() {
+            copy_skill_tree(&path, &dst.join(&name))?;
+        } else if ft.is_file() {
+            std::fs::copy(&path, dst.join(&name))
+                .map_err(|e| format!("cannot copy {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+pub struct Observed {
+    pub actual: Option<String>,
+    /// How `actual` was decided (for the record note).
+    pub basis: &'static str,
+    pub tool_calls: Vec<String>,
+    pub model: Option<String>,
+    pub completed: bool,
+    pub error: Option<String>,
+}
+
+fn note_tool(obs: &mut Observed, name: &str) {
+    if !name.is_empty() && obs.tool_calls.len() < 200 {
+        obs.tool_calls.push(name.to_string());
+    }
+}
+
+fn claim_skill(obs: &mut Observed, name: &str, basis: &'static str, known: &[String]) {
+    // Only skills under test can be claimed; a host-internal skill
+    // name is not evidence about this regression.
+    if obs.actual.is_none() && known.iter().any(|k| k == name) {
+        obs.actual = Some(name.to_string());
+        obs.basis = basis;
+    }
+}
+
+/// Scan one JSON value recursively for host evidence. Prompt echoes
+/// are excluded by the caller (user-role messages / thread items
+/// that merely repeat the prompt are not scanned for skill paths).
+fn scan_json(v: &Json, obs: &mut Observed, known: &[String], depth: usize) {
+    if depth > 24 {
+        return;
+    }
+    match v {
+        Json::Obj(pairs) => {
+            let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, x)| x);
+            // Claude stream-json: assistant content tool_use blocks.
+            if get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                if let Some(name) = get("name").and_then(|n| n.as_str()) {
+                    note_tool(obs, name);
+                    if name == "Skill" {
+                        if let Some(skill) = get("input")
+                            .and_then(|i| i.get("skill").or_else(|| i.get("name")))
+                            .and_then(|s| s.as_str())
+                        {
+                            // Claude may namespace as plugin:skill.
+                            let bare = skill.rsplit(':').next().unwrap_or(skill);
+                            claim_skill(obs, bare, "Skill tool invocation", known);
+                        }
+                    }
+                }
+            }
+            // Codex --json items + generic explicit fields.
+            if let Some(item) = get("item") {
+                if let Some(t) = item.get("type").and_then(|x| x.as_str()) {
+                    match t {
+                        "command_execution" => note_tool(obs, "command_execution"),
+                        "file_change" => note_tool(obs, "file_change"),
+                        "mcp_tool_call" => {
+                            let tool = item
+                                .get("tool")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("mcp_tool_call");
+                            note_tool(obs, tool);
+                        }
+                        "web_search" => note_tool(obs, "web_search"),
+                        _ => {}
+                    }
+                }
+            }
+            for key in ["actual_skill", "skill_name", "skill"] {
+                if let Some(s) = get(key).and_then(|x| x.as_str()) {
+                    let bare = s.rsplit(':').next().unwrap_or(s);
+                    claim_skill(obs, bare, "explicit skill field in host events", known);
+                }
+            }
+            if obs.model.is_none() {
+                if let Some(m) = get("model").and_then(|x| x.as_str()) {
+                    if !m.is_empty() {
+                        obs.model = Some(m.to_string());
+                    }
+                }
+            }
+            // The host opening skills/<name>/SKILL.md is how Codex
+            // loads a triggered skill; that path in a command or
+            // file event is evidence. Agent prose is not scanned
+            // (mentioning a skill is not triggering it).
+            for key in ["command", "path", "file_path", "cmd"] {
+                if let Some(s) = get(key).and_then(|x| x.as_str()) {
+                    for name in known {
+                        for pat in [
+                            format!("skills/{name}/SKILL.md"),
+                            format!("skills\\{name}\\SKILL.md"),
+                        ] {
+                            if s.contains(&pat) {
+                                claim_skill(obs, name, "host opened SKILL.md", known);
+                            }
+                        }
+                    }
+                }
+            }
+            for (_, child) in pairs {
+                scan_json(child, obs, known, depth + 1);
+            }
+        }
+        Json::Arr(items) => {
+            for item in items {
+                scan_json(item, obs, known, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parse host stdout: JSONL events (Claude stream-json / Codex
+/// --json) and/or the plain template protocol lines
+/// (`actual_skill: x`, `tool_call: y`, `model: z`).
+pub fn parse_host_output(stdout: &str, known: &[String]) -> Observed {
+    let mut obs = Observed {
+        basis: "no skill evidence in host events",
+        ..Default::default()
+    };
+    let mut saw_json = false;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('{') {
+            if let Ok(v) = json::parse(line) {
+                saw_json = true;
+                let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                // Claude result / Codex turn.completed = finished.
+                if ty == "result" || ty == "turn.completed" {
+                    obs.completed = true;
+                    if v.get("is_error") == Some(&Json::Bool(true)) {
+                        obs.completed = false;
+                        obs.error = Some(
+                            v.get("result")
+                                .and_then(|r| r.as_str())
+                                .unwrap_or("host reported an error result")
+                                .chars()
+                                .take(300)
+                                .collect(),
+                        );
+                    }
+                }
+                if ty == "turn.failed" || ty == "error" {
+                    obs.error = Some(
+                        v.get("error")
+                            .and_then(|e| e.get("message").or(Some(e)))
+                            .and_then(|m| m.as_str())
+                            .unwrap_or("host reported a failed turn")
+                            .chars()
+                            .take(300)
+                            .collect(),
+                    );
+                }
+                // Skip pure prompt echoes: Claude user messages and
+                // Codex user_message items repeat the case prompt,
+                // which may itself name a skill.
+                let is_echo = ty == "user"
+                    || v.get("item")
+                        .and_then(|i| i.get("type"))
+                        .and_then(|t| t.as_str())
+                        == Some("user_message");
+                if !is_echo {
+                    scan_json(&v, &mut obs, known, 0);
+                }
+                continue;
+            }
+        }
+        if let Some(rest) = line.strip_prefix("actual_skill:") {
+            let name = rest.trim().trim_matches('"');
+            if name != "none" && !name.is_empty() {
+                claim_skill(&mut obs, name, "template host actual_skill line", known);
+                if obs.actual.is_none() {
+                    // Template claimed a skill outside the set
+                    // under test: record it verbatim — that is a
+                    // wrong-skill observation, not noise.
+                    obs.actual = Some(name.to_string());
+                    obs.basis = "template host actual_skill line";
+                }
+            }
+            obs.completed = true;
+        } else if let Some(rest) = line.strip_prefix("tool_call:") {
+            note_tool(&mut obs, rest.trim());
+        } else if let Some(rest) = line.strip_prefix("model:") {
+            if obs.model.is_none() {
+                obs.model = Some(rest.trim().to_string());
+            }
+        }
+    }
+    if saw_json && obs.error.is_none() && !obs.completed {
+        // Events flowed but no completion marker: the host may
+        // still have finished (older versions); exit code decides
+        // in the caller. Mark completed only via exit status.
+    }
+    obs
+}
+
+fn first_line(s: &str) -> String {
+    s.lines()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
+fn looks_like_auth_failure(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    [
+        "not logged in",
+        "please log in",
+        "login required",
+        "unauthorized",
+        "authentication",
+        "api key",
+        "invalid_api_key",
+        "401",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
+}
+
+/// Run every case that targets `cfg.host` in a fresh isolated
+/// workspace. Any environment failure aborts the whole regression
+/// with exit 3 — partial records from a broken host would read as
+/// measured data they are not.
+pub fn run_host_cases(
+    cfg: &HostExecConfig,
+    cases: &[Case],
+    skills: &[SkillInfo],
+    date: &str,
+) -> Result<HostExecOutcome, HostExecError> {
+    let selected: Vec<&Case> = cases
+        .iter()
+        .filter(|c| match c.host.as_deref() {
+            None | Some("both") => true,
+            Some(h) => h == cfg.host,
+        })
+        .collect();
+    if selected.is_empty() {
+        return Err((
+            2,
+            format!("no cases target host `{}`", cfg.host),
+            format!("没有用例指向宿主 `{}`", cfg.host),
+        ));
+    }
+    let known: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
+
+    // Isolated workspace: skills installed project-locally where
+    // the host discovers them; originals never touched.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!(
+        "pipefit-host-exec-{}-{}",
+        std::process::id(),
+        nanos
+    ));
+    let workspace = root.join("workspace");
+    let skills_root = if cfg.host == "codex" {
+        workspace.join(".agents/skills")
+    } else {
+        workspace.join(".claude/skills")
+    };
+    let setup = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&skills_root)
+            .map_err(|e| format!("cannot create {}: {e}", skills_root.display()))?;
+        for skill in skills {
+            copy_skill_tree(&skill.dir, &skills_root.join(&skill.name))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = setup {
+        let _ = std::fs::remove_dir_all(&root);
+        return Err(err3(
+            format!("host-exec workspace setup failed: {e}"),
+            format!("宿主回归隔离工作区准备失败：{e}"),
+        ));
+    }
+
+    let mut envs: Vec<(String, String)> = Vec::new();
+    if cfg.isolated_home {
+        let home = root.join("home");
+        let _ = std::fs::create_dir_all(&home);
+        envs.push(("HOME".into(), home.display().to_string()));
+        envs.push((
+            "CODEX_HOME".into(),
+            root.join("codex-home").display().to_string(),
+        ));
+        envs.push((
+            "CLAUDE_CONFIG_DIR".into(),
+            root.join("claude-config").display().to_string(),
+        ));
+    }
+
+    // Availability + version first: a missing host must fail
+    // before any case runs, with a clear bilingual message.
+    let probe_program = match &cfg.cmd_template {
+        Some(t) => split_template(t)
+            .map_err(|e| {
+                (
+                    2,
+                    format!("bad --host-cmd: {e}"),
+                    format!("--host-cmd 无效：{e}"),
+                )
+            })?
+            .into_iter()
+            .next()
+            .unwrap_or_default(),
+        None => cfg
+            .bin
+            .clone()
+            .unwrap_or_else(|| default_bin(&cfg.host).to_string()),
+    };
+    let version_out = run_capped(
+        &probe_program,
+        &["--version".to_string()],
+        &workspace,
+        &envs,
+        Duration::from_secs(15),
+    );
+    let host_version = match version_out {
+        Ok(out) if out.exit_code == Some(0) && !first_line(&out.stdout).is_empty() => {
+            first_line(&out.stdout)
+        }
+        Ok(out) => {
+            let detail = first_line(&out.stderr);
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!(
+                    "host `{}` is not usable: `{} --version` exited {:?}{}. No host run was performed and no record was fabricated; install/log in to the host or pass --host-bin/--host-cmd.",
+                    cfg.host,
+                    probe_program,
+                    out.exit_code,
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({detail})")
+                    }
+                ),
+                format!(
+                    "宿主 `{}` 不可用：`{} --version` 退出码 {:?}{}。未运行任何宿主用例、未生成任何记录；请安装/登录宿主，或用 --host-bin/--host-cmd 指定。",
+                    cfg.host,
+                    probe_program,
+                    out.exit_code,
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!("（{detail}）")
+                    }
+                ),
+            ));
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!(
+                    "host `{}` not found: cannot start `{}` ({e}). No host run was performed and no record was fabricated; install the host CLI or pass --host-bin/--host-cmd.",
+                    cfg.host, probe_program
+                ),
+                format!(
+                    "找不到宿主 `{}`：无法启动 `{}`（{e}）。未运行任何宿主用例、未生成任何记录；请安装宿主 CLI，或用 --host-bin/--host-cmd 指定。",
+                    cfg.host, probe_program
+                ),
+            ));
+        }
+    };
+
+    // Codex preflight: an unauthenticated `codex exec` can hang
+    // instead of erroring (observed locally), so check
+    // `codex login status` first and fail fast with the real
+    // reason. Gated on the version banner so template/fake hosts
+    // that merely borrow the codex label are not held to it.
+    if cfg.host == "codex" && cfg.cmd_template.is_none() && host_version.starts_with("codex") {
+        let status = run_capped(
+            &probe_program,
+            &["login".to_string(), "status".to_string()],
+            &workspace,
+            &envs,
+            Duration::from_secs(15),
+        );
+        let logged_in = matches!(&status, Ok(out) if out.exit_code == Some(0));
+        if !logged_in {
+            let detail = match &status {
+                Ok(out) => first_line(&format!("{}{}", out.stdout, out.stderr)),
+                Err(e) => e.to_string(),
+            };
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!(
+                    "host `codex` ({host_version}) is installed but not logged in (`codex login status`: {}). No case was run and no record was fabricated; run `codex login` first, then re-run --host-exec.",
+                    if detail.is_empty() { "non-zero exit".into() } else { detail.clone() }
+                ),
+                format!(
+                    "宿主 `codex`（{host_version}）已安装但未登录（`codex login status`：{}）。未运行任何用例、未生成任何记录；请先 `codex login` 再重跑 --host-exec。",
+                    if detail.is_empty() { "非零退出".to_string() } else { detail }
+                ),
+            ));
+        }
+    }
+
+    let mut runs: Vec<HostRun> = Vec::new();
+    let mut command_label = String::new();
+    for case in &selected {
+        let (program, args, label) = build_command(cfg, case, &workspace)?;
+        command_label = label;
+        let out = run_capped(
+            &program,
+            &args,
+            &workspace,
+            &envs,
+            Duration::from_secs(cfg.timeout_secs.max(1)),
+        )
+        .map_err(|e| {
+            err3(
+                format!(
+                    "host `{}` could not start for case `{}`: {e}. Regression aborted; no record fabricated for this case.",
+                    cfg.host, case.id
+                ),
+                format!(
+                    "宿主 `{}` 在用例 `{}` 无法启动：{e}。回归已中止，未为该用例生成记录。",
+                    cfg.host, case.id
+                ),
+            )
+        })?;
+        if out.timed_out {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!(
+                    "host `{}` timed out after {}s on case `{}` (process group killed). Regression aborted; raise --host-timeout or check the host login.",
+                    cfg.host, cfg.timeout_secs, case.id
+                ),
+                format!(
+                    "宿主 `{}` 在用例 `{}` 超时（{} 秒，已杀进程组）。回归已中止；可加大 --host-timeout 或检查宿主登录状态。",
+                    cfg.host, case.id, cfg.timeout_secs
+                ),
+            ));
+        }
+        let obs = parse_host_output(&out.stdout, &known);
+        let combined_err = format!("{}\n{}", out.stderr, obs.error.clone().unwrap_or_default());
+        if out.exit_code != Some(0) || obs.error.is_some() {
+            let detail = first_line(&combined_err);
+            let auth = looks_like_auth_failure(&combined_err);
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!(
+                    "host `{}` failed on case `{}` (exit {:?}{}): {}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.{}",
+                    cfg.host,
+                    case.id,
+                    out.exit_code,
+                    if auth { ", looks like login/auth" } else { "" },
+                    if detail.is_empty() { "no error output".into() } else { detail },
+                    if auth {
+                        " Log in to the host first (or set its API-key environment variable), then re-run."
+                    } else {
+                        ""
+                    }
+                ),
+                format!(
+                    "宿主 `{}` 在用例 `{}` 失败（退出码 {:?}{}）：{}。回归已中止；这是环境失败、不是触发结果，未生成任何记录。{}",
+                    cfg.host,
+                    case.id,
+                    out.exit_code,
+                    if auth { "，疑似未登录/鉴权" } else { "" },
+                    if first_line(&combined_err).is_empty() {
+                        "无错误输出".to_string()
+                    } else {
+                        first_line(&combined_err)
+                    },
+                    if auth {
+                        "请先登录宿主（或设置其 API key 环境变量）再重跑。"
+                    } else {
+                        ""
+                    }
+                ),
+            ));
+        }
+        let model = obs
+            .model
+            .clone()
+            .or_else(|| cfg.model.clone())
+            .unwrap_or_else(|| "unknown (host did not report)".to_string());
+        let mut note = format!(
+            "pipefit --host-exec automatic run; isolated temp workspace, skills installed project-locally; actual_skill basis: {}; host exit 0 in {}ms",
+            obs.basis, out.elapsed_ms
+        );
+        if out.stdout_truncated || out.stderr_truncated {
+            note.push_str(&format!(
+                "; host output truncated at {HOST_OUTPUT_CAP} bytes per stream"
+            ));
+        }
+        if cfg.cmd_template.is_some() {
+            note.push_str("; via --host-cmd template");
+        }
+        runs.push(HostRun {
+            case_id: case.id.clone(),
+            host: cfg.host.clone(),
+            host_version: host_version.clone(),
+            model,
+            model_version: None,
+            date: date.to_string(),
+            prompt: Some(case.prompt.clone()),
+            expect_skill: Some(case.expect.clone()),
+            actual: obs.actual.clone(),
+            tool_calls: Some(obs.tool_calls.clone()),
+            outcome_matches_expected: None,
+            lang: case.lang.clone(),
+            note: Some(note),
+        });
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(HostExecOutcome {
+        runs,
+        host_version,
+        command_label,
+    })
+}
+
+fn yaml_scalar(s: &str) -> String {
+    // Double-quoted YAML scalar with escapes; safe for any text
+    // the host-run parser's decode_yaml_scalar accepts.
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Render generated records as a `pipefit-host-run/1` YAML file
+/// that `parse_host_runs` reads back unchanged.
+pub fn render_host_runs(runs: &[HostRun]) -> String {
+    let mut s = String::new();
+    s.push_str("# pipefit-host-run/1 — 由 pipefit --host-exec 自动调用本机宿主生成 / generated by pipefit --host-exec driving the local host CLI.\n");
+    s.push_str("# 每条都是真实宿主会话的观测（隔离临时工作区）；与离线模拟分开标注。\n");
+    s.push_str(&format!("format: {HOST_RUN_FORMAT}\nruns:\n"));
+    for r in runs {
+        s.push_str(&format!("  - case: {}\n", yaml_scalar(&r.case_id)));
+        s.push_str(&format!("    host: {}\n", r.host));
+        s.push_str(&format!(
+            "    host_version: {}\n",
+            yaml_scalar(&r.host_version)
+        ));
+        s.push_str(&format!("    model: {}\n", yaml_scalar(&r.model)));
+        if let Some(mv) = &r.model_version {
+            s.push_str(&format!("    model_version: {}\n", yaml_scalar(mv)));
+        }
+        s.push_str(&format!("    date: {}\n", r.date));
+        if let Some(p) = &r.prompt {
+            s.push_str(&format!("    prompt: {}\n", yaml_scalar(p)));
+        }
+        if let Some(expect) = &r.expect_skill {
+            s.push_str(&format!(
+                "    expect_skill: {}\n",
+                expect.as_deref().unwrap_or("none")
+            ));
+        }
+        s.push_str(&format!(
+            "    actual_skill: {}\n",
+            r.actual.as_deref().unwrap_or("none")
+        ));
+        if let Some(calls) = &r.tool_calls {
+            let safe: Vec<String> = calls
+                .iter()
+                .map(|c| c.replace(',', " ").replace('[', "(").replace(']', ")"))
+                .collect();
+            s.push_str(&format!("    tool_calls: [{}]\n", safe.join(", ")));
+        }
+        if let Some(o) = r.outcome_matches_expected {
+            s.push_str(&format!("    outcome_matches_expected: {o}\n"));
+        }
+        if let Some(lang) = &r.lang {
+            s.push_str(&format!("    lang: {}\n", yaml_scalar(lang)));
+        }
+        if let Some(note) = &r.note {
+            s.push_str(&format!("    note: {}\n", yaml_scalar(note)));
+        }
+    }
+    s
+}
+
+pub fn normalize_host(value: &str) -> Option<String> {
+    match value.to_ascii_lowercase().as_str() {
+        "claude-code" | "claude" => Some("claude-code".into()),
+        "codex" => Some("codex".into()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skilltest::parse_host_runs;
+
+    fn known() -> Vec<String> {
+        vec!["csv-review".into(), "image-fix".into()]
+    }
+
+    #[test]
+    fn split_template_quotes_and_placeholders() {
+        let parts = split_template("/opt/my host/run --prompt \"{prompt}\" 'a b'").unwrap();
+        assert_eq!(
+            parts,
+            vec!["/opt/my", "host/run", "--prompt", "{prompt}", "a b"]
+        );
+        assert!(split_template("\"unterminated").is_err());
+        assert!(split_template("   ").is_err());
+    }
+
+    #[test]
+    fn parse_claude_stream_json_skill_tool() {
+        let stdout = concat!(
+            "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-test-1\"}\n",
+            "{\"type\":\"user\",\"message\":{\"content\":\"check csv-review please\"}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Skill\",\"input\":{\"skill\":\"csv-review\"}},{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"x.csv\"}}]}}\n",
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}\n"
+        );
+        let obs = parse_host_output(stdout, &known());
+        assert_eq!(obs.actual.as_deref(), Some("csv-review"));
+        assert_eq!(obs.tool_calls, vec!["Skill", "Read"]);
+        assert_eq!(obs.model.as_deref(), Some("claude-test-1"));
+        assert!(obs.completed);
+    }
+
+    #[test]
+    fn parse_codex_jsonl_skill_md_open_and_no_trigger() {
+        let stdout = concat!(
+            "{\"type\":\"thread.started\",\"thread_id\":\"t1\"}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"user_message\",\"text\":\"use csv-review\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"cat .agents/skills/csv-review/SKILL.md\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"image-fix would also work\"}}\n",
+            "{\"type\":\"turn.completed\"}\n"
+        );
+        let obs = parse_host_output(stdout, &known());
+        assert_eq!(obs.actual.as_deref(), Some("csv-review"));
+        assert_eq!(obs.tool_calls, vec!["command_execution"]);
+        assert!(obs.completed);
+
+        // Prose mentioning a skill + prompt echo is not a trigger.
+        let none = parse_host_output(
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"csv-review is a skill\"}}\n{\"type\":\"turn.completed\"}\n",
+            &known(),
+        );
+        assert_eq!(none.actual, None);
+    }
+
+    #[test]
+    fn parse_template_protocol_and_error_result() {
+        let obs = parse_host_output(
+            "model: fake-1\ntool_call: Read\nactual_skill: image-fix\n",
+            &known(),
+        );
+        assert_eq!(obs.actual.as_deref(), Some("image-fix"));
+        assert_eq!(obs.model.as_deref(), Some("fake-1"));
+
+        let err = parse_host_output(
+            "{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}\n",
+            &known(),
+        );
+        assert!(err.error.is_some());
+        assert!(looks_like_auth_failure("Not logged in"));
+    }
+
+    #[test]
+    fn render_round_trips_through_host_run_parser() {
+        let runs = vec![HostRun {
+            case_id: "csv-zh".into(),
+            host: "codex".into(),
+            host_version: "codex-cli 0.0.0-test".into(),
+            model: "unknown (host did not report)".into(),
+            model_version: None,
+            date: "2026-12-29".into(),
+            prompt: Some("帮我检查 \"这个\" CSV".into()),
+            expect_skill: Some(Some("csv-review".into())),
+            actual: None,
+            tool_calls: Some(vec!["command_execution".into()]),
+            outcome_matches_expected: None,
+            lang: Some("zh".into()),
+            note: Some("basis: no skill evidence".into()),
+        }];
+        let text = render_host_runs(&runs);
+        let parsed = parse_host_runs(&text).unwrap();
+        assert_eq!(parsed, runs);
+    }
+
+    #[test]
+    fn missing_host_is_environment_error_not_record() {
+        let cfg = HostExecConfig {
+            host: "codex".into(),
+            bin: Some("/definitely/not/a/host-binary-xyz".into()),
+            cmd_template: None,
+            model: None,
+            timeout_secs: 5,
+            isolated_home: false,
+        };
+        let cases = vec![Case {
+            id: "c1".into(),
+            prompt: "hi".into(),
+            expect: None,
+            lang: None,
+            host: None,
+        }];
+        let dir =
+            std::env::temp_dir().join(format!("pipefit-hostexec-test-{}", std::process::id()));
+        let skill_dir = dir.join("csv-review");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: csv-review\ndescription: review csv files\n---\nbody\n",
+        )
+        .unwrap();
+        let skills = vec![crate::skilltest::load_skill(&skill_dir).unwrap()];
+        let err = run_host_cases(&cfg, &cases, &skills, "2026-12-29").unwrap_err();
+        assert_eq!(err.0, 3);
+        assert!(err.1.contains("no record was fabricated"));
+        assert!(err.2.contains("未生成任何记录"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

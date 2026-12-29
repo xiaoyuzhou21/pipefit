@@ -104,7 +104,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.43
+pipefit: 0.2.44
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -203,8 +203,9 @@ pipefit skill test ./skills/* --cases skill-tests.yaml \
   计数，来源标明 host-run，与模拟行分开。
 - 记录中本次模拟没有的（用例， 宿主）标 `unmatched` 保留，
   不静默丢弃；积累文件可以包含本次没跑的用例。
-- pipefit 不运行宿主、不产生实测数据；没有真实运行证据就
-  没有 host-run 行，不编造。
+- 默认 pipefit 不运行宿主、不产生实测数据；没有真实运行证据
+  就没有 host-run 行，不编造。显式 `--host-exec` 时 pipefit
+  亲自调用本机宿主生成记录（见下节），来源标明 host-exec。
 
 Calibration needs real data: install the skills into a real
 host, send case prompts verbatim, record what actually
@@ -220,9 +221,79 @@ as measurement). Deviation is sim-vs-host; `host_pass` tracks
 host-vs-expectation separately. The JSON `host_run` object
 carries per-record rows and class counts, labelled host-run,
 separate from simulated rows. Unmatched (case, host) records
-are reported, never dropped. pipefit runs no host and produces
-no measured data; without real run evidence there are no
-host-run rows, and none are invented.
+are reported, never dropped. By default pipefit runs no host
+and produces no measured data; without real run evidence there
+are no host-run rows, and none are invented. Explicit
+`--host-exec` (next section) drives the local host itself and
+labels its rows host-exec.
+
+## 自动宿主回归 / Automatic host regression (`--host-exec`)
+
+`--host-exec claude-code|codex` 让 pipefit 亲自调用本机已安装、
+已登录的宿主 CLI，逐条用例开新会话真跑，生成
+`pipefit-host-run/1` 记录并直接输出模拟-真实偏差。这是全工具
+唯一会运行真实宿主的路径，显式 opt-in，默认绝不触发；可能
+消耗宿主模型额度，宿主也可能调用工具。
+
+```sh
+pipefit skill test ./skills/* --cases skill-tests.yaml \
+  --host-exec codex --host-out host-run.yaml
+pipefit skill test ./skills/* --cases skill-tests.yaml \
+  --host-exec claude-code --host-model <id> --host-timeout 300
+# 自备宿主/包装脚本：命令模板（{prompt} {cwd} {case_id} {model}，
+# 无 {prompt} 时 prompt 追加为最后一个参数；不经 shell）
+pipefit skill test ./my-skill --cases skill-tests.yaml \
+  --host-exec codex --host-cmd '/opt/my-host run {prompt}'
+```
+
+- 隔离：每轮在临时工作区运行，skill 复制进项目本地发现目录
+  （Codex `.agents/skills/`、Claude Code `.claude/skills/`），
+  原件不动；stdin 关闭；单条超时（默认 180 秒）杀进程组；
+  输出每流上限 1 MiB 并在记录 note 标注截断；Codex 固定
+  `exec --json --ephemeral --ignore-user-config --ignore-rules
+  -s read-only`，Claude Code 用 `-p --output-format stream-json
+  --verbose` 且不加任何权限绕过参数。HOME 默认继承（保住宿主
+  登录态）；`--host-isolated-home` 改临时 HOME，鉴权靠环境变量
+  API key。`--host-bin` 指定宿主二进制路径。
+- 判定：`actual_skill` 只认宿主事件流证据——Skill 工具调用、
+  显式 skill 字段、或宿主打开 `skills/<名>/SKILL.md`；无证据
+  记 `none`，判定依据写进记录 note。工具调用、宿主版本、模型
+  （宿主未报告且未给 `--host-model` 时如实记 unknown）一并入账。
+  自定义模板宿主须输出 Claude stream-json、Codex `--json`
+  JSONL，或纯文本协议行 `actual_skill: <名|none>` /
+  `tool_call: <名>` / `model: <id>`。
+- 退出码：实际触发≠期望退出 1（模拟预测对了也不放行）；
+  `--fail-on-deviation` 另对模拟-真实偏差把关；宿主缺失、
+  未登录、超时、宿主报错退出 3（环境失败，非触发判定），
+  中英报错且绝不生成伪记录。Codex 先查 `login status` 快速
+  失败（未登录时 `codex exec` 可能挂起）。`--host-out` 写出的
+  记录可直接用 `--host-run` 回读对比。
+
+`--host-exec claude-code|codex` makes pipefit drive your locally
+installed, logged-in host CLI itself: one fresh session per
+case in an isolated temp workspace (skills copied into the
+project-local discovery dir, originals untouched, stdin closed,
+per-case timeout with process-group kill, 1 MiB/stream output
+cap noted in the record). Codex is pinned to `exec --json
+--ephemeral --ignore-user-config --ignore-rules -s read-only`;
+Claude Code runs `-p --output-format stream-json --verbose`
+with no permission-bypass flags. HOME is inherited by default
+so the host login keeps working; `--host-isolated-home` swaps
+in a temp HOME (auth via environment API keys). This is the
+only path that runs a real host, it is explicit opt-in, and it
+may spend host model quota. `actual_skill` is claimed only
+from host event evidence (Skill tool invocation, explicit
+skill field, or the host opening `skills/<name>/SKILL.md`);
+no evidence records `none` with the basis in the note. A custom
+`--host-cmd` template (placeholders `{prompt}` `{cwd}`
+`{case_id}` `{model}`, no shell) must print Claude stream-json,
+Codex `--json` JSONL, or the plain `actual_skill:` /
+`tool_call:` / `model:` lines. Exit codes: actual != expected
+exits 1; `--fail-on-deviation` also gates sim-vs-host
+deviation; missing host / not logged in / timeout / host error
+exits 3 (environment failure, not a trigger verdict) with a
+bilingual message and no fabricated record. `--host-out`
+records round-trip through `--host-run`.
 
 ## 兼容性矩阵 / Compatibility matrix
 

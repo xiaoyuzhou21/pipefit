@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.43
+      - uses: xiaoyuzhou21/pipefit@v0.2.44
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -51,8 +51,9 @@ referenced files, dangerous instructions and context budget with
 stable diagnostic codes (`PF-SKILL-*`, error/warning/info, each with
 a fix suggestion and docs link), then `pack`/`verify` share the
 skill deterministically by hash. Zero dependencies, single binary
-(~634 KiB stripped Linux x86_64, measured 2026-12-28), no network,
-no telemetry, read-only by default.
+(~634 KiB stripped Linux x86_64, measured 2026-12-28), no network
+by default (explicit `--host-exec` runs your local host), no
+telemetry, read-only by default.
 
 ## Install
 
@@ -124,6 +125,10 @@ pipefit skill test ./my-skill --cases skill-tests.yaml
 # (agree / sim-overpredict / sim-underpredict / wrong-skill).
 pipefit skill test ./my-skill --cases skill-tests.yaml --record host-run.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
+# Automatic host regression: pipefit drives your logged-in local
+# codex/claude per case (explicit opt-in, isolated temp workspace,
+# may spend host quota; missing/not-logged-in host exits 3).
+pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
 ```
@@ -221,10 +226,13 @@ always redacted. Details: [docs/mcp.md](docs/mcp.md).
 
 ## Safety & trust
 
-No network, no uploads, no telemetry. `skill validate` is read-only
-and never executes skill content; probing runs only allowlisted
-`--help`/`--version`/one invalid flag with timeouts — a measuring
-tool, not a sandbox. Release integrity: `SHA256SUMS.txt`, build
+No uploads, no telemetry. `skill validate` is read-only and never
+executes skill content; probing runs only allowlisted
+`--help`/`--version`/one invalid flag with timeouts. The sole
+exception is explicit `skill test --host-exec`, which drives your
+logged-in local Claude Code/Codex per case in an isolated temp
+workspace (may spend host quota; the host may use the network or
+call tools) — a measuring tool, not a sandbox. Release integrity: `SHA256SUMS.txt`, build
 attestations and an SBOM per release; builds are not code-signed
 (stated plainly). Full threat model, known limitations and
 verification commands: [docs/security.md](docs/security.md) ·

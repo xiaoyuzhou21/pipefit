@@ -18,6 +18,7 @@ mod config;
 mod describe;
 #[cfg(test)]
 mod fuzz_tests;
+mod hostexec;
 mod i18n;
 mod json;
 mod mcp;
@@ -67,39 +68,41 @@ Commands:
   probe <cli>...      Score one or more CLIs 0-100 (leaderboard if many)
   badge <cli>         Emit an SVG score badge (or shields endpoint JSON)
   mcp                 Serve probe/skill tools over MCP (stdio JSON-RPC)
-  skill validate <dir>...  Lint skill folder(s) (SKILL.md + references)
-  skill fix <dir>       Preview frontmatter repairs as a diff (dry-run;
-                        --apply writes). Body is never touched
+  skill validate <dir>...  Lint skill folder(s)
+  skill fix <dir>       Preview frontmatter repairs (dry-run diff;
+                        --apply writes; body untouched)
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
   skill test <dir>... --cases <file.yaml>
-                        Simulated trigger regression (offline lexical
-                        sim; not a measured host trigger rate)
+                        Simulated trigger regression (offline sim;
+                        not a measured host trigger rate)
   skill lock <dir>      Write skill.lock (file hashes, rules,
                         allowed tools); --check verifies drift
-  describe [check|scan|simulate|mcp|stress]  Skill/MCP listing bill
+  describe [check|scan|simulate|mcp|stress]  Listing bill
 
 Options:
   --json              Machine JSON report
   --format <f>        validate: human|json|sarif|github
-  --fail-under <n>    CI gate: exit 1 if any score is below n
-  --file <list>       Read targets from a file, one per line (# comments)
-  --baseline <file>   Compare against a previous --json report (diff)
-  --fail-on-regression  With --baseline: exit 1 if the score dropped
-  --fix               Print copy-pasteable fix snippets for lost points
-  --apply             skill fix only: write the previewed repairs
-                        (default dry-run diff; exit 1 while pending)
-  --strict            Skill validate/pack: warnings also fail (CI gate)
-  --config <file>     Skill validate/pack: team config pipefit.toml
-                        (default: nearest upward; docs/team-config.md)
+  --fail-under <n>    CI gate: exit 1 if score below n
+  --file <list>       Targets from file, one per line
+  --baseline <file>   Compare vs previous --json report
+  --fail-on-regression  With --baseline: exit 1 on score drop
+  --fix               Print fix snippets for lost points
+  --apply             skill fix: write repairs (else dry-run)
+  --strict            validate/pack: warnings also fail
+  --config <file>     validate/pack: team config pipefit.toml
   --no-config         Skill validate/pack: ignore any pipefit.toml
   --cases <file.yaml> skill test/lock: trigger test cases file
   --host <h>          skill test: claude-code | codex | both (default both)
   --context <n>       skill test: host context window (200k, 1m, unknown)
-  --host-run <file>     skill test: recorded host runs (YAML/JSON);
-                        deviation report, measured separate from sim
-  --fail-on-deviation With --host-run: exit 1 on any deviation
+  --host-run <file>     skill test: recorded host runs; deviation
+  --fail-on-deviation Exit 1 on any sim-vs-host deviation
   --record <file.yaml>  skill test: host-run template from --cases
+  --host-exec <h>     skill test: AUTOMATIC host regression — run
+                        local claude-code|codex per case, isolated
+                        temp workspace (opt-in; may spend quota).
+                        Plus --host-bin/--host-cmd <tmpl>/--host-model
+                        /--host-timeout <s>/--host-out/--host-isolated-home
   --check             skill lock: verify against existing skill.lock
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
@@ -112,34 +115,26 @@ Options:
   -h, --help          Show this help
   -V, --version       Show version
 
-Only safe probes run (--help/-h, --version/-V, one invalid flag),
-each with a 3s timeout, closed stdin, capped output.
+Default probes only: --help/-h, --version/-V, one invalid flag (3s
+timeout, closed stdin, capped output). Sole exception: explicit
+`skill test --host-exec` runs your local host per case, isolated.
 
 Examples:
   pipefit probe git
-  pipefit probe git curl ls --json
   pipefit probe ./my-cli --fail-under 80 --fix --lang zh
-  pipefit probe ./my-cli --baseline last.json --fail-on-regression
-  pipefit badge ./my-cli --out badge.svg
-  pipefit skill validate ./my-skill --json   # lint a Claude Code / Codex skill
-  pipefit skill fix ./my-skill               # dry-run diff; add --apply to write
+  pipefit skill validate ./my-skill --json
   pipefit skill pack ./my-skill --out my-skill.zip
   pipefit skill test ./my-skill --cases skill-tests.yaml
-  pipefit skill lock ./my-skill && pipefit skill lock --check ./my-skill
-  pipefit describe check --lang zh   # installed but never triggers?
+  pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
+  pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
+  pipefit skill lock ./my-skill --check
 
-Environment:
-  LANG / LC_ALL / LC_MESSAGES
-             Locale; containing zh means Chinese (unless --lang given)
-  NO_COLOR   Accepted; output is always plain text, never colored
+Environment: LANG/LC_ALL (zh = Chinese unless --lang), NO_COLOR.
 
 Exit codes:
-  0  ok / gate passed (warnings/info may exist; --strict fails warnings)
-  1  findings or gate failed (error diagnostics, score below
-     --fail-under, regression, verify mismatch, ...)
-  2  usage error, or probe target could not be started
-  3  internal or IO failure (cannot read/write files, broken pipe
-     on the MCP transport, unexpected internal error)
+  0  ok / gate passed   1  findings or gate failed
+  2  usage error        3  internal/IO failure, or --host-exec host
+     missing/not logged in/timed out (environment, not a verdict)
 
 Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
@@ -189,6 +184,12 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
                         偏差时以 1 退出
   --record <文件.yaml>  skill test：按 --cases 生成宿主记录骨架
                         （只是模板，不跑宿主）
+  --host-exec <h>     skill test：自动宿主回归——pipefit 亲自调用本机
+                        claude-code|codex，在隔离临时工作区逐条跑用例
+                        （显式 opt-in；可能消耗宿主模型额度）。配套：
+                        --host-bin <路径> --host-cmd <模板>
+                        --host-model <id> --host-timeout <秒=180>
+                        --host-out <文件> --host-isolated-home
   --check             skill lock：对照已有 skill.lock 校验
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
@@ -201,8 +202,9 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   -h, --help          显示本帮助
   -V, --version       显示版本
 
-只运行安全探测（--help/-h、--version/-V、一个无效参数），
-每次 3 秒超时、stdin 关闭、输出有上限。
+默认只运行安全探测（--help/-h、--version/-V、一个无效参数），
+每次 3 秒超时、stdin 关闭、输出有上限。唯一例外是显式
+`skill test --host-exec`：在隔离临时工作区调用本机宿主逐条跑用例。
 
 示例 Examples:
   pipefit probe git
@@ -227,7 +229,8 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   1  有问题或门禁未通过（错误级诊断、分数低于 --fail-under、
      出现回归、verify 不匹配等）
   2  用法错误，或 probe 目标无法启动
-  3  内部或 IO 失败（文件读写失败、MCP 管道断裂、意外内部错误）
+  3  内部或 IO 失败（文件读写失败、MCP 管道断裂、意外内部错误，
+     或 --host-exec 宿主缺失/未登录/超时——环境失败，非判定）
 
 文档 Docs: https://github.com/xiaoyuzhou21/pipefit
 ";
@@ -484,6 +487,13 @@ struct Opts {
     cases: Option<PathBuf>,
     host_run: Option<PathBuf>,
     record: Option<PathBuf>,
+    host_exec: Option<String>,
+    host_bin: Option<String>,
+    host_cmd: Option<String>,
+    host_model: Option<String>,
+    host_timeout: Option<u64>,
+    host_out: Option<PathBuf>,
+    host_isolated_home: bool,
     fail_on_deviation: bool,
     host: Option<String>,
     context: Option<String>,
@@ -560,6 +570,13 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         cases: None,
         host_run: None,
         record: None,
+        host_exec: None,
+        host_bin: None,
+        host_cmd: None,
+        host_model: None,
+        host_timeout: None,
+        host_out: None,
+        host_isolated_home: false,
         fail_on_deviation: false,
         host: None,
         context: None,
@@ -630,6 +647,13 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--out" | "-o" => Some("--out"),
             "--cases" => Some("--cases"),
             "--host-run" => Some("--host-run"),
+            "--host-exec" => Some("--host-exec"),
+            "--host-bin" => Some("--host-bin"),
+            "--host-cmd" => Some("--host-cmd"),
+            "--host-model" => Some("--host-model"),
+            "--host-timeout" => Some("--host-timeout"),
+            "--host-out" => Some("--host-out"),
+            "--host-isolated-home" => Some("--host-isolated-home"),
             "--record" => Some("--record"),
             "--fail-on-deviation" => Some("--fail-on-deviation"),
             "--host" => Some("--host"),
@@ -768,6 +792,45 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--host" => {
                 let v = take_value(args, &mut i, inline, "--host", lang)?;
                 opts.host = Some(v);
+            }
+            "--host-exec" => {
+                let v = take_value(args, &mut i, inline, "--host-exec", lang)?;
+                opts.host_exec = Some(v);
+            }
+            "--host-bin" => {
+                let v = take_value(args, &mut i, inline, "--host-bin", lang)?;
+                opts.host_bin = Some(v);
+            }
+            "--host-cmd" => {
+                let v = take_value(args, &mut i, inline, "--host-cmd", lang)?;
+                opts.host_cmd = Some(v);
+            }
+            "--host-model" => {
+                let v = take_value(args, &mut i, inline, "--host-model", lang)?;
+                opts.host_model = Some(v);
+            }
+            "--host-timeout" => {
+                let v = take_value(args, &mut i, inline, "--host-timeout", lang)?;
+                let n = v.parse::<u64>().ok().filter(|n| (1..=3600).contains(n));
+                match n {
+                    Some(n) => opts.host_timeout = Some(n),
+                    None => {
+                        return Err(match lang {
+                            Lang::Zh => format!("--host-timeout 必须是 1-3600 秒，拿到 `{v}`"),
+                            Lang::En => {
+                                format!("--host-timeout must be 1-3600 seconds, got `{v}`")
+                            }
+                        })
+                    }
+                }
+            }
+            "--host-out" => {
+                let v = take_value(args, &mut i, inline, "--host-out", lang)?;
+                opts.host_out = Some(PathBuf::from(v));
+            }
+            "--host-isolated-home" => {
+                no_value("--host-isolated-home")?;
+                opts.host_isolated_home = true;
             }
             "--context" => {
                 let v = take_value(args, &mut i, inline, "--context", lang)?;
@@ -2161,6 +2224,13 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--host-run",
             "--record",
             "--fail-on-deviation",
+            "--host-exec",
+            "--host-bin",
+            "--host-cmd",
+            "--host-model",
+            "--host-timeout",
+            "--host-out",
+            "--host-isolated-home",
         ],
         "lock" => &[
             "--help",
@@ -2812,11 +2882,57 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             lang,
         );
     };
-    if opts.fail_on_deviation && opts.host_run.is_none() {
+    if opts.fail_on_deviation && opts.host_run.is_none() && opts.host_exec.is_none() {
         return usage_error(
             lang.pick(
-                "--fail-on-deviation needs --host-run <recorded real host runs>",
-                "--fail-on-deviation 需要 --host-run <真实宿主实测记录>",
+                "--fail-on-deviation needs --host-run <recorded real host runs> or --host-exec <host>",
+                "--fail-on-deviation 需要 --host-run <真实宿主实测记录> 或 --host-exec <宿主>",
+            ),
+            lang,
+        );
+    }
+    // --host-exec companions are meaningless without it; never
+    // silently ignore a flag the caller believed took effect.
+    if opts.host_exec.is_none()
+        && (opts.host_bin.is_some()
+            || opts.host_cmd.is_some()
+            || opts.host_model.is_some()
+            || opts.host_timeout.is_some()
+            || opts.host_out.is_some()
+            || opts.host_isolated_home)
+    {
+        return usage_error(
+            lang.pick(
+                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home need --host-exec <claude-code|codex>",
+                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home 需要 --host-exec <claude-code|codex>",
+            ),
+            lang,
+        );
+    }
+    let host_exec_host: Option<String> = match &opts.host_exec {
+        None => None,
+        Some(v) => match hostexec::normalize_host(v) {
+            Some(h) => Some(h),
+            None => {
+                return usage_error(
+                    &match lang {
+                        Lang::Zh => {
+                            format!("--host-exec 只能是 claude-code 或 codex，拿到 `{v}`")
+                        }
+                        Lang::En => {
+                            format!("--host-exec must be claude-code or codex, got `{v}`")
+                        }
+                    },
+                    lang,
+                )
+            }
+        },
+    };
+    if host_exec_host.is_some() && opts.host_run.is_some() {
+        return usage_error(
+            lang.pick(
+                "--host-exec generates fresh host records; it cannot combine with --host-run <imported records>",
+                "--host-exec 现场生成宿主记录，不能与 --host-run <导入记录> 同用",
             ),
             lang,
         );
@@ -2831,6 +2947,8 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         );
     }
     let hosts: Vec<describe::Agent> = match opts.host.as_deref() {
+        None if host_exec_host.as_deref() == Some("codex") => vec![describe::Agent::Codex],
+        None if host_exec_host.is_some() => vec![describe::Agent::ClaudeCode],
         None | Some("both") => vec![describe::Agent::ClaudeCode, describe::Agent::Codex],
         Some("claude-code") | Some("claude") => vec![describe::Agent::ClaudeCode],
         Some("codex") => vec![describe::Agent::Codex],
@@ -2875,11 +2993,11 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     // fail host-run parsing, so it cannot pose as measured data.
     // Refuses to overwrite: an existing file may hold real runs.
     if let Some(record_path) = &opts.record {
-        if opts.host_run.is_some() || opts.fail_on_deviation {
+        if opts.host_run.is_some() || opts.fail_on_deviation || host_exec_host.is_some() {
             return usage_error(
                 lang.pick(
-                    "--record writes a template; it cannot combine with --host-run/--fail-on-deviation",
-                    "--record 只生成记录模板，不能与 --host-run/--fail-on-deviation 同用",
+                    "--record writes a template; it cannot combine with --host-run/--host-exec/--fail-on-deviation",
+                    "--record 只生成记录模板，不能与 --host-run/--host-exec/--fail-on-deviation 同用",
                 ),
                 lang,
             );
@@ -3005,6 +3123,70 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     // failure, unless --fail-on-deviation gates on it.
     let mut deviation_rows: Vec<skilltest::DeviationRow> = Vec::new();
     let mut unmatched_runs: Vec<skilltest::HostRun> = Vec::new();
+    let mut host_exec_meta: Option<(String, String, Option<PathBuf>)> = None;
+    if let Some(exec_host) = &host_exec_host {
+        // Automatic host regression: pipefit drives the local host
+        // CLI itself (explicit opt-in). Environment failure (host
+        // missing / not logged in / timeout) exits 3 with no
+        // fabricated record; success feeds the same deviation
+        // comparison as imported records.
+        let date = match config_today(lang) {
+            Ok(d) => d,
+            Err(e) => return usage_error(&e, lang),
+        };
+        let cfg = hostexec::HostExecConfig {
+            host: exec_host.clone(),
+            bin: opts.host_bin.clone(),
+            cmd_template: opts.host_cmd.clone(),
+            model: opts.host_model.clone(),
+            timeout_secs: opts.host_timeout.unwrap_or(hostexec::DEFAULT_TIMEOUT_SECS),
+            isolated_home: opts.host_isolated_home,
+        };
+        let outcome = match hostexec::run_host_cases(&cfg, &cases, &skills, &date) {
+            Ok(o) => o,
+            Err((code, en, zh)) => {
+                let msg = lang.pick(&en, &zh).to_string();
+                return if code == 2 {
+                    usage_error(&msg, lang)
+                } else {
+                    internal_error(&msg, lang)
+                };
+            }
+        };
+        if let Some(out_path) = &opts.host_out {
+            let text = hostexec::render_host_runs(&outcome.runs);
+            // Round-trip guard: never write a record file our own
+            // parser would reject.
+            if let Err(e) = skilltest::parse_host_runs(&text) {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => format!("生成的 host-run 记录自检失败，未写盘：{e}"),
+                        Lang::En => {
+                            format!(
+                                "generated host-run records failed self-check, not written: {e}"
+                            )
+                        }
+                    },
+                    lang,
+                );
+            }
+            if let Err(e) = std::fs::write(out_path, &text) {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => format!("无法写入 {}：{e}", out_path.display()),
+                        Lang::En => format!("cannot write {}: {e}", out_path.display()),
+                    },
+                    lang,
+                );
+            }
+        }
+        host_exec_meta = Some((
+            outcome.host_version.clone(),
+            outcome.command_label.clone(),
+            opts.host_out.clone(),
+        ));
+        (deviation_rows, unmatched_runs) = skilltest::compare_host_runs(&results, &outcome.runs);
+    }
     if let Some(host_run_path) = &opts.host_run {
         let text = match std::fs::read_to_string(host_run_path) {
             Ok(t) => t,
@@ -3031,7 +3213,11 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     let deviated = deviation_rows
         .iter()
         .any(|r| r.deviation != skilltest::Deviation::Agree);
+    // A live host regression gates on reality: actual != expected
+    // fails even when the simulation predicted the miss.
+    let host_failed = host_exec_meta.is_some() && deviation_rows.iter().any(|r| !r.host_pass);
     let ok = passed == total
+        && !host_failed
         && !(opts.fail_on_regression && regressed)
         && !(opts.fail_on_deviation && deviated);
 
@@ -3089,7 +3275,7 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         } else {
             "null".into()
         };
-        let host_run_json = if opts.host_run.is_some() {
+        let host_run_json = if opts.host_run.is_some() || host_exec_meta.is_some() {
             let opt_json = |v: &Option<String>| {
                 v.as_ref()
                     .map(|e| format!("\"{}\"", json_escape(e)))
@@ -3143,8 +3329,13 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                 deviation_rows.iter().filter(|r| r.deviation == d).count()
             };
             format!(
-                "{{\"format\": \"{}\", \"source\": \"host-run (recorded real host observations; not simulated)\", \"compared\": {}, \"agree\": {}, \"sim_overpredict\": {}, \"sim_underpredict\": {}, \"wrong_skill\": {}, \"unmatched\": {}, \"rows\": [{}]}}",
+                "{{\"format\": \"{}\", \"source\": \"{}\", \"compared\": {}, \"agree\": {}, \"sim_overpredict\": {}, \"sim_underpredict\": {}, \"wrong_skill\": {}, \"unmatched\": {}, \"rows\": [{}]}}",
                 skilltest::HOST_RUN_FORMAT,
+                if host_exec_meta.is_some() {
+                    "host-exec (pipefit drove the local host CLI just now; real host observations, not simulated)"
+                } else {
+                    "host-run (recorded real host observations; not simulated)"
+                },
                 deviation_rows.len(),
                 count(skilltest::Deviation::Agree),
                 count(skilltest::Deviation::SimOverpredict),
@@ -3211,7 +3402,16 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         now * 100.0
                     );
                 }
-                if opts.host_run.is_some() {
+                if opts.host_run.is_some() || host_exec_meta.is_some() {
+                    if let Some((ver, label, out_path)) = &host_exec_meta {
+                        outln!(
+                            "自动宿主回归（--host-exec，pipefit 刚亲自调用本机宿主，非模拟）：宿主版本={ver} 调用={label} 记录文件={}",
+                            out_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "未保存（加 --host-out 保存）".into())
+                        );
+                    }
                     outln!(
                         "实测对比（host-run，真实宿主记录，非模拟）：对比 {} 条，未匹配 {} 条",
                         deviation_rows.len(),
@@ -3286,7 +3486,16 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         now * 100.0
                     );
                 }
-                if opts.host_run.is_some() {
+                if opts.host_run.is_some() || host_exec_meta.is_some() {
+                    if let Some((ver, label, out_path)) = &host_exec_meta {
+                        outln!(
+                            "automatic host regression (--host-exec; pipefit just drove the local host CLI, not simulated): host_version={ver} invocation={label} record_file={}",
+                            out_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "not saved (add --host-out to save)".into())
+                        );
+                    }
                     outln!(
                         "host-run comparison (recorded real host observations, not simulated): {} compared, {} unmatched",
                         deviation_rows.len(),
