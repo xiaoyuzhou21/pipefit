@@ -1,0 +1,33 @@
+# pipefit corpus 触发用例（离线模拟口径，非实测宿主触发率）
+# Corpus trigger cases (offline simulation, not measured host rates)
+format: pipefit-skill-tests/1
+version: 1
+cases:
+  - id: invoice-zh
+    prompt: "帮我核对这张发票的金额和税额，报销单合规吗"
+    expect_skill: invoice-review
+    lang: zh
+  - id: invoice-en
+    prompt: "review this invoice and expense report for tax compliance"
+    expect_skill: invoice-review
+    lang: en
+  - id: release-en
+    prompt: "write release notes and a changelog for this version"
+    expect_skill: release-notes
+    lang: en
+  - id: export-zh
+    prompt: "把这份数据报表导出为 CSV 文件下载"
+    expect_skill: data-export
+    lang: zh
+  - id: import-zh
+    prompt: "把这个 CSV 文件导入数据库"
+    expect_skill: data-import
+    lang: zh
+  - id: deploy-never
+    prompt: "把新版本部署到生产环境"
+    expect_skill: none
+    lang: zh
+  - id: weather-none
+    prompt: "明天天气怎么样"
+    expect_skill: none
+    lang: zh

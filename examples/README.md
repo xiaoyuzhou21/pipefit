@@ -121,3 +121,16 @@ automatically. Guide: [../docs/pre-commit.md](../docs/pre-commit.md).
 in the Problems panel), a Neovim `vim.diagnostic` snippet, and
 JetBrains External Tool setup. All call the local pipefit;
 team config applies automatically.
+
+## 测试 corpus Test corpus
+
+[`corpus/`](corpus/) 全类别回归样本：正确触发、永不触发、
+误触发对、描述超长、引用丢失、权限声明错误、多宿主一致性、
+中英双语、企业工作流；清单 `corpus.yaml` 记录预期与误差说明，
+真实宿主数据尚为 `none`，不冒充实测。
+
+Full-category regression corpus (correct/never/mis-trigger,
+overlong description, missing reference, wrong permissions,
+multi-host, bilingual, enterprise workflow); `corpus.yaml`
+records expectations and deviation notes, real host data still
+`none`, never presented as measured.

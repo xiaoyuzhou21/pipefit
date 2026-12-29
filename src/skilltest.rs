@@ -243,6 +243,9 @@ pub struct SkillInfo {
     pub allowed_tools: Vec<String>,
     /// Frontmatter `version:` when declared (ecosystem field).
     pub version: Option<String>,
+    /// Frontmatter `disable-model-invocation: true`: the host must
+    /// never auto-trigger this skill; only explicit user invocation.
+    pub disable_model_invocation: bool,
 }
 
 /// Load one skill folder for testing/locking. Read-only; a missing
@@ -258,12 +261,16 @@ pub fn load_skill(dir: &Path) -> Result<SkillInfo, String> {
     let describe = describe::parse_skill_md(&content, &fallback, &md_path, "skill-test");
     let allowed_tools = extract_allowed_tools(&content);
     let version = extract_frontmatter_scalar(&content, "version");
+    let disable_model_invocation = extract_frontmatter_scalar(&content, "disable-model-invocation")
+        .map(|v| v.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
     Ok(SkillInfo {
         name: describe.name.clone(),
         dir: dir.to_path_buf(),
         describe,
         allowed_tools,
         version,
+        disable_model_invocation,
     })
 }
 
@@ -422,7 +429,11 @@ pub fn run_cases(
                     // shows neither description nor name, so it
                     // cannot trigger. Name-only still lists the
                     // name and may match on it.
-                    if entry.status == Status::Omitted {
+                    if entry.status == Status::Omitted || skills[i].disable_model_invocation {
+                        // Omitted: not listed at all. Manual-only
+                        // (disable-model-invocation): listed for the
+                        // user, but the model must never pick it, so
+                        // it can never be the predicted trigger.
                         scored.push((i, 0.0));
                         continue;
                     }
@@ -2443,6 +2454,7 @@ mod tests {
             ),
             allowed_tools: vec![],
             version: None,
+            disable_model_invocation: false,
         }
     }
 
@@ -2484,6 +2496,26 @@ mod tests {
         let results = run_cases(&cases, &skills, &[Agent::Codex], None);
         assert_eq!(results[0].listing_status, "truncated");
         assert!(!results[0].pass, "{results:?}");
+    }
+
+    #[test]
+    fn manual_only_skill_never_predicted() {
+        let mut deploy = info(
+            "manual-deploy",
+            "生产环境部署流程。仅在用户显式调用时执行，模型不得自动触发。",
+        );
+        deploy.disable_model_invocation = true;
+        let cases = vec![Case {
+            id: "deploy".into(),
+            prompt: "把新版本部署到生产环境".into(),
+            expect: None,
+            lang: Some("zh".into()),
+            host: None,
+        }];
+        let results = run_cases(&cases, &[deploy], &[Agent::ClaudeCode], None);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].pass, "{results:?}");
+        assert_eq!(results[0].predicted, None);
     }
 
     #[test]

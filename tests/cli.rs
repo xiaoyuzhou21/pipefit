@@ -2137,3 +2137,58 @@ fn init_generates_onboarding_and_lock_audit_gates_stale_regression() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn corpus_examples_match_manifest_expectations() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/corpus");
+    // Trigger simulation: 7 cases x both hosts, incl. the
+    // manual-only skill that must never be predicted.
+    let skills: Vec<String> = [
+        "invoice-review",
+        "release-notes",
+        "data-export",
+        "data-import",
+        "manual-deploy",
+    ]
+    .iter()
+    .map(|s| root.join("skills").join(s).to_str().unwrap().to_string())
+    .collect();
+    let cases = root.join("skill-tests.yaml");
+    let mut args: Vec<&str> = vec!["skill", "test"];
+    args.extend(skills.iter().map(|s| s.as_str()));
+    args.extend(["--cases", cases.to_str().unwrap(), "--json"]);
+    let out = pipefit().args(&args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"passed\": 14"), "{text}");
+
+    // Planted-broken corpus skills keep their manifest exit codes
+    // and diagnostic codes; permission-mismatch stays a known gap
+    // (exit 0) until a rule exists - the test pins that honesty.
+    for (skill, code, needle) in [
+        ("overlong-guide", 1, "PF-SKILL-E025"),
+        ("missing-ref", 1, "PF-SKILL-E030"),
+        ("permission-mismatch", 0, ""),
+    ] {
+        let dir = root.join("skills").join(skill);
+        let out = pipefit()
+            .args(["skill", "validate", dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{skill}");
+        if !needle.is_empty() {
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains(needle),
+                "{skill}"
+            );
+        }
+    }
+    // Manifest must keep admitting there is no real host data yet.
+    let manifest = std::fs::read_to_string(root.join("corpus.yaml")).unwrap();
+    assert!(manifest.contains("host_run: none"), "{manifest}");
+    assert!(!manifest.contains("host_run: measured"), "{manifest}");
+}

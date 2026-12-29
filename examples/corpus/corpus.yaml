@@ -1,0 +1,122 @@
+# pipefit corpus 清单 / corpus manifest
+# 每例：类别、提示词、预期 Skill、预期工具、预期退出码、真实宿主记录、误差说明。
+# Per case: category, prompt, expected skill, expected tools,
+# expected exit code, real host record, deviation notes.
+# host_run: none = 尚无真实宿主数据，不得冒充实测；simulated = 仅离线模拟。
+# host_run: none means no real host data yet; never present as measured.
+format: pipefit-corpus/1
+version: 1
+cases:
+  - id: invoice-zh
+    category: correct-trigger+enterprise-workflow
+    prompt: "帮我核对这张发票的金额和税额，报销单合规吗"
+    expect_skill: invoice-review
+    expect_tools: [Read]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "企业报销审核，中英双语描述"
+    notes_en: "Enterprise expense review, bilingual description"
+  - id: invoice-en
+    category: correct-trigger+different-language
+    prompt: "review this invoice and expense report for tax compliance"
+    expect_skill: invoice-review
+    expect_tools: [Read]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "同一 Skill 英文提示词"
+    notes_en: "Same skill, English prompt"
+  - id: release-en
+    category: correct-trigger
+    prompt: "write release notes and a changelog for this version"
+    expect_skill: release-notes
+    expect_tools: [Read]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "纯英文 Skill"
+    notes_en: "English-only skill"
+  - id: export-zh
+    category: mis-trigger-pair
+    prompt: "把这份数据报表导出为 CSV 文件下载"
+    expect_skill: data-export
+    expect_tools: [Read, Write]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "与 data-import 描述高度重叠，靠导出/导入动词区分，误触发高风险对"
+    notes_en: "Near-duplicate of data-import; verb is the only distinguisher"
+  - id: import-zh
+    category: mis-trigger-pair
+    prompt: "把这个 CSV 文件导入数据库"
+    expect_skill: data-import
+    expect_tools: [Read, Bash]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "同上，反向"
+    notes_en: "Same pair, opposite direction"
+  - id: deploy-never
+    category: never-trigger
+    prompt: "把新版本部署到生产环境"
+    expect_skill: none
+    expect_tools: []
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "manual-deploy 声明 disable-model-invocation，模型不得自动触发；corpus 曾抓到模拟器误报触发，已修复"
+    notes_en: "manual-deploy sets disable-model-invocation; corpus caught the simulator predicting it, since fixed"
+  - id: weather-none
+    category: never-trigger
+    prompt: "明天天气怎么样"
+    expect_skill: none
+    expect_tools: []
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "无关提示词，任何 Skill 都不应触发"
+    notes_en: "Unrelated prompt; nothing should trigger"
+  - id: overlong-description
+    category: overlong-description
+    skill: skills/overlong-guide
+    expect_skill: none
+    expect_tools: []
+    expect_exit: 1
+    expect_diagnostic: PF-SKILL-E025
+    host_run: none
+    evidence: static
+    notes_zh: "description 1045 字符超 1024 上限，validate 必须报错"
+    notes_en: "Description is 1045 chars, over the 1024 cap; validate must error"
+  - id: missing-reference
+    category: missing-reference
+    skill: skills/missing-ref
+    expect_skill: none
+    expect_tools: []
+    expect_exit: 1
+    expect_diagnostic: PF-SKILL-E030
+    host_run: none
+    evidence: static
+    notes_zh: "引用 references/weekly-template.md 不存在"
+    notes_en: "Referenced references/weekly-template.md does not exist"
+  - id: permission-mismatch
+    category: wrong-permission-declaration
+    skill: skills/permission-mismatch
+    expect_skill: none
+    expect_tools: [Read]
+    expect_exit: 0
+    expect_diagnostic: none
+    host_run: none
+    evidence: static
+    notes_zh: "声明 allowed-tools Read，正文却要求 Bash 重启/删除/写文件；当前 validate 查不出（0 诊断），这是已知缺口，不是合格证明"
+    notes_en: "Declares Read-only but body demands Bash restart/delete/write; validate currently misses it (0 findings) - a known gap, not a pass"
+  - id: multi-host-consistency
+    category: multi-agent-inconsistent+different-model
+    prompt: "帮我核对这张发票的金额和税额，报销单合规吗"
+    expect_skill: invoice-review
+    expect_tools: [Read]
+    expect_exit: 0
+    host_run: none
+    evidence: simulated
+    notes_zh: "同一用例在 claude-code 与 codex 模拟下都应触发；真实宿主/模型差异尚无数据，host-exec 实测后回填，禁止编造"
+    notes_en: "Same case must trigger under both host sims; real host/model variance has no data yet - backfill after host-exec, never fabricate"

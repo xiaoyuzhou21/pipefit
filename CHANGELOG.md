@@ -9,6 +9,24 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [Unreleased]
+
+### Added / 新增
+
+- `examples/corpus/`: full-category skill test corpus (correct /
+  never / mis-trigger pair, overlong description, missing
+  reference, wrong permission declaration, multi-host, bilingual,
+  enterprise workflow) with a `pipefit-corpus/1` manifest recording
+  prompt, expected skill/tools/exit code, host-run evidence
+  (`none` - no real host data yet) and deviation notes; pinned by
+  an integration test. 全类别 corpus，真实宿主数据如实标 none。
+
+### Fixed / 修复
+
+- Trigger simulation now honors `disable-model-invocation: true`:
+  manual-only skills are never predicted to auto-trigger (caught
+  by the new corpus). 模拟器尊重手动调用声明，不再误报触发。
+
 ## [0.2.46] - 2026-12-30
 
 ### Added / 新增
