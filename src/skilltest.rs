@@ -171,6 +171,22 @@ fn push_field(
     Ok(())
 }
 
+/// A skill reference in a case / host-run record: a name, or an
+/// explicit `none`/`null`/`~` for "no skill". An empty value is
+/// an unfilled placeholder, never a synonym for `none` — the
+/// `--record` template ships `actual_skill: ""`, and treating
+/// that as "nothing triggered" would let a half-filled template
+/// parse as a measured no-trigger observation.
+fn parse_skill_ref(value: &str, key: &str, lineno: usize) -> Result<Option<String>, String> {
+    match value {
+        "none" | "null" | "~" => Ok(None),
+        _ if value.trim().is_empty() => Err(format!(
+            "line {lineno}: `{key}` is empty (a skill name, or `none` for no skill)"
+        )),
+        _ => Ok(Some(value.to_string())),
+    }
+}
+
 fn case_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<Case, String> {
     let mut id = None;
     let mut prompt = None;
@@ -181,12 +197,7 @@ fn case_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<Ca
         match key.as_str() {
             "id" => id = Some(value),
             "prompt" => prompt = Some(value),
-            "expect_skill" => {
-                expect = Some(match value.as_str() {
-                    "" | "none" | "null" | "~" => None,
-                    _ => Some(value),
-                });
-            }
+            "expect_skill" => expect = Some(parse_skill_ref(&value, "expect_skill", lineno)?),
             "lang" => lang = Some(value),
             "host" => {
                 let h = value.to_ascii_lowercase();
@@ -754,12 +765,7 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                 }
                 date = Some(value);
             }
-            "actual_skill" => {
-                actual = Some(match value.as_str() {
-                    "" | "none" | "null" | "~" => None,
-                    _ => Some(value),
-                });
-            }
+            "actual_skill" => actual = Some(parse_skill_ref(&value, "actual_skill", lineno)?),
             "model_version" => model_version = Some(value).filter(|s| !s.trim().is_empty()),
             "prompt" => {
                 if value.trim().is_empty() {
@@ -769,12 +775,7 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                 }
                 prompt = Some(value);
             }
-            "expect_skill" => {
-                expect_skill = Some(match value.as_str() {
-                    "" | "none" | "null" | "~" => None,
-                    _ => Some(value),
-                });
-            }
+            "expect_skill" => expect_skill = Some(parse_skill_ref(&value, "expect_skill", lineno)?),
             "tool_calls" => tool_calls = Some(parse_inline_list(&value)),
             "outcome_matches_expected" => {
                 outcome_matches_expected = Some(match value.to_ascii_lowercase().as_str() {
@@ -1924,6 +1925,19 @@ mod tests {
         assert!(parse_host_runs(&base.replace("claude-code", "both")).is_err());
         assert!(parse_host_runs(&base.replace("actual_skill: none", "bogus: none")).is_err());
         assert!(parse_host_runs("format: pipefit-host-run/1\nruns:\n").is_err());
+        // Empty is an unfilled placeholder, not `none`: the
+        // --record template's `actual_skill: ""` must stay
+        // rejected even after every other field is filled in,
+        // or a half-filled template poses as a measured
+        // no-trigger run. Same for a recorded expectation and
+        // for a case's expect_skill.
+        assert!(
+            parse_host_runs(&base.replace("actual_skill: none", "actual_skill: \"\"")).is_err()
+        );
+        assert!(parse_host_runs(&base.replace("actual_skill: none", "actual_skill:")).is_err());
+        assert!(parse_host_runs(&format!("{base}  expect_skill: \"\"\n")).is_err());
+        assert!(parse_cases("- id: x\n  prompt: p\n  expect_skill: \"\"\n").is_err());
+        assert!(parse_cases("- id: x\n  prompt: p\n  expect_skill: none\n").is_ok());
     }
 
     #[test]

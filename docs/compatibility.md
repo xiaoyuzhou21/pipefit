@@ -143,8 +143,8 @@ Template + collection protocol:
 | `model_version` | 否 optional | 宿主单独显示的模型版本/构建 model version if shown separately |
 | `date` | 是 yes | 观测日期 `YYYY-MM-DD`（真实日历日期）observation date |
 | `prompt` | 否 optional | 原样发送的 prompt；与用例不一致时报告标 `prompt_matches: false` prompt verbatim as sent |
-| `expect_skill` | 否 optional | 运行当时记录的期望 skill；`none` = 期望不触发 expected skill at run time |
-| `actual_skill` | 是 yes | 实际触发的 skill；`none` = 没触发 skill that really triggered |
+| `expect_skill` | 否 optional | 运行当时记录的期望 skill；`none` = 期望不触发（空值报错）expected skill at run time; empty is an error |
+| `actual_skill` | 是 yes | 实际触发的 skill；`none` = 没触发（空值是未填占位、报错，不等于 `none`）skill that really triggered; empty is an unfilled placeholder and an error, never `none` |
 | `tool_calls` | 否 optional | 实际调用的工具，如 `[Read, Bash]`；`[]` = 没调用 tools actually called |
 | `outcome_matches_expected` | 否 optional | 结果是否符合预期 `true`/`false` outcome matched expectation |
 | `lang` | 否 optional | 用例语言 case language |

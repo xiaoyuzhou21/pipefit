@@ -9,6 +9,23 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.40] - 2026-12-29
+
+### Fixed
+
+- Empty `actual_skill`/`expect_skill` no longer parses as
+  `none`: the `--record` template ships `actual_skill: ""` as
+  an unfilled placeholder, and once the other fields were
+  filled in that placeholder silently became a measured
+  "nothing triggered" observation. Empty (or whitespace) is
+  now an error in host-run records (YAML and JSON) and in a
+  case's `expect_skill`; write `none` explicitly for no skill.
+  空的 `actual_skill`/`expect_skill` 不再当 `none` 解析：
+  `--record` 模板的 `actual_skill: ""` 是未填占位，其余字段
+  填好后它会悄悄变成一条实测「没触发」记录。现在空值
+  （含纯空白）在 host-run 记录（YAML 与 JSON）和用例
+  `expect_skill` 里都报错；没触发请明写 `none`。
+
 ## [0.2.39] - 2026-12-29
 
 ### Added
