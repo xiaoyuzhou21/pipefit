@@ -104,12 +104,12 @@ cases:
     skill: skills/permission-mismatch
     expect_skill: none
     expect_tools: [Read]
-    expect_exit: 0
-    expect_diagnostic: none
+    expect_exit: 1
+    expect_diagnostic: PF-SKILL-E044
     host_run: none
     evidence: static
-    notes_zh: "声明 allowed-tools Read，正文却要求 Bash 重启/删除/写文件；当前 validate 查不出（0 诊断），这是已知缺口，不是合格证明"
-    notes_en: "Declares Read-only but body demands Bash restart/delete/write; validate currently misses it (0 findings) - a known gap, not a pass"
+    notes_zh: "声明 allowed-tools Read，正文却要求 Bash 重启/删除/写文件；validate 以 PF-SKILL-E044 拦截（供应链审计升级）"
+    notes_en: "Declares Read-only but body demands Bash restart/delete/write; validate blocks it with PF-SKILL-E044 (supply-chain audit)"
   - id: multi-host-consistency
     category: multi-agent-inconsistent+different-model
     prompt: "帮我核对这张发票的金额和税额，报销单合规吗"

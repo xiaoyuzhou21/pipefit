@@ -70,6 +70,7 @@ Commands:
   badge <cli>         Emit an SVG score badge (or shields endpoint JSON)
   mcp                 Serve probe/skill tools over MCP (stdio JSON-RPC)
   skill validate <dir>...  Lint skill folder(s)
+  skill audit <dir>...     Pre-install audit (strict + lock pin)
   skill fix <dir>       Preview frontmatter repairs (dry-run diff;
                         --apply writes; body untouched)
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
@@ -156,6 +157,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   badge <cli>         输出 SVG 分数徽章（或 shields endpoint JSON）
   mcp                 通过 MCP 提供 probe/skill 工具（stdio JSON-RPC）
   skill validate <目录>...  体检 skill 文件夹（可多个，SKILL.md + 引用文件）
+  skill audit <目录>...     安装前审计（严格 + lock 钉）
   skill fix <目录>      预览 frontmatter 修复 diff（默认 dry-run 不落盘；
                         加 --apply 才写；正文永不触碰）
   skill pack <目录>      确定性打包 skill（SHA-256 清单）
@@ -2290,8 +2292,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     let Some(sub) = rest.first().cloned() else {
         return usage_error(
             lang.pick(
-                "skill needs a subcommand: validate | fix | pack | verify | test | lock",
-                "skill 需要子命令：validate | fix | pack | verify | test | lock",
+                "skill needs a subcommand: validate | audit | fix | pack | verify | test | lock",
+                "skill 需要子命令：validate | audit | fix | pack | verify | test | lock",
             ),
             lang,
         );
@@ -2302,17 +2304,17 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     }
     if !matches!(
         sub.as_str(),
-        "validate" | "fix" | "pack" | "verify" | "test" | "lock"
+        "validate" | "audit" | "fix" | "pack" | "verify" | "test" | "lock"
     ) {
         return usage_error(
             &match lang {
                 Lang::Zh => format!(
-                    "未知 skill 子命令 `{}`（validate | fix | pack | verify | test | lock）",
+                    "未知 skill 子命令 `{}`（validate | audit | fix | pack | verify | test | lock）",
                     sub
                 ),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | fix | pack | verify | test | lock)",
+                        "unknown skill subcommand `{}` (validate | audit | fix | pack | verify | test | lock)",
                         sub
                     )
                 }
@@ -2342,7 +2344,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--config",
             "--no-config",
         ],
-        "validate" => &[
+        "validate" | "audit" => &[
             "--help",
             "--json",
             "--format",
@@ -2411,7 +2413,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
     // Never silently ignore an extra path: pack/verify take exactly
     // one path. Validate lints every directory given (a skills repo
     // in one CI step), so extra paths there are the point.
-    if sub != "validate" && sub != "test" {
+    if sub != "validate" && sub != "audit" && sub != "test" {
         if let Some(extra) = opts.positional.get(1) {
             return usage_error(
                 &match lang {
@@ -2428,7 +2430,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         }
     }
     match sub.as_str() {
-        "validate" => {
+        "validate" | "audit" => {
             // One or many skill folders: `validate skills/*` lints a
             // whole skills repo in one CI step. Single-dir output is
             // unchanged; many dirs wrap the same per-dir objects in
@@ -2450,15 +2452,86 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                     Err(e) => return usage_error(&e, lang),
                 };
                 let mut validation = validate_skill(&dir);
+                if sub == "audit" {
+                    // Pre-install audit: strict gate plus the
+                    // skill.lock pin. A directory scan that passed
+                    // yesterday proves nothing after a swap-in;
+                    // drift from locked hashes/source is an error,
+                    // a missing lock is a warning (strict fails).
+                    let lock_path = dir.join(skilltest::LOCK_NAME);
+                    match std::fs::read_to_string(&lock_path) {
+                        Err(_) => validation.findings.push(skill::external_finding(
+                            Severity::Warning,
+                            "PF-SKILL-W049",
+                            "skill.lock",
+                            "no skill.lock: source/commit/file hashes are unpinned, so a swapped-in package would look identical",
+                            "没有 skill.lock：来源/commit/文件哈希未钉住，换芯的包看起来会一模一样",
+                        )),
+                        Ok(text) => match skilltest::parse_lock(strip_bom(&text)) {
+                            Err(e) => validation.findings.push(skill::external_finding(
+                                Severity::Error,
+                                "PF-SKILL-E048",
+                                "skill.lock",
+                                format!("skill.lock is malformed and cannot pin anything: {e}"),
+                                format!("skill.lock 已损坏，钉不住任何东西：{e}"),
+                            )),
+                            Ok(lock) => {
+                                if lock.source.repository.is_none() || lock.source.commit.is_none() {
+                                    validation.findings.push(skill::external_finding(
+                                        Severity::Warning,
+                                        "PF-SKILL-W046",
+                                        "skill.lock",
+                                        "skill.lock pins files but no source repository/commit; verify where this came from",
+                                        "skill.lock 钉了文件但没钉来源仓库/commit；请核实它从哪来",
+                                    ));
+                                }
+                                let cur_version =
+                                    skilltest::load_skill(&dir).ok().and_then(|i| i.version);
+                                let cur_source =
+                                    skilltest::detect_source(&dir, cur_version.as_deref());
+                                let mut drift = skilltest::check_lock(
+                                    &lock,
+                                    &dir,
+                                    Some(&cur_source),
+                                )
+                                .unwrap_or_else(|e| vec![format!("lock check failed: {e}")]);
+                                if let Ok(info) = skilltest::load_skill(&dir) {
+                                    if info.allowed_tools != lock.allowed_tools {
+                                        drift.push(format!(
+                                            "changed: allowed-tools [{}] -> [{}]",
+                                            lock.allowed_tools.join(", "),
+                                            info.allowed_tools.join(", ")
+                                        ));
+                                    }
+                                }
+                                let today = config_today(lang).unwrap_or_default();
+                                drift.extend(skilltest::check_audit_drift(
+                                    &lock, VERSION, &today, None, None, None, None,
+                                ));
+                                drift.sort();
+                                drift.dedup();
+                                for d in drift.iter().filter(|d| !d.starts_with("note: ")) {
+                                    validation.findings.push(skill::external_finding(
+                                        Severity::Error,
+                                        "PF-SKILL-E048",
+                                        "skill.lock",
+                                        format!("drift from locked pin: {d}"),
+                                        format!("偏离锁定钉：{d}"),
+                                    ));
+                                }
+                            }
+                        },
+                    }
+                }
                 let (strict, config_path) = match cfg_idx {
                     Some(idx) => {
                         cache[idx].apply(&dir, &mut validation, &today);
                         (
-                            opts.strict || cache[idx].strict,
+                            opts.strict || sub == "audit" || cache[idx].strict,
                             Some(cache[idx].path.display().to_string()),
                         )
                     }
-                    None => (opts.strict, None),
+                    None => (opts.strict || sub == "audit", None),
                 };
                 runs.push(SkillRun {
                     dir,
@@ -2927,12 +3000,12 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         other => usage_error(
             &match lang {
                 Lang::Zh => format!(
-                    "未知 skill 子命令 `{}`（validate | fix | pack | verify | test | lock）",
+                    "未知 skill 子命令 `{}`（validate | audit | fix | pack | verify | test | lock）",
                     other
                 ),
                 Lang::En => {
                     format!(
-                        "unknown skill subcommand `{}` (validate | fix | pack | verify | test | lock)",
+                        "unknown skill subcommand `{}` (validate | audit | fix | pack | verify | test | lock)",
                         other
                     )
                 }

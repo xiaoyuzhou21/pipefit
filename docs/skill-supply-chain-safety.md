@@ -34,8 +34,19 @@ the drift instead of silently accepting the new content.
 ## 2. Audit before the agent ever sees it
 
 ```sh
-pipefit skill validate ./my-skill --strict
+pipefit skill audit ./my-skill
 ```
+
+`skill audit` is the pre-install gate: strict validate (warnings
+fail) plus the `skill.lock` pin — missing lock (W049), drift from
+locked file hashes/source/allowed-tools (E048), and a lock that
+pins files but no source repository/commit (W046). The validate
+rules also cover permission/body mismatch (E044), load-time or
+silent execution (E045), impersonation/source anomalies (W046),
+and hidden or disguised executables and opaque blobs (W047).
+These are heuristics with synthetic-sample tests, not a safety
+proof: obfuscation can evade them and a clean audit does not mean
+the skill is safe.
 
 This runs offline, read-only, with no network and no telemetry. It
 checks, among other things:
@@ -74,7 +85,7 @@ change so a compromised or careless edit cannot land unreviewed:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: xiaoyuzhou21/pipefit@v0.2.47   # pin a full commit SHA for strict setups
+- uses: xiaoyuzhou21/pipefit@v0.2.48   # pin a full commit SHA for strict setups
   with:
     skill-dir: ./my-skill
 ```

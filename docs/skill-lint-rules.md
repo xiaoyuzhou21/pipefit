@@ -123,6 +123,12 @@ Claude Code fields, and common ecosystem fields listed above.
 | <a id="pf-skill-w041"></a>`PF-SKILL-W041` | W | 高风险形态：`sudo`、`chmod 777`、动态执行、解码不透明载荷、访问密钥目录、提及 API 密钥等 / high-risk pattern, review it |
 | <a id="pf-skill-i042"></a>`PF-SKILL-I042` | I | 质量提示：正文残留占位文字（TODO/TBD/lorem ipsum/your-skill-name），分发前应替换 / placeholder text left in the body |
 | <a id="pf-skill-e043"></a>`PF-SKILL-E043` | E | 疑似内嵌秘密（私钥头、已知令牌前缀 + 足够尾长）/ embedded-secret shape |
+| <a id="pf-skill-e044"></a>`PF-SKILL-E044` | E | 权限与正文不一致：声称只读却授予 Bash/Write/Edit、正文要求未声明的工具、只读声明下要求重启/删除/写入 / permission/body mismatch |
+| <a id="pf-skill-e045"></a>`PF-SKILL-E045` | E | 加载即执行（`!` 反引号命令）或静默/免确认执行指令（中英措辞）/ load-time or silent execution instruction |
+| <a id="pf-skill-w046"></a>`PF-SKILL-W046` | W | 仿冒/来源异常：声称官方却无来源、来源是隧道/短链/免费静态托管、非 https、URL 内嵌用户信息；`skill audit` 下 lock 未钉来源仓库/commit 也报此码 / impersonation or source anomaly |
+| <a id="pf-skill-w047"></a>`PF-SKILL-W047` | W | 隐藏/伪装可执行文件：`@scope` 配置腔目录下的可执行文件、未引用且不在 `scripts/` 的可执行文件、文档文件 shebang、>=240 字符不透明类 base64 块 / hidden or disguised executable, opaque blob |
+| <a id="pf-skill-e048"></a>`PF-SKILL-E048` | E | `skill audit`：内容偏离 `skill.lock` 钉（文件/来源/allowed-tools/规则漂移）或 lock 损坏 / audit drift from locked pin |
+| <a id="pf-skill-w049"></a>`PF-SKILL-W049` | W | `skill audit`：没有 `skill.lock`，来源/commit/哈希未钉 / audit with no lock pin |
 
 扫描是逐行模式匹配的**启发式 lint，不是安全证明**：混淆能绕过，
 安全教学文档引用反例也会命中。无豁免注释语法——正当引用请改写
@@ -201,7 +207,7 @@ A missing skill folder is diagnostic `PF-SKILL-E001` (exit 1).
 | W023、W035 | host-doc | claude-code | 是 yes |
 | W034 | host-doc | codex | 否 no |
 | E001、E026 | advisory | — | 是 yes |
-| 其余全部（W010、E011、W011、E012、E013、E014、W014、W015、W016、W017、E018、E070、W020、W022、W025、W027、W028、W029、E030、E031、W032、W033、E040、W041、I042、E043） | advisory | — | 否 no |
+| 其余全部（W010、E011、W011、E012、E013、E014、W014、W015、W016、W017、E018、E070、W020、W022、W025、W027、W028、W029、E030、E031、W032、W033、E040、W041、I042、E043、E044、E045、W046、W047、E048、W049） | advisory | — | 否 no |
 
 Not every rule is an official standard. `kind`: **spec** = the
 [Agent Skills specification](https://agentskills.io/specification);

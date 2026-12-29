@@ -9,6 +9,24 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.48] - 2026-12-30
+
+### Added / 新增
+
+- Pre-install supply-chain audit (`pipefit skill audit <dir>...`):
+  strict validate plus the `skill.lock` pin — missing lock
+  (PF-SKILL-W049), drift from locked file hashes / source /
+  allowed-tools / rules (PF-SKILL-E048), lock without a source
+  repository/commit pin (PF-SKILL-W046). New validate rules:
+  permission/body mismatch (E044, closes the corpus
+  permission-mismatch known gap), load-time or silent execution
+  (E045), impersonation/source anomalies (W046), hidden or
+  disguised executables and opaque base64 blobs (W047), plus
+  credential-store harvesting shapes in the danger scan.
+  Heuristics tested on harmless synthetic samples only; a clean
+  audit is not a safety proof. 安装前供应链审计与四类新规则，
+  启发式、合成样本测试，审计干净不等于安全。
+
 ## [0.2.47] - 2026-12-30
 
 ### Added / 新增

@@ -16,12 +16,12 @@ deviation notes.
 > **诚实边界 / Honest boundary**：目前所有用例 `host_run: none`，
 > 只有静态校验与离线模拟证据，**不是**真实宿主触发率。真实数据
 > 须用 `pipefit skill test --host-exec` 在已登录宿主上实测后回填。
-> `permission-mismatch` 当前查不出，是已知缺口，不是合格证明。
+> `permission-mismatch` 现由 PF-SKILL-E044 拦截。
 >
 > Every case is currently `host_run: none`: static + simulated
 > evidence only, **not** measured host trigger rates. Backfill
 > real data via `--host-exec` on a logged-in host.
-> `permission-mismatch` is currently undetected - a known gap.
+> `permission-mismatch` is now blocked by PF-SKILL-E044.
 
 ## 跑一遍 / Run it
 
@@ -38,7 +38,7 @@ pipefit skill test examples/corpus/skills/invoice-review \
 # Static validation (planted-broken samples; exits in corpus.yaml)
 pipefit skill validate examples/corpus/skills/overlong-guide   # exit 1, PF-SKILL-E025
 pipefit skill validate examples/corpus/skills/missing-ref      # exit 1, PF-SKILL-E030
-pipefit skill validate examples/corpus/skills/permission-mismatch # exit 0, known gap
+pipefit skill validate examples/corpus/skills/permission-mismatch # exit 1, PF-SKILL-E044
 ```
 
 样本 Skill 在 [`skills/`](skills/)，触发用例在

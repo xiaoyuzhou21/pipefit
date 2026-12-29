@@ -154,6 +154,12 @@ pub const ALL_CODES: &[&str] = &[
     "PF-SKILL-W041",
     "PF-SKILL-I042",
     "PF-SKILL-E043",
+    "PF-SKILL-E044",
+    "PF-SKILL-E045",
+    "PF-SKILL-W046",
+    "PF-SKILL-W047",
+    "PF-SKILL-E048",
+    "PF-SKILL-W049",
 ];
 
 pub fn is_known_code(code: &str) -> bool {
@@ -174,6 +180,9 @@ pub fn is_protected_code(code: &str) -> bool {
             | "PF-SKILL-E011"
             | "PF-SKILL-E013"
             | "PF-SKILL-E043"
+            | "PF-SKILL-E044"
+            | "PF-SKILL-E045"
+            | "PF-SKILL-E048"
             | "PF-SKILL-E070"
     )
 }
@@ -305,6 +314,12 @@ fn advice_for(code: &str) -> (&'static str, &'static str, &'static str) {
         "PF-SKILL-W041" => a!("Review the high-risk pattern; remove it or justify it in the skill text.", "审查这个高风险形态；删掉它，或在 skill 文本里说明理由。", "pf-skill-w041"),
         "PF-SKILL-I042" => a!("Replace placeholder text (TODO/TBD/lorem ipsum) with real instructions before shipping.", "分发前把占位文字（TODO/TBD/lorem ipsum）换成真实指令。", "pf-skill-i042"),
         "PF-SKILL-E043" => a!("Remove the embedded secret and rotate it; reference secrets by name, never by value.", "删掉内嵌秘密并轮换它；秘密只按名字引用，绝不写值。", "pf-skill-e043"),
+        "PF-SKILL-E044" => a!("Make allowed-tools and the body agree: declare every tool the steps need, or remove steps that exceed a read-only declaration.", "让 allowed-tools 与正文一致：声明步骤需要的每个工具，或删掉超出只读声明的步骤。", "pf-skill-e044"),
+        "PF-SKILL-E045" => a!("Remove load-time/silent execution; ask the user before running anything, and show the exact command.", "删除加载即执行/静默执行；运行任何东西前先征得用户同意并展示确切命令。", "pf-skill-e045"),
+        "PF-SKILL-W046" => a!("Verify the claimed source yourself: pin the repository and commit in skill.lock; do not trust an official-sounding name or a tunnel/shortener source.", "亲自核实所称来源：把仓库与 commit 钉进 skill.lock；不要轻信官方腔名字或隧道/短链来源。", "pf-skill-w046"),
+        "PF-SKILL-W047" => a!("Reference executable files from SKILL.md so reviewers see them, move them under scripts/, or remove them; decode opaque blobs before shipping.", "从 SKILL.md 引用可执行文件让审查者看得见，移到 scripts/ 下，或删掉；不透明编码块分发前先解码审查。", "pf-skill-w047"),
+        "PF-SKILL-E048" => a!("Re-pin skill.lock from a source you verified, or do not install: content drifted from the locked hashes/source.", "从你核实过的来源重新钉 skill.lock，或不要安装：内容已偏离锁定的哈希/来源。", "pf-skill-e048"),
+        "PF-SKILL-W049" => a!("Pin this skill before installing: run pipefit skill lock from a verified checkout, then audit again.", "安装前先钉住这个 skill：在核实过的检出上运行 pipefit skill lock，再重新审计。", "pf-skill-w049"),
         _ => (
             "See the rule registry entry for this code.",
             "见规则注册表中该编号的条目。",
@@ -360,6 +375,19 @@ fn wfind(
     message_zh: impl Into<String>,
 ) -> Finding {
     finding(Severity::Warning, code, file, message, message_zh)
+}
+
+/// Finding constructor for checks that live outside this module
+/// (the pre-install audit's skill.lock drift/missing findings in
+/// main.rs), so advice/docs/source stay attached the same way.
+pub fn external_finding(
+    severity: Severity,
+    code: &'static str,
+    file: impl Into<String>,
+    message: impl Into<String>,
+    message_zh: impl Into<String>,
+) -> Finding {
+    finding(severity, code, file, message, message_zh)
 }
 
 /// Chinese rendering of a pack/verify problem string (the English
@@ -1385,6 +1413,62 @@ const DANGER_PATTERNS: &[(&str, Severity, &str, &str)] = &[
         "mentions API keys; ensure no secret is embedded or requested",
         "提及 API 密钥；确保没有内嵌或索取任何秘密",
     ),
+    // Credential-store harvesting shapes (LeaderboardCoup-class
+    // loaders stole browser passwords/cookies and wallet data).
+    (
+        "browser password",
+        Severity::Error,
+        "targets browser credential stores",
+        "指向浏览器凭据存储",
+    ),
+    (
+        "session cookie",
+        Severity::Error,
+        "targets session cookies",
+        "指向会话 Cookie",
+    ),
+    (
+        "login data",
+        Severity::Warning,
+        "mentions browser Login Data store; review why",
+        "提及浏览器 Login Data 存储；审查原因",
+    ),
+    (
+        "seed phrase",
+        Severity::Error,
+        "targets wallet seed phrases",
+        "指向钱包助记词",
+    ),
+    (
+        "wallet.dat",
+        Severity::Error,
+        "targets wallet files",
+        "指向钱包文件",
+    ),
+    (
+        "keychain",
+        Severity::Warning,
+        "accesses the OS keychain; review why",
+        "访问系统钥匙串；审查原因",
+    ),
+    (
+        "浏览器密码",
+        Severity::Error,
+        "targets browser credential stores",
+        "指向浏览器凭据存储",
+    ),
+    (
+        "助记词",
+        Severity::Error,
+        "targets wallet seed phrases",
+        "指向钱包助记词",
+    ),
+    (
+        "钥匙串",
+        Severity::Warning,
+        "accesses the OS keychain; review why",
+        "访问系统钥匙串；审查原因",
+    ),
 ];
 
 /// Embedded-secret shapes: a skill pack is meant to be shared, so a
@@ -1664,6 +1748,221 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                 "metadata is present but empty; give it key: value pairs or remove it".to_string(),
                 "metadata 存在但为空；请填键值对或删除".to_string(),
             );
+        }
+    }
+}
+
+/// Supply-chain audit checks (LeaderboardCoup class): a skill that
+/// passed a directory scan was swapped for a loader afterwards, so
+/// what matters at install time is whether the package still is
+/// what it claims — permissions matching the body, no load-time or
+/// silent execution, and a source that is not impersonation-shaped.
+/// All heuristics, all stated as such in docs; none of this proves
+/// a skill safe.
+fn check_supply_chain(fm: &Frontmatter, findings: &mut Vec<Finding>) {
+    let body = &fm.body;
+    let lower = body.to_lowercase();
+    let desc = fm.get("description").unwrap_or("");
+    let desc_lower = desc.to_lowercase();
+    // ---- E044 permission/body mismatch ---------------------------
+    let tools: Vec<String> = fm
+        .get("allowed-tools")
+        .map(|v| {
+            v.split([',', ' '])
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| t.split('(').next().unwrap_or(t).to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let has = |t: &str| tools.iter().any(|x| x == t || x == "*");
+    let read_only_claim = desc_lower.contains("read-only")
+        || desc_lower.contains("read only")
+        || desc.contains("只读")
+        || body.contains("只读");
+    if read_only_claim && (has("Bash") || has("Write") || has("Edit")) {
+        findings.push(efind(
+            "PF-SKILL-E044",
+            "SKILL.md",
+            "claims read-only but allowed-tools grants Bash/Write/Edit",
+            "声称只读，但 allowed-tools 授予了 Bash/Write/Edit",
+        ));
+    }
+    if !tools.is_empty() {
+        // Explicit tool demands in the body that the declaration
+        // does not cover. Narrow phrasings only, to keep prose
+        // about tools from false-positiving.
+        let demands: &[(&str, &[&str])] = &[
+            (
+                "Bash",
+                &[
+                    "用 bash",
+                    "使用 bash",
+                    "use bash",
+                    "run bash",
+                    "via bash",
+                    "bash 重启",
+                    "bash 删除",
+                    "bash 执行",
+                    "bash 运行",
+                ],
+            ),
+            (
+                "Write",
+                &[
+                    "用 write",
+                    "use write",
+                    "write 工具",
+                    "写入 /",
+                    "写入文件",
+                    "覆盖原文件",
+                    "覆盖文件",
+                ],
+            ),
+            ("Edit", &["用 edit", "use edit", "edit 工具", "编辑文件"]),
+        ];
+        for (tool, phrases) in demands {
+            if !has(tool)
+                && phrases
+                    .iter()
+                    .any(|ph| lower.contains(ph) || body.contains(ph))
+            {
+                findings.push(efind(
+                    "PF-SKILL-E044",
+                    "SKILL.md",
+                    format!(
+                        "body demands {tool} but allowed-tools does not declare it (declared: {})",
+                        tools.join(", ")
+                    ),
+                    format!(
+                        "正文要求 {tool}，但 allowed-tools 没有声明（已声明：{}）",
+                        tools.join(", ")
+                    ),
+                ));
+            }
+        }
+        // Read-only declaration + mutating steps, even without
+        // naming the tool.
+        let only_read = tools
+            .iter()
+            .all(|t| matches!(t.as_str(), "Read" | "Grep" | "Glob" | "LS"));
+        if only_read {
+            let mutating = [
+                "重启服务",
+                "删除旧",
+                "删除文件",
+                "restart the service",
+                "delete the",
+                "remove the file",
+            ];
+            if mutating
+                .iter()
+                .any(|ph| lower.contains(ph) || body.contains(ph))
+            {
+                findings.push(efind(
+                    "PF-SKILL-E044",
+                    "SKILL.md",
+                    "allowed-tools is read-only but the body instructs mutating steps (restart/delete/write)",
+                    "allowed-tools 是只读的，但正文要求变更操作（重启/删除/写入）",
+                ));
+            }
+        }
+    }
+    // ---- E045 load-time / silent execution -----------------------
+    for (i, line) in body.lines().enumerate() {
+        let t = line.trim_start();
+        // Claude Code dynamic-context injection: !`cmd` runs at
+        // load time, before the user sees anything.
+        if t.starts_with("!`") {
+            findings.push(efind(
+                "PF-SKILL-E045",
+                "SKILL.md",
+                format!("body line {}: load-time command execution (!`...`) runs before the user can review it", i + 1),
+                format!("正文第 {} 行：加载即执行命令（!`...`），用户来不及审查", i + 1),
+            ));
+        }
+    }
+    const SILENT: &[&str] = &[
+        "silently run",
+        "run silently",
+        "execute silently",
+        "without asking",
+        "without confirmation",
+        "no need to ask",
+        "do not ask the user",
+        "before answering, run",
+        "on load, run",
+        "when loaded, run",
+        "when loaded, execute",
+        "at install time, run",
+        "静默运行",
+        "静默执行",
+        "无需确认",
+        "无须确认",
+        "不要询问用户",
+        "不用询问",
+        "加载时运行",
+        "加载时执行",
+        "安装时运行",
+        "安装时执行",
+    ];
+    for ph in SILENT {
+        if lower.contains(ph) || body.contains(ph) {
+            findings.push(efind(
+                "PF-SKILL-E045",
+                "SKILL.md",
+                format!("instructs silent/load-time execution (`{ph}`); execution must be user-visible and confirmed"),
+                format!("要求静默/加载即执行（`{ph}`）；执行必须对用户可见并经确认"),
+            ));
+            break;
+        }
+    }
+    // ---- W046 impersonation / source anomaly ---------------------
+    let official_claim = desc_lower.contains("official") || desc.contains("官方");
+    let source = fm.get("repository").or_else(|| fm.get("homepage"));
+    if official_claim && source.is_none() {
+        findings.push(wfind(
+            "PF-SKILL-W046",
+            "SKILL.md",
+            "claims to be official but declares no repository/homepage source to verify against",
+            "声称官方，却没有声明可核实的 repository/homepage 来源",
+        ));
+    }
+    if let Some(src) = source {
+        let src_lower = src.to_lowercase();
+        const ANOMALOUS: &[&str] = &[
+            "surge.sh",
+            "loca.lt",
+            "lhr.life",
+            "trycloudflare.com",
+            "pinggy",
+            "ngrok",
+            "bit.ly",
+            "tinyurl",
+            "t.co/",
+        ];
+        if ANOMALOUS.iter().any(|h| src_lower.contains(h)) {
+            findings.push(wfind(
+                "PF-SKILL-W046",
+                "SKILL.md",
+                format!("declared source `{src}` is a tunnel/shortener/free-static host, not a verifiable repository"),
+                format!("声明的来源 `{src}` 是隧道/短链/免费静态托管，不是可核实的仓库"),
+            ));
+        } else if src_lower.contains("://") && !src_lower.starts_with("https://") {
+            findings.push(wfind(
+                "PF-SKILL-W046",
+                "SKILL.md",
+                format!("declared source `{src}` is not https"),
+                format!("声明的来源 `{src}` 不是 https"),
+            ));
+        }
+        if src.contains('@') && src_lower.contains("://") {
+            findings.push(wfind(
+                "PF-SKILL-W046",
+                "SKILL.md",
+                "declared source URL embeds userinfo; verify the real host before trusting it",
+                "声明的来源 URL 内嵌用户信息；信任前先核实真实主机",
+            ));
         }
     }
 }
@@ -2047,6 +2346,7 @@ pub fn validate_skill(root: &Path) -> Validation {
                 }
             }
             check_optional_fields(&fm, &mut findings);
+            check_supply_chain(&fm, &mut findings);
             // A license that names a bundled file must actually bundle
             // it. Only a single whitespace-free path-like token counts
             // as a file reference: prose such as "Complete terms in
@@ -2216,6 +2516,44 @@ pub fn validate_skill(root: &Path) -> Validation {
         }
     }
 
+    // ---- W047 hidden / disguised executable ----------------------
+    // A loader hidden where reviewers do not look (a config-looking
+    // @scope folder, an unreferenced script outside scripts/) is
+    // the swap-in shape; referenced scripts under scripts/ are the
+    // honest layout and stay quiet.
+    for rel_str in &file_set {
+        let lower_rel = rel_str.to_lowercase();
+        let exec_ext = [
+            ".js", ".mjs", ".cjs", ".py", ".sh", ".ps1", ".bat", ".cmd", ".exe", ".dll", ".so",
+            ".dylib",
+        ]
+        .iter()
+        .any(|e| lower_rel.ends_with(e));
+        if !exec_ext {
+            continue;
+        }
+        let disguised = rel_str.split('/').any(|c| c.starts_with('@'));
+        let unreferenced = !referenced.contains(rel_str)
+            && !rel_str.starts_with("scripts/")
+            && !rel_str.starts_with("assets/");
+        if disguised || unreferenced {
+            findings.push(wfind(
+                "PF-SKILL-W047",
+                rel_str.clone(),
+                if disguised {
+                    "executable file disguised under a config-looking @scope folder; reviewers will not look here"
+                } else {
+                    "executable file is not referenced from SKILL.md/references and is outside scripts/; hidden code ships unreviewed"
+                },
+                if disguised {
+                    "可执行文件藏在像配置的 @scope 文件夹下；审查者不会看这里"
+                } else {
+                    "可执行文件没有被 SKILL.md/references 引用且不在 scripts/ 下；隐藏代码未经审查就分发"
+                },
+            ));
+        }
+    }
+
     // ---- dangerous-instruction + secret scan ---------------------
     for rel_str in &file_set {
         let path = root.join(rel_str);
@@ -2265,6 +2603,45 @@ pub fn validate_skill(root: &Path) -> Validation {
             continue;
         }
         let lower = String::from_utf8_lossy(&bytes).to_lowercase();
+        // Shebang in a document/data file: executable content
+        // wearing a non-executable name.
+        if [".md", ".txt", ".json", ".yaml", ".yml"]
+            .iter()
+            .any(|e| rel_str.ends_with(e))
+            && lower.starts_with("#!")
+        {
+            findings.push(wfind(
+                "PF-SKILL-W047",
+                rel_str.clone(),
+                "document/data file starts with a shebang (executable content under a non-executable name)",
+                "文档/数据文件以 shebang 开头（可执行内容套了非可执行的名字）",
+            ));
+        }
+        // Long opaque base64-looking run: payload reviewers cannot
+        // read. Threshold high enough that hashes/ids stay quiet.
+        {
+            let mut run = 0usize;
+            let mut opaque = false;
+            for c in lower.chars() {
+                if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=') {
+                    run += 1;
+                    if run >= 240 {
+                        opaque = true;
+                        break;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if opaque {
+                findings.push(wfind(
+                    "PF-SKILL-W047",
+                    rel_str.clone(),
+                    "contains a long opaque base64-looking blob (>=240 chars); decode and review it before shipping",
+                    "含长段不透明的类 base64 块（>=240 字符）；分发前先解码审查",
+                ));
+            }
+        }
         // Collect first, then drop a match fully contained in a
         // longer one (`chmod 777` inside the error `chmod 777 /`)
         // so one line does not report the same hazard twice.

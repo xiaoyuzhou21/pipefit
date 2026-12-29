@@ -29,8 +29,16 @@ pipefit skill lock --check ./my-skill   # 之后复查：有漂移就报错
 ## 2. 在 Agent 看到它之前先审计
 
 ```sh
-pipefit skill validate ./my-skill --strict
+pipefit skill audit ./my-skill
 ```
+
+`skill audit` 是安装前门禁：严格体检（警告也失败）加
+`skill.lock` 钉检查——没有 lock（W049）、偏离锁定的文件哈希/
+来源/allowed-tools（E048）、lock 只钉文件没钉来源仓库/commit
+（W046）。体检规则还覆盖权限与正文不一致（E044）、加载即执行
+或静默执行（E045）、仿冒/来源异常（W046）、隐藏或伪装的可执行
+文件与不透明编码块（W047）。这些是启发式规则，用无害合成样本
+测试，不是安全证明：混淆能绕过，审计干净也不等于技能安全。
 
 离线、只读、不联网、无遥测。检查内容包括：
 
@@ -62,7 +70,7 @@ pipefit skill validate ./my-skill --strict
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: xiaoyuzhou21/pipefit@v0.2.47   # 严格供应链请固定完整 commit SHA
+- uses: xiaoyuzhou21/pipefit@v0.2.48   # 严格供应链请固定完整 commit SHA
   with:
     skill-dir: ./my-skill
 ```

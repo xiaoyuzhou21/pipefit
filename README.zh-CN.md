@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.47
+      - uses: xiaoyuzhou21/pipefit@v0.2.48
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -104,6 +104,7 @@ Agent skill 通常是一个文件夹：`SKILL.md`（YAML frontmatter：`name`、
 pipefit skill validate ./my-skill
 pipefit skill validate ./my-skill --strict   # CI 门禁：警告也算失败
 pipefit skill validate skills/*              # 一次 lint 整个技能仓库
+pipefit skill audit ./my-skill               # 安装前审计：严格门禁 + skill.lock 漂移/来源钉
 
 # 预览 frontmatter 机械修复 diff（dry-run 不落盘，有待修复项退出码 1）；
 # 加 --apply 才写盘

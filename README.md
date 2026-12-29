@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.47
+      - uses: xiaoyuzhou21/pipefit@v0.2.48
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -110,6 +110,7 @@ structure, packs it deterministically, and verifies the result:
 pipefit skill validate ./my-skill
 pipefit skill validate ./my-skill --strict   # CI gate: warnings also fail
 pipefit skill validate skills/*              # lint a whole skills repo at once
+pipefit skill audit ./my-skill               # pre-install: strict + skill.lock drift/source pin
 
 # Preview mechanical frontmatter repairs as a diff (dry-run: writes
 # nothing, exit 1 while repairs are pending). --apply writes.

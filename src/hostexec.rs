@@ -1318,7 +1318,7 @@ mod tests {
             lang: Some("zh".into()),
             note: Some("basis: no skill evidence".into()),
             os: Some("linux-x86_64".into()),
-            pipefit_version: Some("0.2.47".into()),
+            pipefit_version: Some("0.2.48".into()),
             skill_version: None,
             skill_commit: None,
             prompt_sha256: Some("a".repeat(64)),
