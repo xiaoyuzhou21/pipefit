@@ -39,7 +39,13 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
 提示词 SHA-256、实际触发 skill、工具调用、权限模式、网络模式、
 退出原因、结果（宿主 stdout）SHA-256、重复序号 attempt、日期。
 旧记录缺少这些可选字段仍可导入；新记录被旧版 pipefit 严格解析会因未知键被拒，
-请用同版或更新版读取。
+请用同版或更新版读取。证据口径：同一调用被宿主重复报告（Codex
+`item.started`/`item.completed` 同 id、Claude 重复 `tool_use` 同 id）
+只记一次；被宿主拒绝的调用（`permission_denials`）不算触发、不计工具调用。
+用例 `expect_skill` 不在被测集合内时，跑宿主前即退出 2，不消耗额度。
+Evidence rules: repeated reports of one call (same item/tool id)
+count once; denied calls never claim a trigger; an `expect_skill`
+outside the set under test fails with exit 2 before any host runs.
 
 ## 安全默认值 / Safety defaults
 

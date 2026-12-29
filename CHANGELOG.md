@@ -9,6 +9,25 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.51] - 2026-12-30
+
+### Fixed / 修复
+
+- Host-exec evidence no longer double-counts one call: Codex
+  `item.started` + `item.completed` under the same item id and
+  repeated Claude `tool_use` blocks under the same id now count
+  once in `tool_calls`. A call the host refused
+  (`permission_denials` in Claude's result event) never ran, so
+  it no longer claims a skill trigger or counts as a tool call.
+  How to use: nothing changes in invocation; records from
+  `--host-exec` are simply accurate where they were inflated.
+- `--host-exec` preflight: a case whose `expect_skill` is not
+  in the set under test (usually a typo) is now a usage error
+  (exit 2, bilingual) before any host runs, instead of burning
+  model quota on a case that could never pass and recording a
+  misleading never-trigger. 宿主回归证据去重、被拒调用不算触发；
+  `expect_skill` 不在被测集合时跑宿主前退出 2，不烧额度。
+
 ## [0.2.50] - 2026-12-30
 
 ### Added / 新增

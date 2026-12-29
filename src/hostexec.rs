@@ -502,6 +502,29 @@ pub struct Observed {
     pub model: Option<String>,
     pub completed: bool,
     pub error: Option<String>,
+    /// Event ids already counted (`item:<id>` / `tool:<id>`).
+    /// Hosts report one call several times (Codex
+    /// `item.started` + `item.completed`, repeated Claude
+    /// `tool_use` blocks); counting every report would inflate
+    /// `tool_calls` in the auditable record.
+    seen_events: Vec<String>,
+}
+
+/// True the first time an event id is seen; events without an
+/// id cannot be deduplicated and always count.
+fn first_seen(obs: &mut Observed, kind: &str, id: Option<&str>) -> bool {
+    match id {
+        Some(id) if !id.is_empty() => {
+            let key = format!("{kind}:{id}");
+            if obs.seen_events.contains(&key) {
+                false
+            } else {
+                obs.seen_events.push(key);
+                true
+            }
+        }
+        _ => true,
+    }
 }
 
 fn note_tool(obs: &mut Observed, name: &str) {
@@ -530,7 +553,9 @@ fn scan_json(v: &Json, obs: &mut Observed, known: &[String], depth: usize) {
         Json::Obj(pairs) => {
             let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, x)| x);
             // Claude stream-json: assistant content tool_use blocks.
-            if get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+            if get("type").and_then(|t| t.as_str()) == Some("tool_use")
+                && first_seen(obs, "tool", get("id").and_then(|i| i.as_str()))
+            {
                 if let Some(name) = get("name").and_then(|n| n.as_str()) {
                     note_tool(obs, name);
                     if name == "Skill" {
@@ -545,21 +570,29 @@ fn scan_json(v: &Json, obs: &mut Observed, known: &[String], depth: usize) {
                     }
                 }
             }
-            // Codex --json items + generic explicit fields.
+            // Codex --json items + generic explicit fields. One
+            // item is reported as item.started and again as
+            // item.completed under the same id: count it once.
+            // (Children are still scanned below, so a command
+            // that only appears on the completed report can
+            // still claim its skill.)
             if let Some(item) = get("item") {
-                if let Some(t) = item.get("type").and_then(|x| x.as_str()) {
-                    match t {
-                        "command_execution" => note_tool(obs, "command_execution"),
-                        "file_change" => note_tool(obs, "file_change"),
-                        "mcp_tool_call" => {
-                            let tool = item
-                                .get("tool")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("mcp_tool_call");
-                            note_tool(obs, tool);
+                let first = first_seen(obs, "item", item.get("id").and_then(|i| i.as_str()));
+                if first {
+                    if let Some(t) = item.get("type").and_then(|x| x.as_str()) {
+                        match t {
+                            "command_execution" => note_tool(obs, "command_execution"),
+                            "file_change" => note_tool(obs, "file_change"),
+                            "mcp_tool_call" => {
+                                let tool = item
+                                    .get("tool")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("mcp_tool_call");
+                                note_tool(obs, tool);
+                            }
+                            "web_search" => note_tool(obs, "web_search"),
+                            _ => {}
                         }
-                        "web_search" => note_tool(obs, "web_search"),
-                        _ => {}
                     }
                 }
             }
@@ -594,7 +627,14 @@ fn scan_json(v: &Json, obs: &mut Observed, known: &[String], depth: usize) {
                     }
                 }
             }
-            for (_, child) in pairs {
+            for (key, child) in pairs {
+                // A denied call never ran: Claude's result event
+                // lists it under `permission_denials`, and
+                // scanning it would claim a trigger (and count a
+                // tool call) for something the host refused.
+                if key == "permission_denials" {
+                    continue;
+                }
                 scan_json(child, obs, known, depth + 1);
             }
         }
@@ -745,6 +785,31 @@ pub fn run_host_cases(
         ));
     }
     let known: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
+
+    // Preflight before any host runs (and before quota is
+    // spent): a case expecting a skill outside the set under
+    // test can never pass — evidence only claims known skills —
+    // so it is a usage error, most likely a typo in
+    // `expect_skill`, not a measured never-trigger.
+    for case in &selected {
+        if let Some(expect) = &case.expect {
+            if !known.iter().any(|k| k == expect) {
+                return Err((
+                    2,
+                    format!(
+                        "case `{}` expects skill `{expect}`, which is not in the set under test ({}); fix `expect_skill` or add that skill to the run. No host was run and no quota was spent.",
+                        case.id,
+                        known.join(", ")
+                    ),
+                    format!(
+                        "用例 `{}` 期望的 skill `{expect}` 不在被测集合内（{}）；请修正 `expect_skill` 或把该 skill 加入本次运行。未运行宿主，未消耗额度。",
+                        case.id,
+                        known.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
 
     // Isolated workspace: skills installed project-locally where
     // the host discovers them; originals never touched.
@@ -1311,6 +1376,75 @@ mod tests {
             &known(),
         );
         assert_eq!(none.actual, None);
+    }
+
+    #[test]
+    fn repeated_host_events_count_once_and_denials_never_claim() {
+        // Codex reports one item as started + completed under
+        // the same id; the record must count it once.
+        let codex = concat!(
+            "{\"type\":\"item.started\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"cat .agents/skills/csv-review/SKILL.md\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"cat .agents/skills/csv-review/SKILL.md\",\"exit_code\":0}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"id\":\"i2\",\"type\":\"command_execution\",\"command\":\"ls\"}}\n",
+            "{\"type\":\"turn.completed\"}\n"
+        );
+        let obs = parse_host_output(codex, &known());
+        assert_eq!(obs.actual.as_deref(), Some("csv-review"));
+        assert_eq!(
+            obs.tool_calls,
+            vec!["command_execution", "command_execution"]
+        );
+
+        // A repeated Claude tool_use id counts once; a denied
+        // Skill call in permission_denials never ran, so it
+        // neither claims the trigger nor counts as a tool call.
+        let claude = concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"x.csv\"}}]}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"x.csv\"}}]}}\n",
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\",\"permission_denials\":[{\"tool_name\":\"Skill\",\"tool_input\":{\"skill\":\"csv-review\"}}]}\n"
+        );
+        let obs = parse_host_output(claude, &known());
+        assert_eq!(obs.actual, None);
+        assert_eq!(obs.tool_calls, vec!["Read"]);
+        assert!(obs.completed);
+    }
+
+    #[test]
+    fn expect_outside_tested_set_fails_before_any_host_run() {
+        // The host binary does not exist: if preflight did not
+        // fire first this would be exit 3, not exit 2.
+        let cfg = HostExecConfig {
+            host: "codex".into(),
+            bin: Some("/definitely/not/a/host-binary-xyz".into()),
+            cmd_template: None,
+            model: None,
+            timeout_secs: 5,
+            isolated_home: false,
+            repeat: 1,
+            enterprise: false,
+        };
+        let cases = vec![Case {
+            id: "typo".into(),
+            prompt: "hi".into(),
+            expect: Some("csv-reveiw".into()),
+            lang: None,
+            host: None,
+        }];
+        let dir =
+            std::env::temp_dir().join(format!("pipefit-hostexec-expect-{}", std::process::id()));
+        let skill_dir = dir.join("csv-review");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: csv-review\ndescription: review csv files\n---\nbody\n",
+        )
+        .unwrap();
+        let skills = vec![crate::skilltest::load_skill(&skill_dir).unwrap()];
+        let err = run_host_cases(&cfg, &cases, &skills, "2026-12-30").unwrap_err();
+        assert_eq!(err.0, 2);
+        assert!(err.1.contains("csv-reveiw") && err.1.contains("no quota was spent"));
+        assert!(err.2.contains("未消耗额度"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
