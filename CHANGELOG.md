@@ -9,6 +9,23 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.50] - 2026-12-30
+
+### Added / 新增
+
+- Evidence envelope enriched (additive, same `pipefit-evidence/1`):
+  `mode` simulated/replay/host, `generated_at`, `policy`
+  (prompt/event streams sha256-only, network host-controlled, no
+  telemetry), per-skill `tree_sha256` + `skill_md_sha256`, case
+  score/listing status, host-run tool calls and `event_log`
+  (stdout/stderr SHA-256, byte counts, truncation flags — stream
+  content never stored), unmatched imported records kept and
+  labelled, `host_summary` counts. New bilingual
+  `docs/evidence-format.md` and `examples/evidence-workflow.yml`.
+- 证据包增补（同格式、只加字段）：mode 三态、生成日期、policy、
+  树/SKILL.md 哈希、工具调用与事件流摘要、unmatched 保留标注、
+  host_summary 统计；新增中英证据格式文档与 CI 工作流示例。
+
 ## [0.2.49] - 2026-12-30
 
 ### Added / 新增

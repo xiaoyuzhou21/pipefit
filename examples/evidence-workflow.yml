@@ -1,0 +1,42 @@
+# CI contract for a skill repository / 技能仓库 CI 契约。
+# Offline evidence on every PR; real host regression only on manual
+# dispatch in a trusted runner with explicit host credentials.
+# 每个 PR 跑离线证据；真实宿主回归只手动触发、用可信 runner。
+name: pipefit-evidence
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xiaoyuzhou21/pipefit@v0.2.50
+        with:
+          skill-dir: ./my-skill
+      # With pipefit on PATH (Release package / cargo install):
+      # pipefit skill test ./my-skill --cases skill-tests.yaml --json \
+      #   --evidence-out artifacts/simulated-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('artifacts/simulated-evidence.json') != ''
+        with:
+          name: pipefit-simulated-evidence
+          path: artifacts/simulated-evidence.json
+  host-regression:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Requires pipefit + a logged-in codex/claude-code on the runner;
+      # may spend model quota. Not a sandbox.
+      - run: |
+          pipefit skill test ./my-skill --cases skill-tests.yaml \
+            --host-exec codex --repeat 3 --host-enterprise \
+            --host-out artifacts/host-run.yaml \
+            --evidence-out artifacts/host-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pipefit-host-evidence
+          path: artifacts/

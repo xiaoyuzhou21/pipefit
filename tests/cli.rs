@@ -2374,6 +2374,11 @@ fn evidence_out_stores_prompt_hash_only() {
     assert!(text.contains("fingerprint_sha256"));
     assert!(text.contains("prompt_sha256"));
     assert!(text.contains("payload_sha256"));
+    assert!(text.contains("\"mode\": \"simulated\""), "{text}");
+    assert!(text.contains("tree_sha256"), "{text}");
+    assert!(text.contains("skill_md_sha256"), "{text}");
+    assert!(text.contains("host_summary"), "{text}");
+    assert!(text.contains("prompt_storage"), "{text}");
     assert!(!text.contains("secret prompt"), "prompt text must not leak");
     let _ = std::fs::remove_dir_all(&dir);
 }

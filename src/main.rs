@@ -3420,6 +3420,7 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     let mut deviation_rows: Vec<skilltest::DeviationRow> = Vec::new();
     let mut unmatched_runs: Vec<skilltest::HostRun> = Vec::new();
     let mut host_exec_meta: Option<(String, String, Option<PathBuf>)> = None;
+    let mut evidence_event_digests: Vec<hostexec::HostEventDigest> = Vec::new();
     if let Some(exec_host) = &host_exec_host {
         // Automatic host regression: pipefit drives the local host
         // CLI itself (explicit opt-in). Environment failure (host
@@ -3490,6 +3491,7 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             outcome.command_label.clone(),
             opts.host_out.clone(),
         ));
+        evidence_event_digests = outcome.event_digests.clone();
         (deviation_rows, unmatched_runs) = skilltest::compare_host_runs(&results, &outcome.runs);
     }
     if let Some(host_run_path) = &opts.host_run {
@@ -3534,11 +3536,25 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     // pipefit-evidence/1: auditable evidence file. Prompt text is
     // never stored (SHA-256 only); skill trees are pinned by a
     // deterministic fingerprint; payload_sha256 covers the payload
-    // object so later edits are detectable. Not a safety verdict.
+    // object so later edits are detectable. Host event streams are
+    // recorded as digests (hash/bytes/truncation), never content.
+    // Mode distinguishes simulated prediction, replayed imported
+    // records, and live host observation. Not a safety verdict.
     if let Some(ev_path) = &opts.evidence_out {
         let opt_s = |v: &Option<String>| match v {
             Some(x) => format!("\"{}\"", json_escape(x)),
             None => "null".to_string(),
+        };
+        let mode = if host_exec_meta.is_some() {
+            "host"
+        } else if deviation_rows.is_empty() && unmatched_runs.is_empty() {
+            "simulated"
+        } else {
+            "replay"
+        };
+        let generated_at = match config_today(lang) {
+            Ok(d) => d,
+            Err(e) => return usage_error(&e, lang),
         };
         let mut skill_objs = Vec::new();
         for sk in &skills {
@@ -3546,31 +3562,72 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                 Ok(v) => v,
                 Err(e) => return internal_error(&e, lang),
             };
+            let skill_md_sha = match std::fs::read(sk.dir.join("SKILL.md")) {
+                Ok(b) => format!("\"{}\"", sha256::sha256_hex(&b)),
+                Err(_) => "null".to_string(),
+            };
             skill_objs.push(format!(
-                "{{\"name\": \"{}\", \"version\": {}, \"fingerprint_sha256\": \"{}\", \"files\": {}, \"bytes\": {}}}",
-                json_escape(&sk.name), opt_s(&sk.version), fp, nfiles, nbytes
+                "{{\"name\": \"{}\", \"version\": {}, \"fingerprint_sha256\": \"{}\", \"tree_sha256\": \"{}\", \"skill_md_sha256\": {}, \"files\": {}, \"bytes\": {}}}",
+                json_escape(&sk.name), opt_s(&sk.version), fp, fp, skill_md_sha, nfiles, nbytes
             ));
         }
         let case_objs: Vec<String> = results.iter().map(|r| format!(
-            "{{\"id\": \"{}\", \"host\": \"{}\", \"prompt_sha256\": \"{}\", \"expect\": {}, \"predicted\": {}, \"pass\": {}}}",
+            "{{\"id\": \"{}\", \"host\": \"{}\", \"prompt_sha256\": \"{}\", \"expect\": {}, \"predicted\": {}, \"score\": {:.6}, \"pass\": {}, \"listing_status\": \"{}\"}}",
             json_escape(&r.id), r.host, sha256::sha256_hex(r.prompt.as_bytes()),
-            opt_s(&r.expect), opt_s(&r.predicted), r.pass
+            opt_s(&r.expect), opt_s(&r.predicted), r.score, r.pass,
+            json_escape(&r.listing_status)
         )).collect();
-        let run_objs: Vec<String> = deviation_rows.iter().map(|r| format!(
-            "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"date\": \"{}\", \"prompt_sha256\": {}, \"actual\": {}, \"attempt\": {}, \"exit_reason\": {}, \"result_sha256\": {}, \"host_pass\": {}, \"deviation\": \"{}\"}}",
-            json_escape(&r.run.case_id), json_escape(&r.run.host),
-            json_escape(&r.run.host_version), json_escape(&r.run.model),
-            json_escape(&r.run.date),
-            opt_s(&r.run.prompt_sha256.clone().or_else(|| r.run.prompt.as_ref().map(|t| sha256::sha256_hex(t.as_bytes())))),
-            opt_s(&r.run.actual),
-            r.run.attempt.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
-            opt_s(&r.run.exit_reason), opt_s(&r.run.result_sha256),
-            r.host_pass, r.deviation.label()
-        )).collect();
+        let run_obj = |run: &skilltest::HostRun, host_pass: bool, deviation: &str| {
+            let calls = match &run.tool_calls {
+                Some(items) => format!(
+                    "[{}]",
+                    items
+                        .iter()
+                        .map(|v| format!("\"{}\"", json_escape(v)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                None => "null".to_string(),
+            };
+            let event_log = evidence_event_digests
+                .iter()
+                .find(|d| d.case_id == run.case_id && Some(d.attempt) == run.attempt)
+                .map(|d| format!(
+                    "{{\"stdout_sha256\": \"{}\", \"stderr_sha256\": \"{}\", \"stdout_bytes\": {}, \"stderr_bytes\": {}, \"stdout_truncated\": {}, \"stderr_truncated\": {}}}",
+                    d.stdout_sha256, d.stderr_sha256, d.stdout_bytes, d.stderr_bytes,
+                    d.stdout_truncated, d.stderr_truncated
+                ))
+                .unwrap_or_else(|| "null".to_string());
+            format!(
+                "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"date\": \"{}\", \"prompt_sha256\": {}, \"expect\": {}, \"actual\": {}, \"tool_calls\": {}, \"event_log\": {}, \"attempt\": {}, \"exit_reason\": {}, \"result_sha256\": {}, \"host_pass\": {}, \"deviation\": \"{}\"}}",
+                json_escape(&run.case_id), json_escape(&run.host),
+                json_escape(&run.host_version), json_escape(&run.model),
+                json_escape(&run.date),
+                opt_s(&run.prompt_sha256.clone().or_else(|| run.prompt.as_ref().map(|t| sha256::sha256_hex(t.as_bytes())))),
+                opt_s(&run.expect_skill.clone().flatten()),
+                opt_s(&run.actual), calls, event_log,
+                run.attempt.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+                opt_s(&run.exit_reason), opt_s(&run.result_sha256),
+                host_pass, deviation
+            )
+        };
+        let mut run_objs: Vec<String> = deviation_rows
+            .iter()
+            .map(|r| run_obj(&r.run, r.host_pass, r.deviation.label()))
+            .collect();
+        // Unmatched imported records stay in the evidence (labelled),
+        // never silently dropped.
+        for u in &unmatched_runs {
+            run_objs.push(run_obj(u, false, "unmatched"));
+        }
+        let host_passed = deviation_rows.iter().filter(|r| r.host_pass).count();
         let payload = format!(
-            "{{\"format\": \"{}\", \"pipefit_version\": \"{}\", \"skills\": [{}], \"cases\": [{}], \"host_runs\": [{}], \"summary\": {{\"passed\": {}, \"total\": {}, \"ok\": {}}}, \"note\": \"prompt text is stored as SHA-256 only; evidence records what ran, it is not a safety certification\"}}",
-            skilltest::EVIDENCE_FORMAT, env!("CARGO_PKG_VERSION"),
+            "{{\"format\": \"{}\", \"schema_version\": 1, \"pipefit_version\": \"{}\", \"mode\": \"{}\", \"generated_at\": \"{}\", \"policy\": {{\"prompt_storage\": \"sha256-only\", \"event_stream_storage\": \"sha256-only\", \"network\": \"host-controlled\", \"telemetry\": false}}, \"skills\": [{}], \"cases\": [{}], \"host_runs\": [{}], \"simulation\": {{\"passed\": {}, \"total\": {}}}, \"host_summary\": {{\"compared\": {}, \"passed\": {}, \"failed\": {}, \"unmatched\": {}}}, \"summary\": {{\"passed\": {}, \"total\": {}, \"ok\": {}}}, \"note\": \"prompt and host event streams are stored as SHA-256 only; evidence records what ran, it is not a safety certification\"}}",
+            skilltest::EVIDENCE_FORMAT, env!("CARGO_PKG_VERSION"), mode, generated_at,
             skill_objs.join(", "), case_objs.join(", "), run_objs.join(", "),
+            passed, total,
+            deviation_rows.len(), host_passed,
+            deviation_rows.len() - host_passed, unmatched_runs.len(),
             passed, total, ok
         );
         let doc = format!(

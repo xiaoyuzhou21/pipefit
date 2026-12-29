@@ -76,9 +76,26 @@ fn err3(en: String, zh: String) -> HostExecError {
     (3, en, zh)
 }
 
+/// Digest metadata for one captured host event stream pair. Stream
+/// content is never persisted; hashes + byte counts + truncation
+/// flags let a reviewer tell two runs' outputs apart and see
+/// whether capture was cut off.
+#[derive(Debug, Clone)]
+pub struct HostEventDigest {
+    pub case_id: String,
+    pub attempt: u32,
+    pub stdout_sha256: String,
+    pub stderr_sha256: String,
+    pub stdout_bytes: usize,
+    pub stderr_bytes: usize,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
 #[derive(Debug)]
 pub struct HostExecOutcome {
     pub runs: Vec<HostRun>,
+    pub event_digests: Vec<HostEventDigest>,
     pub host_version: String,
     /// Human-readable invocation shape (no prompt content).
     pub command_label: String,
@@ -916,6 +933,7 @@ pub fn run_host_cases(
     }
 
     let mut runs: Vec<HostRun> = Vec::new();
+    let mut event_digests: Vec<HostEventDigest> = Vec::new();
     let mut command_label = String::new();
     for case in &selected {
         for attempt in 1..=cfg.repeat.max(1) {
@@ -1047,6 +1065,16 @@ pub fn run_host_cases(
             } else {
                 "claude-code default permission mode (no bypass)"
             };
+            event_digests.push(HostEventDigest {
+                case_id: case.id.clone(),
+                attempt,
+                stdout_sha256: sha256_hex(out.stdout.as_bytes()),
+                stderr_sha256: sha256_hex(out.stderr.as_bytes()),
+                stdout_bytes: out.stdout.len(),
+                stderr_bytes: out.stderr.len(),
+                stdout_truncated: out.stdout_truncated,
+                stderr_truncated: out.stderr_truncated,
+            });
             runs.push(HostRun {
                 case_id: case.id.clone(),
                 host: cfg.host.clone(),
@@ -1087,6 +1115,7 @@ pub fn run_host_cases(
     let _ = std::fs::remove_dir_all(&root);
     Ok(HostExecOutcome {
         runs,
+        event_digests,
         host_version,
         command_label,
     })
