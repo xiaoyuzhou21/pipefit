@@ -362,6 +362,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # Release notes are generated from CHANGELOG.md at the tag.
+      - uses: actions/checkout@v4
       - name: Fetch existing release assets (kept unless rebuilt)
         shell: bash
         run: |
