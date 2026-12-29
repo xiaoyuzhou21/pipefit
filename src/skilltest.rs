@@ -11,7 +11,7 @@
 //! or a budget squeeze stops the prompt's own words from matching
 //! the visible listing, the simulated rate drops before users do.
 
-use crate::describe::{self, Agent, Skill as DescribeSkill};
+use crate::describe::{self, Agent, Skill as DescribeSkill, Status};
 use crate::sha256::sha256_hex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -378,6 +378,14 @@ pub fn run_cases(
             let mut scored: Vec<(usize, f64)> = Vec::new();
             if let Some(sim) = sim {
                 for (i, entry) in sim.entries.iter().enumerate() {
+                    // Omitted = not in the listing at all: the host
+                    // shows neither description nor name, so it
+                    // cannot trigger. Name-only still lists the
+                    // name and may match on it.
+                    if entry.status == Status::Omitted {
+                        scored.push((i, 0.0));
+                        continue;
+                    }
                     let listing =
                         format!("{} {}", entry.name.replace('-', " "), entry.visible_text);
                     let listing_tokens = tokenize(&listing);
@@ -838,6 +846,28 @@ mod tests {
             parse_cases("- prompt: 帮我校对合同条款\n  expect_skill: deep-skill\n").expect("cases");
         let results = run_cases(&cases, &skills, &[Agent::Codex], None);
         assert_eq!(results[0].listing_status, "truncated");
+        assert!(!results[0].pass, "{results:?}");
+    }
+
+    #[test]
+    fn omitted_skill_cannot_trigger_on_its_name() {
+        // Budget pressure omits the tail skill from the listing
+        // entirely: the host shows neither its description nor its
+        // name, so the simulation must not score the name. A
+        // name-only entry (description dropped, name still listed)
+        // may still match on the name; an omitted one may not.
+        let mut skills: Vec<SkillInfo> = (0..160)
+            .map(|i| info(&format!("filler-{i:03}"), &"x".repeat(400)))
+            .collect();
+        skills.push(info(
+            "csv-review",
+            "检查 CSV 表格数据质量。当用户想检查 CSV 时使用。",
+        ));
+        let cases = parse_cases("- prompt: csv review please\n  expect_skill: csv-review\n")
+            .expect("cases");
+        let results = run_cases(&cases, &skills, &[Agent::ClaudeCode], Some(20_000));
+        assert_eq!(results[0].listing_status, "omitted", "{results:?}");
+        assert_eq!(results[0].predicted, None, "{results:?}");
         assert!(!results[0].pass, "{results:?}");
     }
 

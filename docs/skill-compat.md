@@ -65,6 +65,9 @@ pipefit skill test skills/* --cases skill-tests.yaml \
 - 预测规则（`lexical/1`）：prompt 分词（ASCII 词 + CJK 二元组），
   与「skill 名 + 宿主可见描述文本」求覆盖率；最高分 ≥ 0.15 且
   严格高于第二名才算预测触发，并列第一 = 歧义、预测不触发。
+  被预算挤出清单（omitted）的 skill 宿主连名字都不展示，
+  不计分、不能触发；name-only（描述被挤掉、名字还在）仍可
+  按名字匹配。
 - 报告含每用例期望/预测/分数/清单状态（visible / truncated /
   shortened / name-only / omitted），以及每（宿主, skill）模拟
   触发通过率——这就是兼容性矩阵的一行数据。
@@ -74,7 +77,10 @@ pipefit skill test skills/* --cases skill-tests.yaml \
   Prediction (`lexical/1`): prompt tokens (ASCII words + CJK
   bigrams) scored by coverage against name + host-visible
   description; top score ≥ 0.15 and strictly above the runner-up
-  predicts a trigger, a tie predicts none. Reports carry
+  predicts a trigger, a tie predicts none. An omitted skill
+  (squeezed out of the listing entirely) shows neither
+  description nor name, so it scores zero and cannot trigger;
+  a name-only skill may still match on its name. Reports carry
   per-case expect/predicted/score/listing status and per-(host,
   skill) simulated rates — one compatibility-matrix row each.
   Exit codes: 0 pass, 1 case failure or regression gate,
@@ -96,7 +102,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.36
+pipefit: 0.2.37
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]

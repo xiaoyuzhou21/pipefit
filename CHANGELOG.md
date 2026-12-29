@@ -9,6 +9,27 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.37] - 2026-12-29
+
+### Fixed
+
+- `skill test` trigger simulation: a skill squeezed out of the
+  host listing entirely (`omitted` under budget pressure) could
+  still "trigger" on its name alone, because scoring always
+  prepended the name to the visible text — an omitted skill
+  scored 1.0 and passed its case even though the host shows
+  neither its description nor its name. Omitted entries now
+  score zero and cannot be predicted; `name-only` entries
+  (description dropped, name still listed) may still match on
+  the name. This makes the simulation honest to its stated
+  rule: score only what the host would actually show.
+  修 `skill test` 触发模拟：被预算挤出宿主清单的 skill
+  （omitted）此前仍能靠名字得分触发——打分总是把名字拼在
+  可见文本前，omitted 的 skill 能拿 1.0 分并通过用例，
+  但宿主此时连它的名字都不展示。现在 omitted 不计分、
+  不会被预测触发；name-only（描述被挤掉、名字还在）仍可
+  按名字匹配。模拟回归其明示规则：只按宿主实际展示打分。
+
 ## [0.2.36] - 2026-12-29
 
 ### Fixed

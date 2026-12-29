@@ -2,7 +2,7 @@
 # Hashes pin the shipped files; a diff here means the skill changed after locking.
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.36
+pipefit: 0.2.37
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
