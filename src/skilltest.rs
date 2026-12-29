@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub const CASES_FORMAT: &str = "pipefit-skill-tests/1";
 pub const LOCK_FORMAT: &str = "pipefit-skill-lock/1";
+pub const HOST_RUN_FORMAT: &str = "pipefit-host-run/1";
 pub const LOCK_NAME: &str = "skill.lock";
 pub const SIM_VERSION: &str = "lexical/1";
 /// Minimum prompt-token coverage for a simulated trigger. Advisory
@@ -479,6 +480,281 @@ pub fn summarize(results: &[CaseResult]) -> Vec<SkillRate> {
     }
     out.sort_by(|a, b| a.host.cmp(&b.host).then(a.skill.cmp(&b.skill)));
     out
+}
+
+// ------------------------------------------------------------ host-run
+
+/// One recorded REAL host observation (`pipefit-host-run/1`):
+/// someone actually ran the case prompt in Claude Code / Codex
+/// with the skills installed and wrote down what triggered.
+/// pipefit never produces these itself — it only parses and
+/// compares them against the offline simulation, so simulated
+/// and measured data can never be silently mixed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostRun {
+    pub case_id: String,
+    /// `claude-code` / `codex` — a real run happens on one host.
+    pub host: String,
+    pub host_version: String,
+    pub model: String,
+    /// `YYYY-MM-DD`, the day the run was observed.
+    pub date: String,
+    /// Skill that actually triggered; `None` = none triggered.
+    pub actual: Option<String>,
+    pub lang: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Parse the pipefit-host-run/1 YAML subset. Same stance as the
+/// cases parser: unknown/duplicate keys and missing required
+/// fields are errors, nothing is guessed — a half-filled record
+/// must not enter the deviation data as if it were measured.
+///
+/// ```yaml
+/// format: pipefit-host-run/1
+/// runs:
+///   - case: csv-zh
+///     host: claude-code
+///     host_version: "2.x.y"
+///     model: "<model id as shown by the host>"
+///     date: 2026-12-29
+///     actual_skill: csv-review   # none|null|~ = nothing triggered
+///     lang: zh                   # optional
+///     note: "fresh session, skills installed from ./skills"
+/// ```
+pub fn parse_host_runs(text: &str) -> Result<Vec<HostRun>, String> {
+    let mut runs: Vec<HostRun> = Vec::new();
+    let mut current: Option<Vec<(String, String, usize)>> = None;
+
+    let finish = |current: &mut Option<Vec<(String, String, usize)>>,
+                  runs: &mut Vec<HostRun>|
+     -> Result<(), String> {
+        if let Some(fields) = current.take() {
+            runs.push(host_run_from_fields(fields, runs.len() + 1)?);
+        }
+        Ok(())
+    };
+
+    for (idx, raw) in text.lines().enumerate() {
+        let lineno = idx + 1;
+        let line = raw.trim_end();
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if line.contains('\t') {
+            return Err(format!("line {lineno}: tabs are not supported, use spaces"));
+        }
+        let indent = line.len() - line.trim_start().len();
+        if let Some(rest) = trimmed.strip_prefix("- ") {
+            finish(&mut current, &mut runs)?;
+            current = Some(Vec::new());
+            if !rest.trim().is_empty() {
+                push_field(&mut current, rest, lineno)?;
+            }
+            continue;
+        }
+        if trimmed == "-" {
+            finish(&mut current, &mut runs)?;
+            current = Some(Vec::new());
+            continue;
+        }
+        if indent == 0 && current.is_none() {
+            let (key, value) = split_kv(trimmed, lineno)?;
+            match key.as_str() {
+                "runs" => {
+                    if !value.is_empty() {
+                        return Err(format!("line {lineno}: `runs:` takes no inline value"));
+                    }
+                }
+                "format" => {
+                    if value != HOST_RUN_FORMAT {
+                        return Err(format!(
+                            "line {lineno}: unknown format `{value}` (expected {HOST_RUN_FORMAT})"
+                        ));
+                    }
+                }
+                "version" => {
+                    if value != "1" {
+                        return Err(format!(
+                            "line {lineno}: unsupported host-run version `{value}` (expected 1)"
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unknown top-level key `{other}` (format|version|runs)"
+                    ));
+                }
+            }
+            continue;
+        }
+        if current.is_none() {
+            return Err(format!(
+                "line {lineno}: expected a `- case: ...` host-run item"
+            ));
+        }
+        push_field(&mut current, trimmed, lineno)?;
+    }
+    finish(&mut current, &mut runs)?;
+    if runs.is_empty() {
+        return Err(
+            "no host runs found (expected at least one `- case: ...` item with a real observed result)"
+                .into(),
+        );
+    }
+    Ok(runs)
+}
+
+fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<HostRun, String> {
+    let mut case_id = None;
+    let mut host = None;
+    let mut host_version = None;
+    let mut model = None;
+    let mut date = None;
+    let mut actual: Option<Option<String>> = None;
+    let mut lang = None;
+    let mut note = None;
+    for (key, value, lineno) in fields {
+        match key.as_str() {
+            "case" => case_id = Some(value),
+            "host" => {
+                let h = value.to_ascii_lowercase();
+                if !matches!(h.as_str(), "claude-code" | "claude" | "codex") {
+                    return Err(format!(
+                        "line {lineno}: unknown host `{value}` (claude-code|codex; a real run is one host, never `both`)"
+                    ));
+                }
+                host = Some(if h == "claude" {
+                    "claude-code".into()
+                } else {
+                    h
+                });
+            }
+            "host_version" => host_version = Some(value),
+            "model" => model = Some(value),
+            "date" => {
+                let ok = value.len() == 10
+                    && value.as_bytes()[4] == b'-'
+                    && value.as_bytes()[7] == b'-'
+                    && value
+                        .bytes()
+                        .enumerate()
+                        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+                if !ok {
+                    return Err(format!(
+                        "line {lineno}: date must be YYYY-MM-DD, got `{value}`"
+                    ));
+                }
+                date = Some(value);
+            }
+            "actual_skill" => {
+                actual = Some(match value.as_str() {
+                    "" | "none" | "null" | "~" => None,
+                    _ => Some(value),
+                });
+            }
+            "lang" => lang = Some(value),
+            "note" => note = Some(value),
+            other => {
+                return Err(format!(
+                    "line {lineno}: unknown host-run key `{other}` (case|host|host_version|model|date|actual_skill|lang|note)"
+                ));
+            }
+        }
+    }
+    let required = |v: Option<String>, key: &str| -> Result<String, String> {
+        v.filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| format!("host run {n}: missing or empty `{key}`"))
+    };
+    Ok(HostRun {
+        case_id: required(case_id, "case")?,
+        host: required(host, "host")?,
+        host_version: required(host_version, "host_version")?,
+        model: required(model, "model")?,
+        date: required(date, "date")?,
+        actual: actual.ok_or_else(|| {
+            format!(
+                "host run {n}: missing `actual_skill` (the skill that really triggered, or `none`)"
+            )
+        })?,
+        lang,
+        note,
+    })
+}
+
+/// How one simulated prediction deviates from one real host
+/// observation. Deviation is sim-vs-host; whether the host did
+/// the *expected* thing is tracked separately (`host_pass`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deviation {
+    /// Simulation predicted exactly what the host did.
+    Agree,
+    /// Simulation predicted a trigger; the host triggered nothing.
+    SimOverpredict,
+    /// Simulation predicted nothing; the host triggered a skill.
+    SimUnderpredict,
+    /// Both triggered, but different skills.
+    WrongSkill,
+}
+
+impl Deviation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Deviation::Agree => "agree",
+            Deviation::SimOverpredict => "sim-overpredict",
+            Deviation::SimUnderpredict => "sim-underpredict",
+            Deviation::WrongSkill => "wrong-skill",
+        }
+    }
+}
+
+pub fn classify_deviation(predicted: &Option<String>, actual: &Option<String>) -> Deviation {
+    match (predicted, actual) {
+        (None, None) => Deviation::Agree,
+        (Some(p), Some(a)) if p == a => Deviation::Agree,
+        (Some(_), None) => Deviation::SimOverpredict,
+        (None, Some(_)) => Deviation::SimUnderpredict,
+        (Some(_), Some(_)) => Deviation::WrongSkill,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DeviationRow {
+    pub run: HostRun,
+    pub expect: Option<String>,
+    pub predicted: Option<String>,
+    pub deviation: Deviation,
+    /// The host did what the case expected (independent of sim).
+    pub host_pass: bool,
+}
+
+/// Join host-run records onto simulated results by (case id,
+/// host). Records with no matching simulated result are returned
+/// as unmatched — reported, never silently dropped, so an
+/// accumulation file can hold cases outside the current run.
+pub fn compare_host_runs(
+    results: &[CaseResult],
+    runs: &[HostRun],
+) -> (Vec<DeviationRow>, Vec<HostRun>) {
+    let mut rows = Vec::new();
+    let mut unmatched = Vec::new();
+    for run in runs {
+        match results
+            .iter()
+            .find(|r| r.id == run.case_id && r.host == run.host)
+        {
+            Some(r) => rows.push(DeviationRow {
+                deviation: classify_deviation(&r.predicted, &run.actual),
+                host_pass: run.actual == r.expect,
+                expect: r.expect.clone(),
+                predicted: r.predicted.clone(),
+                run: run.clone(),
+            }),
+            None => unmatched.push(run.clone()),
+        }
+    }
+    (rows, unmatched)
 }
 
 // ---------------------------------------------------------------- lock
@@ -956,5 +1232,68 @@ mod tests {
             parse_lock(&good.replace("name: demo\n", "")).is_err(),
             "missing name"
         );
+    }
+
+    #[test]
+    fn parse_host_runs_and_deviation_classes() {
+        // Synthetic records exercising the parser/classifier only;
+        // they are test fixtures, not measured host data.
+        let runs = parse_host_runs(
+            "format: pipefit-host-run/1\nruns:\n  - case: csv-zh\n    host: claude-code\n    host_version: \"0.0.0-test\"\n    model: test-model\n    date: 2026-01-01\n    actual_skill: csv-review\n    lang: zh\n  - case: image-en\n    host: codex\n    host_version: \"0.0.0-test\"\n    model: test-model\n    date: 2026-01-01\n    actual_skill: none\n",
+        )
+        .expect("parse host runs");
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].actual.as_deref(), Some("csv-review"));
+        assert_eq!(runs[1].actual, None);
+
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(classify_deviation(&s("a"), &s("a")), Deviation::Agree);
+        assert_eq!(classify_deviation(&None, &None), Deviation::Agree);
+        assert_eq!(
+            classify_deviation(&s("a"), &None),
+            Deviation::SimOverpredict
+        );
+        assert_eq!(
+            classify_deviation(&None, &s("a")),
+            Deviation::SimUnderpredict
+        );
+        assert_eq!(classify_deviation(&s("a"), &s("b")), Deviation::WrongSkill);
+    }
+
+    #[test]
+    fn parse_host_runs_rejects_incomplete_records() {
+        // A record missing host_version/model/date/actual_skill is
+        // not measured data and must not parse as if it were.
+        let base = "- case: csv-zh\n  host: claude-code\n  host_version: \"1.0\"\n  model: m\n  date: 2026-01-01\n  actual_skill: none\n";
+        assert!(parse_host_runs(base).is_ok());
+        assert!(parse_host_runs(&base.replace("  model: m\n", "")).is_err());
+        assert!(parse_host_runs(&base.replace("  host_version: \"1.0\"\n", "")).is_err());
+        assert!(parse_host_runs(&base.replace("2026-01-01", "Jan 1")).is_err());
+        assert!(parse_host_runs(&base.replace("claude-code", "both")).is_err());
+        assert!(parse_host_runs(&base.replace("actual_skill: none", "bogus: none")).is_err());
+        assert!(parse_host_runs("format: pipefit-host-run/1\nruns:\n").is_err());
+    }
+
+    #[test]
+    fn compare_host_runs_joins_and_reports_unmatched() {
+        let skills = vec![info(
+            "csv-review",
+            "检查 CSV 表格数据质量。当用户想检查 CSV、找重复行时使用。",
+        )];
+        let cases = parse_cases(
+            "- id: csv-zh\n  prompt: 帮我检查这个 CSV 表格\n  expect_skill: csv-review\n",
+        )
+        .expect("cases");
+        let results = run_cases(&cases, &skills, &[Agent::ClaudeCode], None);
+        let runs = parse_host_runs(
+            "- case: csv-zh\n  host: claude-code\n  host_version: \"0.0.0-test\"\n  model: test-model\n  date: 2026-01-01\n  actual_skill: none\n- case: not-in-this-run\n  host: codex\n  host_version: \"0.0.0-test\"\n  model: test-model\n  date: 2026-01-01\n  actual_skill: csv-review\n",
+        )
+        .expect("runs");
+        let (rows, unmatched) = compare_host_runs(&results, &runs);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].deviation, Deviation::SimOverpredict);
+        assert!(!rows[0].host_pass);
+        assert_eq!(unmatched.len(), 1);
+        assert_eq!(unmatched[0].case_id, "not-in-this-run");
     }
 }

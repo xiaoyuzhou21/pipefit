@@ -22,4 +22,13 @@ pipefit skill lock --check examples/skill-compat/csv-review \
   --cases examples/skill-compat/skill-tests.yaml
 ```
 
+真实宿主实测记录模板（采集规程 + `pipefit-host-run/1` 格式，
+模板本身不是数据）：[host-run.template.yaml](host-run.template.yaml)。
+填好真实观测后用 `--host-run host-run.yaml` 与模拟对比偏差。
+
+Host-run record template (collection protocol +
+`pipefit-host-run/1` format; the template itself is not data):
+[host-run.template.yaml](host-run.template.yaml). Fill in real
+observations and compare with `--host-run host-run.yaml`.
+
 格式规范见 [docs/skill-compat.md](../../docs/skill-compat.md)。

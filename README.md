@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.37
+      - uses: xiaoyuzhou21/pipefit@v0.2.38
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -112,6 +112,9 @@ pipefit skill verify ./my-skill.zip
 # Simulated trigger regression test + release lock (offline lexical
 # sim over the host-visible listing; not a measured trigger rate).
 pipefit skill test ./my-skill --cases skill-tests.yaml
+# Recorded real host runs vs the simulation: deviation report
+# (agree / sim-overpredict / sim-underpredict / wrong-skill).
+pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
 ```

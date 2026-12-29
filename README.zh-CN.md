@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.37
+      - uses: xiaoyuzhou21/pipefit@v0.2.38
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -109,6 +109,9 @@ pipefit skill verify ./my-skill.zip
 # 触发回归模拟测试 + 发布锁定（离线词法模拟，基于宿主可见清单；
 # 不是实测触发率）
 pipefit skill test ./my-skill --cases skill-tests.yaml
+# 真实宿主实测记录与模拟对比：偏差报告
+# （agree / sim-overpredict / sim-underpredict / wrong-skill）
+pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
 ```

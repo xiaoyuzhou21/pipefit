@@ -91,18 +91,90 @@ Simulated and measured rows are labelled separately.
 1. 写用例 `skill-tests.yaml`（prompt / expect_skill / lang），
    跑 `pipefit skill test <dirs> --cases skill-tests.yaml --json`，
    把 `summary.per_skill` 每行抄进矩阵，来源标 `sim lexical/1`。
-2. 真实宿主实测时记录宿主与模型版本、同一批用例的实际触发
-   结果，来源标 `host-run`；与模拟行不一致处就是模拟器校准
-   样本，如实保留。
+2. 真实宿主实测按下方 `pipefit-host-run/1` 格式逐条记录，
+   用 `--host-run` 与模拟对比，来源标 `host-run`；偏差行就是
+   模拟器校准样本，如实保留，不挑、不合并。
 3. 描述或宿主版本变化后重跑；`--baseline <上次报告>
    --fail-on-regression` 把下降变成 CI 失败。
 
 1. Write cases, run `skill test --json`, copy each
    `summary.per_skill` row in, source `sim lexical/1`.
-2. For real host runs, record host + model version and actual
-   trigger outcomes on the same cases, source `host-run`;
-   disagreements with simulated rows are calibration samples —
-   keep them.
+2. Record real host runs one record at a time in the
+   `pipefit-host-run/1` format below and compare with
+   `--host-run`, source `host-run`; deviation rows are
+   simulator calibration samples — keep them, never
+   cherry-pick or merge.
 3. Re-run after description or host changes;
    `--baseline … --fail-on-regression` turns a drop into a CI
    failure.
+
+### 真实宿主记录格式 / Host-run record format (`pipefit-host-run/1`)
+
+一条记录 = 一次真实运行：某人在真实宿主里原样发送某条用例
+prompt，观察实际触发了哪个 skill。pipefit 自己不产生这类
+数据，只解析并与模拟对比；缺字段的记录直接报错，不会混进
+偏差数据冒充实测。模板与采集规程：
+[examples/skill-compat/host-run.template.yaml](../examples/skill-compat/host-run.template.yaml)。
+
+One record = one real run: someone sent a case prompt verbatim
+in a real host and observed which skill actually triggered.
+pipefit never produces this data itself; it only parses it and
+compares against the simulation. A record missing a required
+field is an error, never silently admitted as measurement.
+Template + collection protocol:
+[examples/skill-compat/host-run.template.yaml](../examples/skill-compat/host-run.template.yaml).
+
+| 字段 Field | 必填 Required | 含义 Meaning |
+|---|---|---|
+| `case` | 是 yes | 用例 id（与 `skill-tests.yaml` 对应）case id |
+| `host` | 是 yes | `claude-code` \| `codex`（一次运行一个宿主，`both` 报错）one host per run |
+| `host_version` | 是 yes | 宿主版本（`--version` 输出）host version |
+| `model` | 是 yes | 会话显示的模型标识 model id shown by the session |
+| `date` | 是 yes | 观测日期 `YYYY-MM-DD` observation date |
+| `actual_skill` | 是 yes | 实际触发的 skill；`none` = 没触发 skill that really triggered |
+| `lang` | 否 optional | 用例语言 case language |
+| `note` | 否 optional | 安装方式/会话条件 install/session conditions |
+
+```sh
+pipefit skill test <dirs> --cases skill-tests.yaml \
+  --host-run host-run.yaml            # 人类可读偏差报告
+pipefit skill test <dirs> --cases skill-tests.yaml \
+  --host-run host-run.yaml --json     # JSON 的 host_run 对象
+# CI 门禁：任一偏差即失败（默认偏差只报告、不失败）
+pipefit skill test <dirs> --cases skill-tests.yaml \
+  --host-run host-run.yaml --fail-on-deviation
+```
+
+### 偏差分类 / Deviation classes
+
+偏差是「模拟预测 vs 宿主实测」；宿主是否做对期望的事另记
+`host_pass`，两者不混。记录里本次模拟没有的（用例， 宿主）
+组合标 `unmatched` 保留报告，不静默丢弃。
+
+Deviation is sim-predicted vs host-actual; whether the host did
+the expected thing is recorded separately as `host_pass`.
+Records whose (case, host) pair is absent from the current
+simulation are reported as `unmatched`, never dropped.
+
+| 分类 Class | 模拟预测 Sim predicted | 宿主实测 Host actual | 校准含义 Calibration reading |
+|---|---|---|---|
+| `agree` | 与实测相同 same as actual | — | 模拟在此用例可信 sim trustworthy here |
+| `sim-overpredict` | 触发某 skill a skill | `none` | 词重叠够了但宿主没选：描述可能太泛/缺触发语境 overlap sufficed, host declined |
+| `sim-underpredict` | `none` | 触发某 skill a skill | 宿主靠语义触发、词面没对上：模拟低估 semantic trigger the lexicon missed |
+| `wrong-skill` | skill A | skill B | 两个描述在词面/语义上互相抢：查描述区分度 descriptions compete |
+
+采集规程要点（全文见模板文件）：skill 装进真实宿主、开新
+会话、prompt 原样发送不加提示、不重试到触发为止、一次运行
+一条记录、重复运行写多条。没有真实运行证据时矩阵的
+host-run 行保持「待填」——本页 sim 行是 2026-12-29 用示例
+用例实跑模拟的结果（10/10），host-run 行目前无实测数据，
+不编造。
+
+Collection protocol in brief (full text in the template):
+install into the real host, fresh session, prompt verbatim with
+no hints, no retry-until-it-triggers, one record per run,
+repeat runs as repeat records. Without real run evidence the
+host-run rows stay "to fill" — the sim rows above are an actual
+2026-12-29 simulation run over the example cases (10/10); the
+host-run rows currently have no measured data, and none is
+invented.

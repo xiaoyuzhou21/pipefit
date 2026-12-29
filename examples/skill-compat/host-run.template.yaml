@@ -1,0 +1,41 @@
+# 真实宿主实测记录模板 / Host-run record template
+# （pipefit-host-run/1）
+#
+# 这是模板，不是数据：下面每条记录都被注释掉，照抄运行会因
+# 「no host runs found」报错——这是故意的，防止模板被误当实测。
+# This is a template, not data: every record below is commented
+# out, so running it as-is errors with "no host runs found" —
+# deliberately, so a template can never pose as a measurement.
+#
+# 采集规程 / Collection protocol:
+# 1. 把要测的 skill 装进真实宿主（Claude Code / Codex），开新会话。
+#    Install the skills into the real host; start a fresh session.
+# 2. 逐条原样发送 skill-tests.yaml 里的 prompt，不加提示、不重试
+#    到触发为止；记录宿主实际触发的 skill（没触发记 none）。
+#    Send each case prompt verbatim, no hints, no retry-until-it-
+#    triggers; record the skill that actually triggered (or none).
+# 3. 记下宿主版本（--version 输出）与会话里显示的模型标识、日期。
+#    Record the host version (--version) and the model id the
+#    session shows, plus the date.
+# 4. 一条用例一条记录；同一用例多次运行就写多条，不合并、不挑好
+#    的那次。One record per run; repeat runs get repeat records —
+#    never merged, never cherry-picked.
+# 5. 对比偏差 / Compare against the simulation:
+#      pipefit skill test <skill dirs> --cases skill-tests.yaml \
+#        --host-run host-run.yaml
+#    偏差分类 agree / sim-overpredict / sim-underpredict /
+#    wrong-skill 见 docs/compatibility.md。
+#
+# 复制本文件为 host-run.yaml，取消注释并填真实观测值：
+# Copy to host-run.yaml, uncomment, fill in real observations:
+#
+# format: pipefit-host-run/1
+# runs:
+#   - case: csv-zh              # skill-tests.yaml 里的用例 id
+#     host: claude-code         # claude-code | codex（一次运行一个宿主）
+#     host_version: "<--version 输出>"
+#     model: "<会话显示的模型标识>"
+#     date: YYYY-MM-DD
+#     actual_skill: "<实际触发的 skill，或 none>"
+#     lang: zh                  # 可选 optional
+#     note: "<安装方式/会话条件等，可选>"

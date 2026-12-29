@@ -93,6 +93,11 @@ Options:
   --cases <file.yaml> skill test/lock: trigger test cases file
   --host <h>          skill test: claude-code | codex | both (default both)
   --context <n>       skill test: host context window (200k, 1m, unknown)
+  --host-run <file.yaml>  skill test: recorded real host runs
+                        (pipefit-host-run/1); sim-vs-host deviation
+                        report, measured rows kept separate from sim
+  --fail-on-deviation With --host-run: exit 1 if any sim prediction
+                        deviates from the recorded host result
   --check             skill lock: verify against existing skill.lock
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
@@ -171,6 +176,11 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --cases <文件.yaml> skill test/lock：触发测试用例文件
   --host <h>          skill test：claude-code | codex | both（默认 both）
   --context <n>       skill test：宿主上下文窗口（200k、1m、unknown）
+  --host-run <文件.yaml>  skill test：真实宿主实测记录
+                        （pipefit-host-run/1）；输出模拟与真实的
+                        偏差报告，实测行与模拟行分开标注
+  --fail-on-deviation 配合 --host-run：任一模拟预测与实测结果
+                        偏差时以 1 退出
   --check             skill lock：对照已有 skill.lock 校验
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
@@ -463,6 +473,8 @@ struct Opts {
     apply: bool,
     strict: bool,
     cases: Option<PathBuf>,
+    host_run: Option<PathBuf>,
+    fail_on_deviation: bool,
     host: Option<String>,
     context: Option<String>,
     check: bool,
@@ -533,6 +545,8 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         apply: false,
         strict: false,
         cases: None,
+        host_run: None,
+        fail_on_deviation: false,
         host: None,
         context: None,
         check: false,
@@ -598,6 +612,8 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--ruleset" => Some("--ruleset"),
             "--out" | "-o" => Some("--out"),
             "--cases" => Some("--cases"),
+            "--host-run" => Some("--host-run"),
+            "--fail-on-deviation" => Some("--fail-on-deviation"),
             "--host" => Some("--host"),
             "--context" => Some("--context"),
             "--check" => Some("--check"),
@@ -702,6 +718,14 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--cases" => {
                 let v = take_value(args, &mut i, inline, "--cases", lang)?;
                 opts.cases = Some(PathBuf::from(v));
+            }
+            "--host-run" => {
+                let v = take_value(args, &mut i, inline, "--host-run", lang)?;
+                opts.host_run = Some(PathBuf::from(v));
+            }
+            "--fail-on-deviation" => {
+                no_value("--fail-on-deviation")?;
+                opts.fail_on_deviation = true;
             }
             "--host" => {
                 let v = take_value(args, &mut i, inline, "--host", lang)?;
@@ -1549,6 +1573,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--context",
             "--baseline",
             "--fail-on-regression",
+            "--host-run",
+            "--fail-on-deviation",
         ],
         "lock" => &[
             "--help",
@@ -2110,6 +2136,15 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             lang,
         );
     };
+    if opts.fail_on_deviation && opts.host_run.is_none() {
+        return usage_error(
+            lang.pick(
+                "--fail-on-deviation needs --host-run <recorded real host runs>",
+                "--fail-on-deviation 需要 --host-run <真实宿主实测记录>",
+            ),
+            lang,
+        );
+    }
     if opts.fail_on_regression && opts.baseline.is_none() {
         return usage_error(
             lang.pick(
@@ -2223,7 +2258,42 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     let regressed = baseline_deltas
         .iter()
         .any(|(_, _, base, now)| *now < *base - 1e-9);
-    let ok = passed == total && !(opts.fail_on_regression && regressed);
+
+    // Host-run deviation: recorded REAL host observations joined
+    // onto the simulation by (case id, host). Measured rows stay
+    // labelled as such; a deviation is calibration data, not a
+    // failure, unless --fail-on-deviation gates on it.
+    let mut deviation_rows: Vec<skilltest::DeviationRow> = Vec::new();
+    let mut unmatched_runs: Vec<skilltest::HostRun> = Vec::new();
+    if let Some(host_run_path) = &opts.host_run {
+        let text = match std::fs::read_to_string(host_run_path) {
+            Ok(t) => t,
+            Err(e) => {
+                return internal_error(
+                    &match lang {
+                        Lang::Zh => {
+                            format!("无法读取实测记录 {}：{e}", host_run_path.display())
+                        }
+                        Lang::En => {
+                            format!("cannot read host-run file {}: {e}", host_run_path.display())
+                        }
+                    },
+                    lang,
+                )
+            }
+        };
+        let runs = match skilltest::parse_host_runs(strip_bom(&text)) {
+            Ok(r) => r,
+            Err(e) => return usage_error(&format!("{}: {e}", host_run_path.display()), lang),
+        };
+        (deviation_rows, unmatched_runs) = skilltest::compare_host_runs(&results, &runs);
+    }
+    let deviated = deviation_rows
+        .iter()
+        .any(|r| r.deviation != skilltest::Deviation::Agree);
+    let ok = passed == total
+        && !(opts.fail_on_regression && regressed)
+        && !(opts.fail_on_deviation && deviated);
 
     if opts.json {
         let results_json: Vec<String> = results
@@ -2279,8 +2349,50 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         } else {
             "null".into()
         };
+        let host_run_json = if opts.host_run.is_some() {
+            let opt_json = |v: &Option<String>| {
+                v.as_ref()
+                    .map(|e| format!("\"{}\"", json_escape(e)))
+                    .unwrap_or_else(|| "null".into())
+            };
+            let rows_json: Vec<String> = deviation_rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"date\": \"{}\", \"lang\": {}, \"expect\": {}, \"sim_predicted\": {}, \"host_actual\": {}, \"deviation\": \"{}\", \"host_pass\": {}}}",
+                        json_escape(&r.run.case_id),
+                        r.run.host,
+                        json_escape(&r.run.host_version),
+                        json_escape(&r.run.model),
+                        r.run.date,
+                        opt_json(&r.run.lang),
+                        opt_json(&r.expect),
+                        opt_json(&r.predicted),
+                        opt_json(&r.run.actual),
+                        r.deviation.label(),
+                        r.host_pass
+                    )
+                })
+                .collect();
+            let count = |d: skilltest::Deviation| {
+                deviation_rows.iter().filter(|r| r.deviation == d).count()
+            };
+            format!(
+                "{{\"format\": \"{}\", \"source\": \"host-run (recorded real host observations; not simulated)\", \"compared\": {}, \"agree\": {}, \"sim_overpredict\": {}, \"sim_underpredict\": {}, \"wrong_skill\": {}, \"unmatched\": {}, \"rows\": [{}]}}",
+                skilltest::HOST_RUN_FORMAT,
+                deviation_rows.len(),
+                count(skilltest::Deviation::Agree),
+                count(skilltest::Deviation::SimOverpredict),
+                count(skilltest::Deviation::SimUnderpredict),
+                count(skilltest::Deviation::WrongSkill),
+                unmatched_runs.len(),
+                rows_json.join(", ")
+            )
+        } else {
+            "null".into()
+        };
         outln!(
-            "{{\n  \"tool\": \"pipefit\",\n  \"command\": \"skill test\",\n  \"format\": \"{}\",\n  \"sim\": \"{}\",\n  \"note\": \"offline lexical simulation over the host-visible listing; not a measured host trigger rate\",\n  \"ok\": {},\n  \"skills\": [{}],\n  \"results\": [{}],\n  \"summary\": {{\"total\": {}, \"passed\": {}, \"rate\": {:.4}, \"per_skill\": [{}]}},\n  \"baseline\": {}\n}}",
+            "{{\n  \"tool\": \"pipefit\",\n  \"command\": \"skill test\",\n  \"format\": \"{}\",\n  \"sim\": \"{}\",\n  \"note\": \"offline lexical simulation over the host-visible listing; not a measured host trigger rate\",\n  \"ok\": {},\n  \"skills\": [{}],\n  \"results\": [{}],\n  \"summary\": {{\"total\": {}, \"passed\": {}, \"rate\": {:.4}, \"per_skill\": [{}]}},\n  \"baseline\": {},\n  \"host_run\": {}\n}}",
             skilltest::CASES_FORMAT,
             skilltest::SIM_VERSION,
             ok,
@@ -2298,7 +2410,8 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             passed,
             if total == 0 { 1.0 } else { passed as f64 / total as f64 },
             per_skill_json.join(", "),
-            baseline_json
+            baseline_json,
+            host_run_json
         );
     } else {
         match lang {
@@ -2332,6 +2445,34 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         base * 100.0,
                         now * 100.0
                     );
+                }
+                if opts.host_run.is_some() {
+                    outln!(
+                        "实测对比（host-run，真实宿主记录，非模拟）：对比 {} 条，未匹配 {} 条",
+                        deviation_rows.len(),
+                        unmatched_runs.len()
+                    );
+                    for r in &deviation_rows {
+                        outln!(
+                            "[{}] {} {} 宿主版本={} 模型={} 日期={} 期望={} 模拟预测={} 实测={}",
+                            r.deviation.label(),
+                            r.run.host,
+                            r.run.case_id,
+                            r.run.host_version,
+                            r.run.model,
+                            r.run.date,
+                            r.expect.as_deref().unwrap_or("none"),
+                            r.predicted.as_deref().unwrap_or("none"),
+                            r.run.actual.as_deref().unwrap_or("none")
+                        );
+                    }
+                    for u in &unmatched_runs {
+                        outln!(
+                            "[unmatched] {} {} 本次模拟无此用例/宿主，未对比（记录保留）",
+                            u.host,
+                            u.case_id
+                        );
+                    }
                 }
                 outln!("汇总：{passed}/{total} 通过");
             }
@@ -2367,6 +2508,33 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         base * 100.0,
                         now * 100.0
                     );
+                }
+                if opts.host_run.is_some() {
+                    outln!(
+                        "host-run comparison (recorded real host observations, not simulated): {} compared, {} unmatched",
+                        deviation_rows.len(),
+                        unmatched_runs.len()
+                    );
+                    for r in &deviation_rows {
+                        outln!(
+                            "[{}] {} {} host_version={} model={} date={} expect={} sim_predicted={} host_actual={}",
+                            r.deviation.label(),
+                            r.run.host,
+                            r.run.case_id,
+                            r.run.host_version,
+                            r.run.model,
+                            r.run.date,
+                            r.expect.as_deref().unwrap_or("none"),
+                            r.predicted.as_deref().unwrap_or("none"),
+                            r.run.actual.as_deref().unwrap_or("none")
+                        );
+                    }
+                    for u in &unmatched_runs {
+                        outln!(
+                            "[unmatched] {} {} no simulated result for this case/host in this run (record kept, not compared)",
+                            u.host, u.case_id
+                        );
+                    }
                 }
                 outln!("summary: {passed}/{total} passed");
             }

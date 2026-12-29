@@ -9,6 +9,45 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.38] - 2026-12-29
+
+### Added
+
+- Real host-run records and sim-vs-host deviation reporting:
+  `pipefit skill test --host-run <file.yaml>` parses
+  `pipefit-host-run/1` records (case / host / host_version /
+  model / date / actual_skill; any missing field is an error,
+  `host: both` is rejected — a real run happens on one host)
+  and joins them onto the simulated results by (case, host).
+  Each record is classified `agree` / `sim-overpredict` /
+  `sim-underpredict` / `wrong-skill`, with `host_pass`
+  (host vs case expectation) tracked separately; records with
+  no simulated counterpart are reported as `unmatched`, never
+  dropped. `--fail-on-deviation` turns any deviation into a
+  CI failure (default: report only). JSON gains a `host_run`
+  object labelled as recorded real observations, kept separate
+  from simulated rows. pipefit still runs no host and produces
+  no measured data — the compatibility matrix's host-run rows
+  stay "to fill" until real runs are recorded; collection
+  protocol and a fully-commented template (running it as-is
+  errors, so it cannot pose as data) are in
+  `examples/skill-compat/host-run.template.yaml`, format and
+  deviation classes in `docs/compatibility.md`.
+  真实宿主实测记录与模拟偏差报告：`skill test --host-run`
+  解析 `pipefit-host-run/1` 记录（用例/宿主/宿主版本/模型/
+  日期/实际触发，缺字段报错，`host: both` 拒绝——一次真实
+  运行只在一个宿主），按（用例， 宿主）与模拟结果对比，
+  逐条分类 agree / sim-overpredict / sim-underpredict /
+  wrong-skill，宿主是否符合期望另记 `host_pass`；无模拟
+  对应项的记录标 `unmatched` 保留不丢。`--fail-on-deviation`
+  把偏差变成 CI 失败（默认只报告）。JSON 新增 `host_run`
+  对象并标明为真实观测记录，与模拟行分开。pipefit 仍不运行
+  宿主、不产生实测数据——兼容矩阵的 host-run 行在真实运行
+  记录出现前保持「待填」；采集规程与全注释模板（照抄运行
+  会报错，无法冒充数据）见
+  `examples/skill-compat/host-run.template.yaml`，格式与
+  偏差分类见 `docs/compatibility.md`。
+
 ## [0.2.37] - 2026-12-29
 
 ### Fixed

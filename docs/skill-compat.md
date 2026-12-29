@@ -3,13 +3,15 @@
 pipefit 从「静态 lint」向「Skill 兼容性测试」走的第一步：可版本化的
 触发测试用例、发布锁定文件、以及基于宿主清单可见性的离线触发回归
 模拟。规范版本：用例 `pipefit-skill-tests/1`、锁定
-`pipefit-skill-lock/1`、模拟器 `lexical/1`。
+`pipefit-skill-lock/1`、模拟器 `lexical/1`、真实宿主记录
+`pipefit-host-run/1`。
 
 First step from static lint toward Skill compatibility testing:
 versioned trigger test cases, a release lock file, and offline
 trigger-regression simulation over host listing visibility.
 Formats: cases `pipefit-skill-tests/1`, lock
-`pipefit-skill-lock/1`, simulator `lexical/1`.
+`pipefit-skill-lock/1`, simulator `lexical/1`, real host
+records `pipefit-host-run/1`.
 
 > **诚实边界 / Honest boundary**：模拟是离线词法模拟——先按宿主清单
 > 规则（单条上限、总预算，见 [compatibility.md](compatibility.md)）
@@ -102,7 +104,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.37
+pipefit: 0.2.38
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -142,6 +144,51 @@ files:
   stay plain and old locks are unchanged. A lock with duplicate
   paths, a malformed sha256, or missing bytes/name is rejected,
   never silently passed.
+
+## 真实宿主记录与偏差对比 / Host-run records & deviation (`pipefit-host-run/1`)
+
+模拟的校准靠真实数据：把 skill 装进真实宿主、原样发送用例
+prompt、逐条记录实际触发结果，再与模拟预测对比。记录格式
+（宿主/宿主版本/模型/日期/用例/实际触发，缺一报错）、采集
+规程与偏差分类（`agree` / `sim-overpredict` /
+`sim-underpredict` / `wrong-skill`）见
+[compatibility.md](compatibility.md) 的「真实宿主记录格式」
+一节；模板在
+[examples/skill-compat/host-run.template.yaml](../examples/skill-compat/host-run.template.yaml)
+（模板全注释，照抄运行会报错，不会被误当实测数据）。
+
+```sh
+pipefit skill test ./skills/* --cases skill-tests.yaml \
+  --host-run host-run.yaml            # 偏差报告（默认只报告）
+pipefit skill test ./skills/* --cases skill-tests.yaml \
+  --host-run host-run.yaml --fail-on-deviation   # CI 门禁
+```
+
+- 偏差 = 模拟预测 vs 宿主实测；宿主是否符合用例期望另记
+  `host_pass`。JSON 报告的 `host_run` 对象带逐行记录与四类
+  计数，来源标明 host-run，与模拟行分开。
+- 记录中本次模拟没有的（用例， 宿主）标 `unmatched` 保留，
+  不静默丢弃；积累文件可以包含本次没跑的用例。
+- pipefit 不运行宿主、不产生实测数据；没有真实运行证据就
+  没有 host-run 行，不编造。
+
+Calibration needs real data: install the skills into a real
+host, send case prompts verbatim, record what actually
+triggered, then compare against the simulation. Record format
+(host / host version / model / date / case / actual skill —
+any missing field is an error), collection protocol, and
+deviation classes (`agree` / `sim-overpredict` /
+`sim-underpredict` / `wrong-skill`) are in
+[compatibility.md](compatibility.md); the template is
+[examples/skill-compat/host-run.template.yaml](../examples/skill-compat/host-run.template.yaml)
+(fully commented, so running it as-is errors instead of posing
+as measurement). Deviation is sim-vs-host; `host_pass` tracks
+host-vs-expectation separately. The JSON `host_run` object
+carries per-record rows and class counts, labelled host-run,
+separate from simulated rows. Unmatched (case, host) records
+are reported, never dropped. pipefit runs no host and produces
+no measured data; without real run evidence there are no
+host-run rows, and none are invented.
 
 ## 兼容性矩阵 / Compatibility matrix
 
