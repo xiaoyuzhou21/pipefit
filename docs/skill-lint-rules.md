@@ -148,11 +148,14 @@ no allowlist-comment syntax by design.
 ```
 
 每条 finding：`{code, severity, file, message, message_zh, fix,
-fix_zh, docs}`——`severity` 为 `error|warning|info`，`fix/fix_zh`
-是该编号的修复建议，`docs` 直达本页对应编号锚点；安全扫描命中
-另带行号信息于 message。人类输出同样逐条打印修复建议与 docs
-链接。CLI 打分检查同理：`severity`（fail=error、partial=warning、
-pass=info）+ `fix/fix_zh` + `docs`（评分规则链接）。
+fix_zh, docs, source}`——`severity` 为 `error|warning|info`，
+`fix/fix_zh` 是该编号的修复建议，`docs` 直达本页对应编号锚点，
+`source` 是规则来源 `{kind, url, host, checked, affects_loading}`
+（见下「规则来源」）；安全扫描命中另带行号信息于 message。
+人类输出同样逐条打印修复建议、docs 链接与来源。CLI 打分检查
+同理：`severity`（fail=error、partial=warning、pass=info）+
+`fix/fix_zh` + `docs`（评分规则链接）。JSON 字段只增不改，
+`source` 为新增字段，旧消费者不受影响。
 
 退出码（全命令统一）：
 
@@ -177,6 +180,44 @@ unreadable `--file`/baseline/verify pack, pack IO failure,
 broken MCP stdout, caught internal error) — not a verdict on
 the target, so CI should alert on it separately from `1`.
 A missing skill folder is diagnostic `PF-SKILL-E001` (exit 1).
+
+## 规则来源 / Rule sources
+
+不是每条规则都来自官方标准。`kind` 三类：**spec** =
+[Agent Skills 规范](https://agentskills.io/specification)；
+**host-doc** = 宿主官方文档（[Claude Code](https://code.claude.com/docs/en/skills)、
+[Codex](https://developers.openai.com/plugins/build/skills)）；
+**advisory** = pipefit 作者建议/启发式（执法级别照编号，但不是
+官方标准，无官方链接就不编链接）。归属核对于 **2026-12-29**；
+宿主文档页不带版本号，所以标核对日期而非假装钉住宿主版本。
+`affects_loading` = 违反时宿主可能根本加载/触发不了该 skill
+（区别于加载后的质量/可移植问题）。样本：`examples/broken-skills/`
+与 `fixtures/bad-skill` 可逐条复现多类诊断。
+
+| 编号 Code | 来源 kind | 宿主 host | 影响加载 affects_loading |
+|---|---|---|---|
+| E002、E020、E021、E023、W024、E025 | spec | — | 是 yes |
+| E029 | spec | — | 否 no |
+| W023、W035 | host-doc | claude-code | 是 yes |
+| W034 | host-doc | codex | 否 no |
+| E001、E026 | advisory | — | 是 yes |
+| 其余全部（W010、E011、W011、E012、E013、E014、W014、W015、W016、W017、E018、E070、W020、W022、W025、W027、W028、W029、E030、E031、W032、W033、E040、W041、I042、E043） | advisory | — | 否 no |
+
+Not every rule is an official standard. `kind`: **spec** = the
+[Agent Skills specification](https://agentskills.io/specification);
+**host-doc** = official host docs
+([Claude Code](https://code.claude.com/docs/en/skills),
+[Codex](https://developers.openai.com/plugins/build/skills));
+**advisory** = pipefit author guidance/heuristic (enforced at the
+code's severity, but not an official standard, and no decorative
+link is invented for it). Attributions checked **2026-12-29**;
+host doc pages carry no version, so the checked date is stated
+instead of a pretend host-version pin. `affects_loading` means
+violating the rule can stop a host loading/triggering the skill
+at all. Samples: `examples/broken-skills/` and
+`fixtures/bad-skill` reproduce several diagnostics. The table
+above is the per-code attribution; each finding's JSON `source`
+object carries the same data machine-readably.
 
 ## 分数徽章规范 / Score badge
 

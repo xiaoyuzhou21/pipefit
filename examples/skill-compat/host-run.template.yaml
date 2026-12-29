@@ -29,13 +29,24 @@
 # 复制本文件为 host-run.yaml，取消注释并填真实观测值：
 # Copy to host-run.yaml, uncomment, fill in real observations:
 #
+# 也可以用 `pipefit skill test <dirs> --cases skill-tests.yaml
+# --record host-run.yaml` 按用例自动生成填空骨架（同样未填
+# 占位会被拒绝）。记录也支持 JSON 导入（--host-run x.json）。
+# Or generate a skeleton with `skill test --record host-run.yaml`;
+# records also import as JSON. Same validation either way.
+#
 # format: pipefit-host-run/1
 # runs:
 #   - case: csv-zh              # skill-tests.yaml 里的用例 id
 #     host: claude-code         # claude-code | codex（一次运行一个宿主）
 #     host_version: "<--version 输出>"
 #     model: "<会话显示的模型标识>"
+#     # model_version: "<宿主单独显示的模型版本，可选>"
 #     date: YYYY-MM-DD
+#     # prompt: "<原样发送的 prompt，可选>"
+#     # expect_skill: csv-review   # 可选，运行当时的期望
 #     actual_skill: "<实际触发的 skill，或 none>"
+#     # tool_calls: [Read, Bash]   # 可选，实际调用的工具
+#     # outcome_matches_expected: true  # 可选，结果是否符合预期
 #     lang: zh                  # 可选 optional
 #     note: "<安装方式/会话条件等，可选>"

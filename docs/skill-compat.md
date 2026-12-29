@@ -104,7 +104,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.38
+pipefit: 0.2.39
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -125,6 +125,19 @@ files:
   有漂移退出码 1，无漂移 0。
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
+- 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`
+  / `source-commit` / `source-skill-path` 在 git 检出内自动探测
+  （只读解析 `.git`，不执行 `git`；远程 URL 的 userinfo 会剥掉，
+  带 token 的 remote 不会把凭据写进 lock），`source-version` 取
+  frontmatter `version:`。`dependencies: [...]`、`network:
+  none|optional|required`、`remote-resources:`（`url` + `sha256`
+  逐条）是作者声明：手写进 lock 一次，重新 lock 时保留。
+  `--check` 对当前能探测到的来源字段报漂移：仓库/路径/版本
+  变了算漂移失败；commit 变了只提示不失败——lock 提交进自己
+  仓库后 HEAD 必然前进，内容由文件哈希锁定，commit 只是来源
+  记录。探测不到（如解压副本无 `.git`）不假报漂移、也不假称
+  已验证。
+  远程资源哈希只校验形状、永不联网抓取核对——pipefit 不联网。
 - 路径/name 若含 YAML 会误读的形态（` #` 注释尾、引号开头、
   首尾空格、控制字符），写 lock 时自动加引号转义，保证新写的
   lock 能通过自己的 `--check`；普通路径保持裸写，旧 lock 不变。
@@ -138,6 +151,22 @@ files:
   plus a dedicated `allowed-tools` line so permission widening
   cannot hide inside a hash change. Locking records test
   failures in `last-test` instead of hiding or blocking on them.
+  Source pinning (optional fields; old locks parse unchanged):
+  `source-repository`/`source-commit`/`source-skill-path` are
+  auto-detected inside a git checkout by parsing `.git` read-only
+  (`git` is never executed; URL userinfo is stripped so a tokened
+  remote cannot leak credentials into a committed lock), and
+  `source-version` comes from frontmatter `version:`.
+  `dependencies`, `network: none|optional|required`, and
+  `remote-resources` (`url` + `sha256` each) are author
+  declarations: hand-edit once, re-locking preserves them.
+  `--check` reports drift on source fields detectable now:
+  repository/path/version changes fail; a moved commit is a note,
+  not a failure — a lock committed to its own repo can never
+  contain the commit that adds it, and content is pinned by file
+  hashes. Undetectable fields are neither false-flagged nor
+  claimed verified. Remote hashes are shape-validated only
+  and never fetched — pipefit does not use the network.
   Paths/names YAML would misread (` #` comment tails, leading
   quotes, surrounding spaces, control characters) are quoted on
   write so a fresh lock passes its own `--check`; plain paths
@@ -149,7 +178,8 @@ files:
 
 模拟的校准靠真实数据：把 skill 装进真实宿主、原样发送用例
 prompt、逐条记录实际触发结果，再与模拟预测对比。记录格式
-（宿主/宿主版本/模型/日期/用例/实际触发，缺一报错）、采集
+（宿主/宿主版本/模型[/模型版本]/日期/用例[/prompt/期望]/
+实际触发[/工具调用/结果是否符合预期]，必填缺一报错）、采集
 规程与偏差分类（`agree` / `sim-overpredict` /
 `sim-underpredict` / `wrong-skill`）见
 [compatibility.md](compatibility.md) 的「真实宿主记录格式」
@@ -158,10 +188,14 @@ prompt、逐条记录实际触发结果，再与模拟预测对比。记录格�
 （模板全注释，照抄运行会报错，不会被误当实测数据）。
 
 ```sh
+# 先生成填空骨架（模板不是数据，未填占位会被解析器拒绝）
+pipefit skill test ./skills/* --cases skill-tests.yaml \
+  --record host-run.yaml
 pipefit skill test ./skills/* --cases skill-tests.yaml \
   --host-run host-run.yaml            # 偏差报告（默认只报告）
 pipefit skill test ./skills/* --cases skill-tests.yaml \
   --host-run host-run.yaml --fail-on-deviation   # CI 门禁
+# 记录也可 JSON 导入：--host-run host-run.json（同一套校验）
 ```
 
 - 偏差 = 模拟预测 vs 宿主实测；宿主是否符合用例期望另记

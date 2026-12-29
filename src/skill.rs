@@ -86,6 +86,82 @@ pub struct Finding {
     pub fix_zh: &'static str,
     /// Documentation link for this code (rule registry anchor).
     pub docs: &'static str,
+    /// Where the rule comes from (spec / host-doc / advisory),
+    /// so author guidance is never mistaken for an official
+    /// standard. See `rule_source` and docs/compatibility.md.
+    pub source: RuleSource,
+}
+
+/// Provenance of one `PF-SKILL-*` rule. `kind` is `spec` (Agent
+/// Skills specification), `host-doc` (a named host's documented
+/// behaviour) or `advisory` (pipefit author guidance/heuristic —
+/// enforced at whatever severity the code carries, but not an
+/// official standard). `url` is the official document when one
+/// exists; advisory rules have none rather than a decorative
+/// link. `checked` is when the attribution was last verified
+/// against the source; host versions are not pinned (hosts do
+/// not version their docs pages), so the date is the honest
+/// bound. `affects_loading` means violating the rule can stop a
+/// host loading or triggering the skill at all, as opposed to
+/// degrading quality/portability once loaded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuleSource {
+    pub kind: &'static str,
+    pub url: Option<&'static str>,
+    pub host: Option<&'static str>,
+    pub checked: &'static str,
+    pub affects_loading: bool,
+}
+
+const SPEC_URL: &str = "https://agentskills.io/specification";
+const CLAUDE_SKILLS_URL: &str = "https://code.claude.com/docs/en/skills";
+const CODEX_SKILLS_URL: &str = "https://developers.openai.com/plugins/build/skills";
+/// Date the spec/host attributions below were last checked
+/// against the official pages.
+const SOURCE_CHECKED: &str = "2026-12-29";
+
+pub fn rule_source(code: &str) -> RuleSource {
+    let spec = |affects_loading| RuleSource {
+        kind: "spec",
+        url: Some(SPEC_URL),
+        host: None,
+        checked: SOURCE_CHECKED,
+        affects_loading,
+    };
+    let host_doc = |host, url, affects_loading| RuleSource {
+        kind: "host-doc",
+        url: Some(url),
+        host: Some(host),
+        checked: SOURCE_CHECKED,
+        affects_loading,
+    };
+    let advisory = |affects_loading| RuleSource {
+        kind: "advisory",
+        url: None,
+        host: None,
+        checked: "skill-lint/1",
+        affects_loading,
+    };
+    match code {
+        // Agent Skills specification: entry file, frontmatter
+        // shape, name/description/compatibility constraints.
+        "PF-SKILL-E002" | "PF-SKILL-E020" | "PF-SKILL-E021" | "PF-SKILL-E023" | "PF-SKILL-W024"
+        | "PF-SKILL-E025" => spec(true),
+        "PF-SKILL-E029" => spec(false),
+        // Claude Code documented behaviour: reserved vendor words
+        // in `name`, and the 1536-char listing truncation.
+        "PF-SKILL-W023" => host_doc("claude-code", CLAUDE_SKILLS_URL, true),
+        "PF-SKILL-W035" => host_doc("claude-code", CLAUDE_SKILLS_URL, true),
+        // Codex documented behaviour: agents/openai.yaml UI
+        // metadata (presentation only, not loading).
+        "PF-SKILL-W034" => host_doc("codex", CODEX_SKILLS_URL, false),
+        // Everything else is pipefit's own rule: structure,
+        // references, safety heuristics, budgets, filenames.
+        // Loading-critical subset: no folder / no body means
+        // there is nothing for a host to load or trigger.
+        "PF-SKILL-E001" | "PF-SKILL-E026" => advisory(true),
+        _ => advisory(false),
+    }
 }
 
 /// Per-code fix advice + docs link. One entry per shipped
@@ -168,6 +244,7 @@ fn finding(
         fix,
         fix_zh,
         docs,
+        source: rule_source(code),
     }
 }
 
@@ -3503,7 +3580,28 @@ mod tests {
                 docs.ends_with(&format!("#{}", code.to_lowercase())),
                 "{code} docs anchor: {docs}"
             );
+            // Every code carries a source attribution; spec and
+            // host-doc rules link the official document, advisory
+            // rules claim none.
+            let source = rule_source(code);
+            assert!(
+                matches!(source.kind, "spec" | "host-doc" | "advisory"),
+                "{code} source kind"
+            );
+            match source.kind {
+                "spec" => assert_eq!(source.url, Some(SPEC_URL), "{code}"),
+                "host-doc" => {
+                    assert!(source.url.is_some() && source.host.is_some(), "{code}")
+                }
+                _ => assert!(source.url.is_none(), "{code} advisory claims no doc"),
+            }
         }
+        assert_eq!(rule_source("PF-SKILL-E023").kind, "spec");
+        assert_eq!(rule_source("PF-SKILL-W035").host, Some("claude-code"));
+        assert_eq!(rule_source("PF-SKILL-W034").host, Some("codex"));
+        assert_eq!(rule_source("PF-SKILL-E040").kind, "advisory");
+        assert!(rule_source("PF-SKILL-E002").affects_loading);
+        assert!(!rule_source("PF-SKILL-I042").affects_loading);
     }
 
     #[test]

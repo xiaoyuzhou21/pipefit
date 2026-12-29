@@ -298,6 +298,28 @@ fn call_tool(params: &Json, default_lang: Lang) -> Result<Json, String> {
                         ("fix", Json::Str(f.fix.into())),
                         ("fix_zh", Json::Str(f.fix_zh.into())),
                         ("docs", Json::Str(f.docs.into())),
+                        (
+                            "source",
+                            Json::obj(vec![
+                                ("kind", Json::Str(f.source.kind.into())),
+                                (
+                                    "url",
+                                    f.source
+                                        .url
+                                        .map(|u| Json::Str(u.into()))
+                                        .unwrap_or(Json::Null),
+                                ),
+                                (
+                                    "host",
+                                    f.source
+                                        .host
+                                        .map(|h| Json::Str(h.into()))
+                                        .unwrap_or(Json::Null),
+                                ),
+                                ("checked", Json::Str(f.source.checked.into())),
+                                ("affects_loading", Json::Bool(f.source.affects_loading)),
+                            ]),
+                        ),
                     ])
                 })
                 .collect();

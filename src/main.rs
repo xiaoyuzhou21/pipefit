@@ -93,11 +93,12 @@ Options:
   --cases <file.yaml> skill test/lock: trigger test cases file
   --host <h>          skill test: claude-code | codex | both (default both)
   --context <n>       skill test: host context window (200k, 1m, unknown)
-  --host-run <file.yaml>  skill test: recorded real host runs
-                        (pipefit-host-run/1); sim-vs-host deviation
-                        report, measured rows kept separate from sim
-  --fail-on-deviation With --host-run: exit 1 if any sim prediction
-                        deviates from the recorded host result
+  --host-run <file>     skill test: recorded real host runs
+                        (pipefit-host-run/1, YAML or JSON); deviation
+                        report, measured rows separate from sim
+  --fail-on-deviation With --host-run: exit 1 on any deviation
+  --record <file.yaml>  skill test: host-run skeleton from --cases
+                        (template only, runs no host)
   --check             skill lock: verify against existing skill.lock
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
@@ -176,11 +177,13 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --cases <文件.yaml> skill test/lock：触发测试用例文件
   --host <h>          skill test：claude-code | codex | both（默认 both）
   --context <n>       skill test：宿主上下文窗口（200k、1m、unknown）
-  --host-run <文件.yaml>  skill test：真实宿主实测记录
-                        （pipefit-host-run/1）；输出模拟与真实的
-                        偏差报告，实测行与模拟行分开标注
+  --host-run <文件>     skill test：真实宿主实测记录
+                        （pipefit-host-run/1，YAML/JSON）；偏差
+                        报告，实测与模拟分开标注
   --fail-on-deviation 配合 --host-run：任一模拟预测与实测结果
                         偏差时以 1 退出
+  --record <文件.yaml>  skill test：按 --cases 生成宿主记录骨架
+                        （只是模板，不跑宿主）
   --check             skill lock：对照已有 skill.lock 校验
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
@@ -474,6 +477,7 @@ struct Opts {
     strict: bool,
     cases: Option<PathBuf>,
     host_run: Option<PathBuf>,
+    record: Option<PathBuf>,
     fail_on_deviation: bool,
     host: Option<String>,
     context: Option<String>,
@@ -546,6 +550,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         strict: false,
         cases: None,
         host_run: None,
+        record: None,
         fail_on_deviation: false,
         host: None,
         context: None,
@@ -613,6 +618,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--out" | "-o" => Some("--out"),
             "--cases" => Some("--cases"),
             "--host-run" => Some("--host-run"),
+            "--record" => Some("--record"),
             "--fail-on-deviation" => Some("--fail-on-deviation"),
             "--host" => Some("--host"),
             "--context" => Some("--context"),
@@ -722,6 +728,10 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--host-run" => {
                 let v = take_value(args, &mut i, inline, "--host-run", lang)?;
                 opts.host_run = Some(PathBuf::from(v));
+            }
+            "--record" => {
+                let v = take_value(args, &mut i, inline, "--record", lang)?;
+                opts.record = Some(PathBuf::from(v));
             }
             "--fail-on-deviation" => {
                 no_value("--fail-on-deviation")?;
@@ -1399,7 +1409,7 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
         ));
     for (i, f) in v.findings.iter().enumerate() {
         s.push_str(&format!(
-                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\"}}{}\n",
+                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\", \"source\": {{\"kind\": \"{}\", \"url\": {}, \"host\": {}, \"checked\": \"{}\", \"affects_loading\": {}}}}}{}\n",
                 f.severity.as_str(),
                 f.code,
                 json_escape(&f.file),
@@ -1408,6 +1418,17 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
                 json_escape(f.fix),
                 json_escape(f.fix_zh),
                 f.docs,
+                f.source.kind,
+                f.source
+                    .url
+                    .map(|u| format!("\"{}\"", json_escape(u)))
+                    .unwrap_or_else(|| "null".into()),
+                f.source
+                    .host
+                    .map(|h| format!("\"{}\"", json_escape(h)))
+                    .unwrap_or_else(|| "null".into()),
+                f.source.checked,
+                f.source.affects_loading,
                 if i + 1 == v.findings.len() { "" } else { "," }
             ));
     }
@@ -1456,6 +1477,32 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             lang.pick(f.fix, f.fix_zh)
         );
         outln!("  docs: {}", f.docs);
+        match (f.source.url, f.source.host) {
+            (Some(url), Some(host)) => outln!(
+                "  {}: {} ({}, {}, {})",
+                lang.pick("source", "来源"),
+                f.source.kind,
+                host,
+                url,
+                f.source.checked
+            ),
+            (Some(url), None) => outln!(
+                "  {}: {} ({}, {})",
+                lang.pick("source", "来源"),
+                f.source.kind,
+                url,
+                f.source.checked
+            ),
+            _ => outln!(
+                "  {}: {} ({})",
+                lang.pick("source", "来源"),
+                f.source.kind,
+                lang.pick(
+                    "pipefit author guidance, not an official standard",
+                    "pipefit 作者建议，非官方标准"
+                )
+            ),
+        }
     }
     match lang {
         Lang::Zh => outln!(
@@ -1574,6 +1621,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--baseline",
             "--fail-on-regression",
             "--host-run",
+            "--record",
             "--fail-on-deviation",
         ],
         "lock" => &[
@@ -2193,6 +2241,70 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         Ok(c) => c,
         Err(e) => return usage_error(&format!("{}: {e}", cases_path.display()), lang),
     };
+    // --record: emit the fill-in skeleton and stop. This is a
+    // template for observations a human still has to make in a
+    // real host; pipefit runs no host and the unfilled entries
+    // fail host-run parsing, so it cannot pose as measured data.
+    // Refuses to overwrite: an existing file may hold real runs.
+    if let Some(record_path) = &opts.record {
+        if opts.host_run.is_some() || opts.fail_on_deviation {
+            return usage_error(
+                lang.pick(
+                    "--record writes a template; it cannot combine with --host-run/--fail-on-deviation",
+                    "--record 只生成记录模板，不能与 --host-run/--fail-on-deviation 同用",
+                ),
+                lang,
+            );
+        }
+        if record_path.exists() {
+            return usage_error(
+                &match lang {
+                    Lang::Zh => format!(
+                        "{} 已存在，拒绝覆盖（里面可能有真实实测记录）",
+                        record_path.display()
+                    ),
+                    Lang::En => format!(
+                        "{} already exists; refusing to overwrite (it may hold real host runs)",
+                        record_path.display()
+                    ),
+                },
+                lang,
+            );
+        }
+        let host_labels: Vec<&str> = hosts.iter().map(|h| h.label()).collect();
+        let template = skilltest::render_host_run_template(&cases, &host_labels);
+        if let Err(e) = std::fs::write(record_path, &template) {
+            return internal_error(
+                &match lang {
+                    Lang::Zh => format!("无法写入 {}：{e}", record_path.display()),
+                    Lang::En => format!("cannot write {}: {e}", record_path.display()),
+                },
+                lang,
+            );
+        }
+        if opts.json {
+            outln!(
+                "{{\"tool\": \"pipefit\", \"command\": \"skill test --record\", \"format\": \"{}\", \"record\": \"{}\", \"entries\": {}, \"note\": \"template only; pipefit ran no host and these entries are not measured data until filled from real runs\"}}",
+                skilltest::HOST_RUN_FORMAT,
+                json_escape(&record_path.display().to_string()),
+                template.matches("  - case:").count()
+            );
+        } else {
+            match lang {
+                Lang::Zh => outln!(
+                    "已写记录骨架 {}（{} 条）：这是模板不是数据——把 skill 装进真实宿主逐条跑完、填入实际观测后再用 --host-run 对比",
+                    record_path.display(),
+                    template.matches("  - case:").count()
+                ),
+                Lang::En => outln!(
+                    "wrote record skeleton {} ({} entries): a template, not data — run each case in a real host, fill in the observations, then compare with --host-run",
+                    record_path.display(),
+                    template.matches("  - case:").count()
+                ),
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     let mut skills = Vec::new();
     for dir in &opts.positional {
         match skilltest::load_skill(Path::new(dir)) {
@@ -2355,20 +2467,45 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                     .map(|e| format!("\"{}\"", json_escape(e)))
                     .unwrap_or_else(|| "null".into())
             };
+            let bool_json = |v: &Option<bool>| match v {
+                Some(b) => b.to_string(),
+                None => "null".into(),
+            };
             let rows_json: Vec<String> = deviation_rows
                 .iter()
                 .map(|r| {
+                    let tool_calls = match &r.run.tool_calls {
+                        Some(calls) => format!(
+                            "[{}]",
+                            calls
+                                .iter()
+                                .map(|t| format!("\"{}\"", json_escape(t)))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        None => "null".into(),
+                    };
                     format!(
-                        "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"date\": \"{}\", \"lang\": {}, \"expect\": {}, \"sim_predicted\": {}, \"host_actual\": {}, \"deviation\": \"{}\", \"host_pass\": {}}}",
+                        "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"model_version\": {}, \"date\": \"{}\", \"lang\": {}, \"prompt\": {}, \"prompt_matches\": {}, \"expect\": {}, \"expect_recorded\": {}, \"expect_matches\": {}, \"sim_predicted\": {}, \"host_actual\": {}, \"tool_calls\": {}, \"outcome_matches_expected\": {}, \"deviation\": \"{}\", \"host_pass\": {}}}",
                         json_escape(&r.run.case_id),
                         r.run.host,
                         json_escape(&r.run.host_version),
                         json_escape(&r.run.model),
+                        opt_json(&r.run.model_version),
                         r.run.date,
                         opt_json(&r.run.lang),
+                        opt_json(&r.run.prompt),
+                        bool_json(&r.prompt_matches),
                         opt_json(&r.expect),
+                        // Recorded expectation: null both when not
+                        // recorded and when recorded as none;
+                        // expect_matches distinguishes the two.
+                        opt_json(&r.run.expect_skill.clone().flatten()),
+                        bool_json(&r.expect_matches),
                         opt_json(&r.predicted),
                         opt_json(&r.run.actual),
+                        tool_calls,
+                        bool_json(&r.run.outcome_matches_expected),
                         r.deviation.label(),
                         r.host_pass
                     )
@@ -2465,6 +2602,18 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                             r.predicted.as_deref().unwrap_or("none"),
                             r.run.actual.as_deref().unwrap_or("none")
                         );
+                        if let Some(calls) = &r.run.tool_calls {
+                            outln!("    工具调用 tool_calls=[{}]", calls.join(", "));
+                        }
+                        if let Some(outcome) = r.run.outcome_matches_expected {
+                            outln!("    结果符合预期 outcome_matches_expected={outcome}");
+                        }
+                        if r.prompt_matches == Some(false) {
+                            outln!("    警告：记录的 prompt 与用例 prompt 不一致，本行不构成该用例的证据");
+                        }
+                        if r.expect_matches == Some(false) {
+                            outln!("    警告：记录的期望 skill 与用例期望不一致");
+                        }
                     }
                     for u in &unmatched_runs {
                         outln!(
@@ -2528,6 +2677,18 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                             r.predicted.as_deref().unwrap_or("none"),
                             r.run.actual.as_deref().unwrap_or("none")
                         );
+                        if let Some(calls) = &r.run.tool_calls {
+                            outln!("    tool_calls=[{}]", calls.join(", "));
+                        }
+                        if let Some(outcome) = r.run.outcome_matches_expected {
+                            outln!("    outcome_matches_expected={outcome}");
+                        }
+                        if r.prompt_matches == Some(false) {
+                            outln!("    warning: recorded prompt differs from the case prompt; this row is not evidence about the case as written");
+                        }
+                        if r.expect_matches == Some(false) {
+                            outln!("    warning: recorded expect_skill differs from the case expectation");
+                        }
                     }
                     for u in &unmatched_runs {
                         outln!(
@@ -2545,6 +2706,44 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+/// JSON rendering of a lock source pin (additive field).
+fn lock_source_json(source: &skilltest::LockSource) -> String {
+    let opt = |v: &Option<String>| {
+        v.as_ref()
+            .map(|x| format!("\"{}\"", json_escape(x)))
+            .unwrap_or_else(|| "null".into())
+    };
+    let list = |items: &[String]| {
+        format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|x| format!("\"{}\"", json_escape(x)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    format!(
+        "{{\"repository\": {}, \"commit\": {}, \"skill_path\": {}, \"version\": {}, \"dependencies\": {}, \"network\": {}, \"remote_resources\": [{}]}}",
+        opt(&source.repository),
+        opt(&source.commit),
+        opt(&source.skill_path),
+        opt(&source.version),
+        list(&source.dependencies),
+        opt(&source.network),
+        source
+            .remote_resources
+            .iter()
+            .map(|r| format!(
+                "{{\"url\": \"{}\", \"sha256\": \"{}\"}}",
+                json_escape(&r.url),
+                r.sha256
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 /// `skill lock <dir>` writes skill.lock; `--check` verifies the
@@ -2575,7 +2774,12 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
             Ok(l) => l,
             Err(e) => return usage_error(&format!("{}: {e}", lock_path.display()), lang),
         };
-        let mut drift = match skilltest::check_lock(&lock, dir) {
+        // Source drift: compare the pin against what is
+        // detectable now (enclosing git checkout, frontmatter
+        // version). Undetectable fields are not claimed either way.
+        let current_version = skilltest::load_skill(dir).ok().and_then(|i| i.version);
+        let current_source = skilltest::detect_source(dir, current_version.as_deref());
+        let mut drift = match skilltest::check_lock(&lock, dir, Some(&current_source)) {
             Ok(d) => d,
             Err(e) => return internal_error(&e, lang),
         };
@@ -2615,22 +2819,28 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
                 }
             }
         }
-        let ok = drift.is_empty();
+        // `note:` lines are provenance information (e.g. HEAD
+        // moved since locking), not drift failures.
+        let ok = drift.iter().all(|d| d.starts_with("note: "));
         if opts.json {
             let drift_json: Vec<String> = drift
                 .iter()
                 .map(|d| format!("\"{}\"", json_escape(d)))
                 .collect();
             outln!(
-                "{{\"tool\": \"pipefit\", \"command\": \"skill lock --check\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"drift\": [{}]}}",
+                "{{\"tool\": \"pipefit\", \"command\": \"skill lock --check\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"source\": {}, \"drift\": [{}]}}",
                 skilltest::LOCK_FORMAT,
                 json_escape(&lock.name),
                 json_escape(&lock_path.display().to_string()),
                 ok,
                 lock.files.len(),
+                lock_source_json(&lock.source),
                 drift_json.join(", ")
             );
         } else if ok {
+            for d in &drift {
+                outln!("[{}] {}", lang.pick("NOTE", "提示"), d);
+            }
             match lang {
                 Lang::Zh => outln!(
                     "skill.lock 校验通过：{}（{} 个文件无漂移）",
@@ -2712,12 +2922,39 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
             Err(e) => return usage_error(&format!("{}: {e}", cases_path.display()), lang),
         }
     }
+    // Source pin: auto-detect repository/commit/skill_path from
+    // the enclosing git checkout (read-only .git parsing, URL
+    // userinfo stripped) and version from frontmatter. Declared
+    // fields (dependencies/network/remote-resources) and any pin
+    // detection cannot see right now are preserved from the
+    // existing lock, so hand-edited declarations survive re-lock.
+    let mut source = skilltest::detect_source(dir, info.version.as_deref());
+    if let Ok(old_text) = std::fs::read_to_string(&lock_path) {
+        if let Ok(old) = skilltest::parse_lock(strip_bom(&old_text)) {
+            if source.repository.is_none() {
+                source.repository = old.source.repository;
+            }
+            if source.commit.is_none() {
+                source.commit = old.source.commit;
+            }
+            if source.skill_path.is_none() {
+                source.skill_path = old.source.skill_path;
+            }
+            if source.version.is_none() {
+                source.version = old.source.version;
+            }
+            source.dependencies = old.source.dependencies;
+            source.network = old.source.network;
+            source.remote_resources = old.source.remote_resources;
+        }
+    }
     let text = skilltest::render_lock(
         &info,
         &files,
         VERSION,
         cases_hash.as_deref(),
         last_test.as_deref(),
+        &source,
     );
     if let Err(e) = std::fs::write(&lock_path, &text) {
         return internal_error(
@@ -2730,7 +2967,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
     }
     if opts.json {
         outln!(
-            "{{\"tool\": \"pipefit\", \"command\": \"skill lock\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"files\": {}, \"allowed_tools\": [{}], \"last_test\": {}}}",
+            "{{\"tool\": \"pipefit\", \"command\": \"skill lock\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"files\": {}, \"allowed_tools\": [{}], \"source\": {}, \"last_test\": {}}}",
             skilltest::LOCK_FORMAT,
             json_escape(&info.name),
             json_escape(&lock_path.display().to_string()),
@@ -2740,6 +2977,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
                 .map(|t| format!("\"{}\"", json_escape(t)))
                 .collect::<Vec<_>>()
                 .join(", "),
+            lock_source_json(&source),
             last_test
                 .as_ref()
                 .map(|t| format!("\"{}\"", json_escape(t)))

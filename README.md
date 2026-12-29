@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.38
+      - uses: xiaoyuzhou21/pipefit@v0.2.39
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -114,6 +114,7 @@ pipefit skill verify ./my-skill.zip
 pipefit skill test ./my-skill --cases skill-tests.yaml
 # Recorded real host runs vs the simulation: deviation report
 # (agree / sim-overpredict / sim-underpredict / wrong-skill).
+pipefit skill test ./my-skill --cases skill-tests.yaml --record host-run.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
@@ -126,9 +127,10 @@ redefined): [docs/skill-lint-rules.md](docs/skill-lint-rules.md).
 Diagnostics come in three severities — `error`, `warning`, `info`
 (placeholder hints such as TODO left in the body; info never
 fails) — and every diagnostic carries a fix suggestion plus a
-docs link to its rule (`fix`/`fix_zh`/`docs` in JSON, printed
-under each finding in human output; probe checks carry the same
-fields). Warnings pass by default; `--strict` makes them fail
+docs link to its rule, and the rule's source (`fix`/`fix_zh`/
+`docs`/`source` in JSON — spec vs host-doc vs advisory, so author
+guidance is never mistaken for an official standard; printed
+under each finding in human output). Warnings pass by default; `--strict` makes them fail
 too (exit 1, JSON `ok:false` with `"strict":true`), and
 `pack --strict` refuses to pack a skill that still has warnings.
 File names with control characters, Windows-illegal characters

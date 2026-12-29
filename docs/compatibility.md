@@ -9,17 +9,27 @@ Codex. Not every rule is an official standard, though — this page
 tags each item's source so author guidance is never mistaken for
 spec.
 
-来源标注 / Source tags：**[spec]** Agent Skills 规范（据
-skill-lint/1 注册表记录，仓内暂无外部规范链接）· **[host-doc]**
-宿主专属（清单预算为 2026-12 公开文档，其余为注册表归属标注）·
+来源标注 / Source tags：**[spec]** [Agent Skills 规范](https://agentskills.io/specification)
+· **[host-doc]** 宿主官方文档（[Claude Code skills](https://code.claude.com/docs/en/skills)、
+[Codex build skills](https://developers.openai.com/plugins/build/skills)）·
 **[advisory]** pipefit 作者建议/启发式，非官方标准 · **—**
-仓内无证据，不作断言。
+仓内无证据，不作断言。归属核对于 2026-12-29；宿主文档页不带
+版本号，所以只标核对日期、不假装钉住宿主版本。每条
+`PF-SKILL-*` 规则的来源类型/链接/宿主/核对日期/是否影响加载
+随诊断输出（JSON 的 `source` 对象、人类输出的「来源」行），
+逐条表见 [skill-lint-rules.md](skill-lint-rules.md)「规则来源」。
 
-[spec] = Agent Skills spec as recorded in the skill-lint/1 registry
-(no external spec link in-repo yet) · [host-doc] = host-specific
-(listing budgets per public docs as of 2026-12; other attributions
-per registry) · [advisory] = pipefit author guidance/heuristic, not
-an official standard · — = no evidence in this repo; no claim made.
+[spec] = the [Agent Skills specification](https://agentskills.io/specification)
+· [host-doc] = official host docs ([Claude Code skills](https://code.claude.com/docs/en/skills),
+[Codex build skills](https://developers.openai.com/plugins/build/skills))
+· [advisory] = pipefit author guidance/heuristic, not an official
+standard · — = no evidence in this repo; no claim made.
+Attributions checked 2026-12-29; host doc pages carry no version,
+so the checked date is stated instead of a pretend host-version
+pin. Every `PF-SKILL-*` finding carries its source (kind / URL /
+host / checked date / affects-loading) in JSON (`source`) and
+human output; the per-rule table is in
+[skill-lint-rules.md](skill-lint-rules.md).
 
 | 项目 Item | Agent Skills | Claude Code | Codex | pipefit 检查 / 证据 Check & evidence |
 |---|---|---|---|---|
@@ -130,10 +140,34 @@ Template + collection protocol:
 | `host` | 是 yes | `claude-code` \| `codex`（一次运行一个宿主，`both` 报错）one host per run |
 | `host_version` | 是 yes | 宿主版本（`--version` 输出）host version |
 | `model` | 是 yes | 会话显示的模型标识 model id shown by the session |
-| `date` | 是 yes | 观测日期 `YYYY-MM-DD` observation date |
+| `model_version` | 否 optional | 宿主单独显示的模型版本/构建 model version if shown separately |
+| `date` | 是 yes | 观测日期 `YYYY-MM-DD`（真实日历日期）observation date |
+| `prompt` | 否 optional | 原样发送的 prompt；与用例不一致时报告标 `prompt_matches: false` prompt verbatim as sent |
+| `expect_skill` | 否 optional | 运行当时记录的期望 skill；`none` = 期望不触发 expected skill at run time |
 | `actual_skill` | 是 yes | 实际触发的 skill；`none` = 没触发 skill that really triggered |
+| `tool_calls` | 否 optional | 实际调用的工具，如 `[Read, Bash]`；`[]` = 没调用 tools actually called |
+| `outcome_matches_expected` | 否 optional | 结果是否符合预期 `true`/`false` outcome matched expectation |
 | `lang` | 否 optional | 用例语言 case language |
 | `note` | 否 optional | 安装方式/会话条件 install/session conditions |
+
+同一格式也可 JSON 导入（`{"format":"pipefit-host-run/1","runs":[...]}`
+或裸数组；`tool_calls` 为字符串数组，`actual_skill`/`expect_skill`
+可为 `null`，`outcome_matches_expected` 为布尔）——两种编码走
+同一套字段校验，JSON 不是绕过必填检查的后门。生成填空骨架：
+`pipefit skill test <dirs> --cases skill-tests.yaml --record host-run.yaml`
+（按用例×宿主预填 prompt/期望，观测字段留占位；未填占位会被
+解析器拒绝，模板冒充不了实测；文件已存在时拒绝覆盖）。偏差
+报告 JSON 每行带齐上述字段，可直接抄成兼容矩阵的 host-run 行。
+
+The same records import as JSON (`{"format":"pipefit-host-run/1",
+"runs":[...]}` or a bare array; `tool_calls` a string array,
+`actual_skill`/`expect_skill` nullable,
+`outcome_matches_expected` boolean) through identical field
+validation. `skill test --record host-run.yaml` writes a fill-in
+skeleton from the cases (prompt/expectation prefilled, observation
+fields placeholdered and rejected until filled; refuses to
+overwrite). Deviation JSON rows carry every field above, ready to
+copy into the matrix as host-run rows.
 
 ```sh
 pipefit skill test <dirs> --cases skill-tests.yaml \

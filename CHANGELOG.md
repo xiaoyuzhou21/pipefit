@@ -9,6 +9,64 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.39] - 2026-12-29
+
+### Added
+
+- Host-run records grow the full observation shape, still
+  `pipefit-host-run/1` and backward compatible: optional
+  `model_version`, verbatim `prompt`, recorded `expect_skill`,
+  `tool_calls`, and `outcome_matches_expected` join the required
+  host/host_version/model/date/actual_skill. Deviation rows flag
+  `prompt_matches`/`expect_matches` when a record's prompt or
+  expectation drifted from the case, and JSON rows carry every
+  field for direct copying into the compatibility matrix.
+  Records also import as JSON (`{"format":"pipefit-host-run/1",
+  "runs":[...]}` or a bare array) through the identical field
+  validation. New `skill test --record <file>` writes a fill-in
+  skeleton from the cases (prompt/expectation prefilled,
+  observation placeholders rejected by the parser until filled,
+  refuses to overwrite) — a template, never data; pipefit still
+  runs no host.
+  真实宿主记录补全观测字段（仍 pipefit-host-run/1、向后兼容）：
+  可选 model_version、原样 prompt、记录的 expect_skill、
+  tool_calls、outcome_matches_expected；偏差行标
+  prompt_matches/expect_matches，JSON 行带齐字段可直接进兼容
+  矩阵。记录支持 JSON 导入（同一套校验）。新增
+  `skill test --record` 生成填空骨架（模板不是数据，未填占位
+  被解析器拒绝，拒绝覆盖）；pipefit 仍不跑宿主。
+- `skill.lock` source pinning (optional fields; old locks parse
+  unchanged and re-render byte-identical without source data):
+  `source-repository`/`source-commit`/`source-skill-path`
+  auto-detected read-only from the enclosing git checkout
+  (`.git` parsed, `git` never executed, remote URL userinfo
+  stripped so credentials cannot leak into a committed lock),
+  `source-version` from frontmatter, plus author-declared
+  `dependencies`, `network: none|optional|required`, and
+  `remote-resources` URL+SHA-256 pins preserved across re-locks.
+  `--check` fails on repository/path/version drift, reports a
+  moved commit as a provenance note (a lock committed to its own
+  repo can never contain the commit that adds it; content is
+  pinned by file hashes), and never fetches remote resources.
+  skill.lock 来源锁定（可选字段，旧 lock 照常解析）：仓库/
+  commit/skill 路径从 git 检出只读探测（不执行 git、剥 URL
+  凭据），版本取 frontmatter，另有作者声明的 dependencies/
+  network/远程资源哈希（重锁保留）。`--check` 对仓库/路径/
+  版本漂移失败，commit 变化只提示（来源记录，内容靠文件哈希
+  锁定），远程资源永不联网抓取。
+- Rule sources: every `PF-SKILL-*` finding now carries a
+  `source` object (kind `spec`/`host-doc`/`advisory`, official
+  URL when one exists, host, checked date 2026-12-29,
+  affects-loading) in validate JSON, human output, and MCP —
+  additive only. Spec rules link agentskills.io, host-doc rules
+  link the Claude Code / Codex docs, advisory rules claim no
+  official link. Per-rule table in docs/skill-lint-rules.md,
+  matrix in docs/compatibility.md.
+  规则来源：每条 PF-SKILL 诊断带 `source`（spec/host-doc/
+  advisory、官方链接、宿主、核对日期 2026-12-29、是否影响
+  加载），validate JSON/人类输出/MCP 同步，只增字段。作者
+  建议不冒充官方标准；逐条表见 docs/skill-lint-rules.md。
+
 ## [0.2.38] - 2026-12-29
 
 ### Added

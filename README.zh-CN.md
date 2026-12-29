@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.38
+      - uses: xiaoyuzhou21/pipefit@v0.2.39
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -111,6 +111,7 @@ pipefit skill verify ./my-skill.zip
 pipefit skill test ./my-skill --cases skill-tests.yaml
 # 真实宿主实测记录与模拟对比：偏差报告
 # （agree / sim-overpredict / sim-underpredict / wrong-skill）
+pipefit skill test ./my-skill --cases skill-tests.yaml --record host-run.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 pipefit skill lock --check ./my-skill
@@ -122,8 +123,9 @@ lint 规则是公开的版本化注册表——**skill-lint/1**，诊断编号
 `validate` 只读，适合在 CI 里对每次 skill 变更都跑一遍。
 诊断分三级——`error` 严重、`warning` 警告、`info` 提示
 （正文残留 TODO 等占位文字；info 永不失败）——每条诊断都带
-修复建议与直达规则条目的文档链接（JSON 里是 `fix`/`fix_zh`/`docs`，
-人类输出逐条打印在诊断下方；CLI 打分检查同理）。
+修复建议、直达规则条目的文档链接与规则来源（JSON 里是
+`fix`/`fix_zh`/`docs`/`source`——来源分 spec/host-doc/advisory，
+作者建议不冒充官方标准；人类输出逐条打印在诊断下方）。
 警告默认放行；`--strict` 让警告也失败（退出码 1，JSON 里
 `ok:false` 且 `"strict":true`），`pack --strict` 则拒绝打包
 仍带警告的 skill。

@@ -230,6 +230,8 @@ pub struct SkillInfo {
     pub dir: PathBuf,
     pub describe: DescribeSkill,
     pub allowed_tools: Vec<String>,
+    /// Frontmatter `version:` when declared (ecosystem field).
+    pub version: Option<String>,
 }
 
 /// Load one skill folder for testing/locking. Read-only; a missing
@@ -244,12 +246,38 @@ pub fn load_skill(dir: &Path) -> Result<SkillInfo, String> {
         .unwrap_or_else(|| "skill".into());
     let describe = describe::parse_skill_md(&content, &fallback, &md_path, "skill-test");
     let allowed_tools = extract_allowed_tools(&content);
+    let version = extract_frontmatter_scalar(&content, "version");
     Ok(SkillInfo {
         name: describe.name.clone(),
         dir: dir.to_path_buf(),
         describe,
         allowed_tools,
+        version,
     })
+}
+
+/// One top-level frontmatter scalar (`version:` etc.), or `None`.
+/// Indented lines are nested maps, not the field itself.
+fn extract_frontmatter_scalar(content: &str, key: &str) -> Option<String> {
+    let mut in_frontmatter = false;
+    for line in content.lines() {
+        let t = line.trim_end();
+        if t.trim() == "---" {
+            if in_frontmatter {
+                break;
+            }
+            in_frontmatter = true;
+            continue;
+        }
+        if !in_frontmatter || line.starts_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix(key).and_then(|r| r.strip_prefix(':')) {
+            let v = crate::skill::decode_yaml_scalar(rest.trim());
+            return Some(v).filter(|s| !s.trim().is_empty());
+        }
+    }
+    None
 }
 
 fn extract_allowed_tools(content: &str) -> Vec<String> {
@@ -497,10 +525,28 @@ pub struct HostRun {
     pub host: String,
     pub host_version: String,
     pub model: String,
+    /// Model version/build as shown by the host, when it shows one
+    /// separately from the model id. Optional: many hosts fold the
+    /// version into `model`, and inventing a split would be worse
+    /// than recording only what was displayed.
+    pub model_version: Option<String>,
     /// `YYYY-MM-DD`, the day the run was observed.
     pub date: String,
+    /// The prompt exactly as sent, when recorded. Compared against
+    /// the case prompt: a record whose prompt drifted from the
+    /// case is flagged, not silently joined as if identical.
+    pub prompt: Option<String>,
+    /// Expected skill as recorded at run time. `None` = not
+    /// recorded; `Some(None)` = recorded as expecting no trigger.
+    pub expect_skill: Option<Option<String>>,
     /// Skill that actually triggered; `None` = none triggered.
     pub actual: Option<String>,
+    /// Tools the host actually called during the run, in order.
+    /// `None` = not recorded; `Some(vec![])` = recorded as none.
+    pub tool_calls: Option<Vec<String>>,
+    /// Whether the run's outcome matched what the case expected
+    /// (beyond which skill triggered). `None` = not recorded.
+    pub outcome_matches_expected: Option<bool>,
     pub lang: Option<String>,
     pub note: Option<String>,
 }
@@ -518,11 +564,28 @@ pub struct HostRun {
 ///     host_version: "2.x.y"
 ///     model: "<model id as shown by the host>"
 ///     date: 2026-12-29
+///     prompt: "帮我检查这个 CSV"   # optional, verbatim as sent
+///     expect_skill: csv-review   # optional, expectation at run time
 ///     actual_skill: csv-review   # none|null|~ = nothing triggered
+///     tool_calls: [Read, Bash]   # optional, [] = none called
+///     outcome_matches_expected: true  # optional
+///     model_version: "<build>"   # optional, if shown separately
 ///     lang: zh                   # optional
 ///     note: "fresh session, skills installed from ./skills"
 /// ```
+///
+/// The same records may be imported as JSON
+/// (`{"format":"pipefit-host-run/1","runs":[{...}]}` or a bare
+/// array of record objects; `tool_calls` is then a string array,
+/// `actual_skill`/`expect_skill` may be `null`, and
+/// `outcome_matches_expected` a boolean). Both encodings go
+/// through the same field validation — JSON is not a back door
+/// around the required-field checks.
 pub fn parse_host_runs(text: &str) -> Result<Vec<HostRun>, String> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return parse_host_runs_json(text);
+    }
     let mut runs: Vec<HostRun> = Vec::new();
     let mut current: Option<Vec<(String, String, usize)>> = None;
 
@@ -638,13 +701,31 @@ fn valid_calendar_date(value: &str) -> bool {
     day <= days_in_month
 }
 
+/// Parse an inline list scalar: `[Read, Bash]`, `Read, Bash`, or
+/// `none`/`[]` for an explicitly empty list.
+fn parse_inline_list(value: &str) -> Vec<String> {
+    let v = value.trim().trim_matches(|c| c == '[' || c == ']');
+    if v.is_empty() || matches!(v, "none" | "null" | "~") {
+        return Vec::new();
+    }
+    v.split(',')
+        .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<HostRun, String> {
     let mut case_id = None;
     let mut host = None;
     let mut host_version = None;
     let mut model = None;
+    let mut model_version = None;
     let mut date = None;
+    let mut prompt = None;
+    let mut expect_skill: Option<Option<String>> = None;
     let mut actual: Option<Option<String>> = None;
+    let mut tool_calls: Option<Vec<String>> = None;
+    let mut outcome_matches_expected: Option<bool> = None;
     let mut lang = None;
     let mut note = None;
     for (key, value, lineno) in fields {
@@ -679,11 +760,38 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                     _ => Some(value),
                 });
             }
-            "lang" => lang = Some(value),
-            "note" => note = Some(value),
+            "model_version" => model_version = Some(value).filter(|s| !s.trim().is_empty()),
+            "prompt" => {
+                if value.trim().is_empty() {
+                    return Err(format!(
+                        "line {lineno}: `prompt` is empty (record the prompt verbatim, or omit the field)"
+                    ));
+                }
+                prompt = Some(value);
+            }
+            "expect_skill" => {
+                expect_skill = Some(match value.as_str() {
+                    "" | "none" | "null" | "~" => None,
+                    _ => Some(value),
+                });
+            }
+            "tool_calls" => tool_calls = Some(parse_inline_list(&value)),
+            "outcome_matches_expected" => {
+                outcome_matches_expected = Some(match value.to_ascii_lowercase().as_str() {
+                    "true" | "yes" => true,
+                    "false" | "no" => false,
+                    _ => {
+                        return Err(format!(
+                            "line {lineno}: `outcome_matches_expected` must be true or false, got `{value}`"
+                        ))
+                    }
+                });
+            }
+            "lang" => lang = Some(value).filter(|s| !s.trim().is_empty()),
+            "note" => note = Some(value).filter(|s| !s.trim().is_empty()),
             other => {
                 return Err(format!(
-                    "line {lineno}: unknown host-run key `{other}` (case|host|host_version|model|date|actual_skill|lang|note)"
+                    "line {lineno}: unknown host-run key `{other}` (case|host|host_version|model|model_version|date|prompt|expect_skill|actual_skill|tool_calls|outcome_matches_expected|lang|note)"
                 ));
             }
         }
@@ -703,9 +811,140 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                 "host run {n}: missing `actual_skill` (the skill that really triggered, or `none`)"
             )
         })?,
+        model_version,
+        prompt,
+        expect_skill,
+        tool_calls,
+        outcome_matches_expected,
         lang,
         note,
     })
+}
+
+/// JSON encoding of the same records. Converted to the field list
+/// the YAML path validates, so both encodings enforce identical
+/// rules (required fields, real dates, one host per run).
+fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
+    let value = crate::json::parse(text).map_err(|e| format!("host-run JSON: {e}"))?;
+    let items: &[crate::json::Json] = match &value {
+        crate::json::Json::Arr(a) => a,
+        crate::json::Json::Obj(_) => {
+            if let Some(f) = value.get("format") {
+                if f.as_str() != Some(HOST_RUN_FORMAT) {
+                    return Err(format!(
+                        "unknown host-run format (expected {HOST_RUN_FORMAT})"
+                    ));
+                }
+            }
+            for (k, _) in match &value {
+                crate::json::Json::Obj(pairs) => pairs,
+                _ => unreachable!(),
+            } {
+                if !matches!(k.as_str(), "format" | "version" | "runs") {
+                    return Err(format!(
+                        "unknown top-level host-run key `{k}` (format|version|runs)"
+                    ));
+                }
+            }
+            value
+                .get("runs")
+                .and_then(|r| r.as_arr())
+                .ok_or("host-run JSON object needs a `runs` array")?
+        }
+        _ => return Err("host-run JSON must be an object with `runs` or a bare array".into()),
+    };
+    if items.is_empty() {
+        return Err(
+            "no host runs found (expected at least one record with a real observed result)".into(),
+        );
+    }
+    let mut runs = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let n = idx + 1;
+        let crate::json::Json::Obj(pairs) = item else {
+            return Err(format!("host run {n}: each record must be a JSON object"));
+        };
+        let mut fields: Vec<(String, String, usize)> = Vec::new();
+        for (key, v) in pairs {
+            if fields.iter().any(|(k, _, _)| k == key) {
+                return Err(format!("host run {n}: duplicate key `{key}`"));
+            }
+            let scalar = match (key.as_str(), v) {
+                (_, crate::json::Json::Str(s)) => s.clone(),
+                ("actual_skill" | "expect_skill", crate::json::Json::Null) => "none".into(),
+                ("outcome_matches_expected", crate::json::Json::Bool(b)) => b.to_string(),
+                ("tool_calls", crate::json::Json::Arr(a)) => {
+                    let mut names = Vec::new();
+                    for t in a {
+                        names.push(
+                            t.as_str()
+                                .ok_or_else(|| {
+                                    format!("host run {n}: `tool_calls` must be strings")
+                                })?
+                                .to_string(),
+                        );
+                    }
+                    format!("[{}]", names.join(", "))
+                }
+                _ => {
+                    return Err(format!(
+                        "host run {n}: `{key}` has the wrong JSON type (strings; null only for actual_skill/expect_skill; boolean only for outcome_matches_expected; string array only for tool_calls)"
+                    ))
+                }
+            };
+            fields.push((key.clone(), scalar, n));
+        }
+        runs.push(host_run_from_fields(fields, n)?);
+    }
+    Ok(runs)
+}
+
+/// Render a fill-in host-run skeleton from the cases (`skill test
+/// --record <file>`): one entry per (case, host) with the prompt
+/// and expectation prefilled from the case file and every
+/// observation field left as a placeholder that the parser
+/// rejects (empty required fields, a non-date `date`). A template
+/// that parsed as-is would be fake measured data, so this one
+/// cannot: it only becomes a record after a human runs the case
+/// in a real host and fills in what actually happened.
+pub fn render_host_run_template(cases: &[Case], hosts: &[&str]) -> String {
+    let mut s = String::new();
+    s.push_str("# pipefit-host-run/1 记录骨架 / record skeleton — 这是模板，不是数据。\n");
+    s.push_str("# This is a template, not data: pipefit did not run any host.\n");
+    s.push_str("# 把 skill 装进真实宿主、开新会话、原样发送 prompt 后，逐条填入\n");
+    s.push_str("# 宿主版本/模型/日期/实际触发；未填的占位会被解析器拒绝。\n");
+    s.push_str("# Fill each entry after a real run; placeholders fail parsing\n");
+    s.push_str("# on purpose, so an unfilled template can never pose as measured.\n");
+    s.push_str(&format!("format: {HOST_RUN_FORMAT}\n"));
+    s.push_str("runs:\n");
+    for case in cases {
+        let case_hosts: Vec<&str> = match case.host.as_deref() {
+            Some("claude-code") => vec!["claude-code"],
+            Some("codex") => vec!["codex"],
+            _ => hosts.to_vec(),
+        };
+        for host in case_hosts {
+            s.push_str(&format!("  - case: {}\n", lock_scalar(&case.id)));
+            s.push_str(&format!("    host: {host}\n"));
+            s.push_str("    host_version: \"\"  # 填宿主 --version 输出 / fill host --version\n");
+            s.push_str("    model: \"\"  # 填会话显示的模型标识 / fill model id shown\n");
+            s.push_str("    # model_version: \"\"  # 可选：宿主单独显示的模型版本\n");
+            s.push_str("    date: \"\"  # 填观测日期 YYYY-MM-DD / fill observation date\n");
+            s.push_str(&format!("    prompt: {}\n", lock_scalar(&case.prompt)));
+            s.push_str(&format!(
+                "    expect_skill: {}\n",
+                case.expect.as_deref().unwrap_or("none")
+            ));
+            s.push_str("    actual_skill: \"\"  # 填实际触发的 skill，没触发填 none\n");
+            s.push_str("    # tool_calls: []  # 可选：实际调用的工具，如 [Read, Bash]\n");
+            s.push_str("    # outcome_matches_expected: true  # 可选：结果是否符合预期\n");
+            if let Some(lang) = &case.lang {
+                s.push_str(&format!("    lang: {}\n", lock_scalar(lang)));
+            }
+            s.push_str("    # note: \"\"  # 可选：安装方式/会话条件\n");
+        }
+    }
+    s
 }
 
 /// How one simulated prediction deviates from one real host
@@ -752,6 +991,14 @@ pub struct DeviationRow {
     pub deviation: Deviation,
     /// The host did what the case expected (independent of sim).
     pub host_pass: bool,
+    /// Recorded prompt vs case prompt; `None` = not recorded.
+    /// `Some(false)` means the run sent a different prompt than
+    /// the case defines — the deviation row is still reported,
+    /// but it is not evidence about this case as written.
+    pub prompt_matches: Option<bool>,
+    /// Recorded expectation vs case expectation; `None` = not
+    /// recorded.
+    pub expect_matches: Option<bool>,
 }
 
 /// Join host-run records onto simulated results by (case id,
@@ -772,6 +1019,8 @@ pub fn compare_host_runs(
             Some(r) => rows.push(DeviationRow {
                 deviation: classify_deviation(&r.predicted, &run.actual),
                 host_pass: run.actual == r.expect,
+                prompt_matches: run.prompt.as_ref().map(|p| p == &r.prompt),
+                expect_matches: run.expect_skill.as_ref().map(|e| e == &r.expect),
                 expect: r.expect.clone(),
                 predicted: r.predicted.clone(),
                 run: run.clone(),
@@ -791,11 +1040,46 @@ pub struct LockFile {
     pub bytes: u64,
 }
 
+/// A remote resource the skill depends on, pinned by hash. The
+/// hash is a declaration recorded at lock time; pipefit never
+/// fetches the URL to verify it (no network, ever) — `--check`
+/// validates the pin's shape and reports drift against a
+/// re-declared value, it does not claim the remote still matches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteResource {
+    pub url: String,
+    pub sha256: String,
+}
+
+/// Where the locked skill came from. Every field is optional and
+/// old locks without any of them parse unchanged. `repository` /
+/// `commit` / `skill_path` are auto-detected read-only from the
+/// enclosing git checkout when locking (`.git` is parsed, `git`
+/// is never executed, and URL userinfo is stripped so a token in
+/// a remote URL can never leak into a committed lock). `version`
+/// comes from the SKILL.md frontmatter when present.
+/// `dependencies` / `network` / `remote_resources` are author
+/// declarations: hand-edit them into the lock once and re-locking
+/// preserves them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LockSource {
+    pub repository: Option<String>,
+    pub commit: Option<String>,
+    /// Skill folder relative to the repository root (`.` = root).
+    pub skill_path: Option<String>,
+    pub version: Option<String>,
+    pub dependencies: Vec<String>,
+    /// `none` | `optional` | `required` — declared network need.
+    pub network: Option<String>,
+    pub remote_resources: Vec<RemoteResource>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Lock {
     pub name: String,
     pub allowed_tools: Vec<String>,
     pub files: Vec<LockFile>,
+    pub source: LockSource,
 }
 
 /// Hash every regular file under `dir` (sorted, `.git/` and the
@@ -889,6 +1173,7 @@ pub fn render_lock(
     pipefit_version: &str,
     cases_sha256: Option<&str>,
     last_test: Option<&str>,
+    source: &LockSource,
 ) -> String {
     let mut s = String::new();
     s.push_str("# skill.lock — generated by `pipefit skill lock`; verify with `pipefit skill lock --check <dir>`.\n");
@@ -913,6 +1198,44 @@ pub fn render_lock(
     if let Some(t) = last_test {
         s.push_str(&format!("last-test: \"{}\"\n", t.replace('"', "'")));
     }
+    // Source pinning: only present fields are written, so a lock
+    // with no source information stays byte-identical to old locks.
+    if let Some(v) = &source.repository {
+        s.push_str(&format!("source-repository: {}\n", lock_scalar(v)));
+    }
+    if let Some(v) = &source.commit {
+        s.push_str(&format!("source-commit: {}\n", lock_scalar(v)));
+    }
+    if let Some(v) = &source.skill_path {
+        s.push_str(&format!("source-skill-path: {}\n", lock_scalar(v)));
+    }
+    if let Some(v) = &source.version {
+        s.push_str(&format!("source-version: {}\n", lock_scalar(v)));
+    }
+    if !source.dependencies.is_empty() {
+        s.push_str(&format!(
+            "dependencies: [{}]\n",
+            source
+                .dependencies
+                .iter()
+                .map(|d| lock_scalar(d))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if let Some(v) = &source.network {
+        s.push_str(&format!("network: {}\n", lock_scalar(v)));
+    }
+    if !source.remote_resources.is_empty() {
+        s.push_str("remote-resources:\n");
+        for r in &source.remote_resources {
+            s.push_str(&format!(
+                "  - url: {}\n    sha256: {}\n",
+                lock_scalar(&r.url),
+                r.sha256
+            ));
+        }
+    }
     s.push_str("files:\n");
     for f in files {
         s.push_str(&format!(
@@ -929,11 +1252,40 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
     let mut name = String::new();
     let mut allowed_tools = Vec::new();
     let mut files: Vec<LockFile> = Vec::new();
+    let mut source = LockSource::default();
     // (path, sha256, bytes); sha/bytes start unset so a truncated
     // entry is an error, not a silent empty hash / zero size.
     let mut current: Option<(String, Option<String>, Option<u64>)> = None;
-    let mut in_files = false;
+    // (url, sha256) for a remote-resources entry, same discipline.
+    let mut current_remote: Option<(String, Option<String>)> = None;
+    #[derive(PartialEq)]
+    enum Section {
+        Top,
+        Remote,
+        Files,
+    }
+    let mut section = Section::Top;
     let mut format_ok = false;
+
+    fn finish_remote(
+        current: &mut Option<(String, Option<String>)>,
+        out: &mut Vec<RemoteResource>,
+    ) -> Result<(), String> {
+        if let Some((url, h)) = current.take() {
+            let sha256 =
+                h.ok_or_else(|| format!("remote resource `{url}` is missing its sha256"))?;
+            if sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(format!(
+                    "remote resource `{url}` has a malformed sha256 (expected 64 hex chars)"
+                ));
+            }
+            if out.iter().any(|r| r.url == url) {
+                return Err(format!("duplicate remote resource `{url}` in lock"));
+            }
+            out.push(RemoteResource { url, sha256 });
+        }
+        Ok(())
+    }
 
     fn finish_entry(
         current: &mut Option<(String, Option<String>, Option<u64>)>,
@@ -965,18 +1317,38 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("- ") {
-            if !in_files {
-                return Err(format!("line {lineno}: file entry before `files:`"));
-            }
-            finish_entry(&mut current, &mut files)?;
             let (k, v) = split_kv(rest, lineno)?;
-            if k != "path" {
-                return Err(format!("line {lineno}: file entry must start with `path:`"));
+            match section {
+                Section::Files => {
+                    finish_entry(&mut current, &mut files)?;
+                    if k != "path" {
+                        return Err(format!("line {lineno}: file entry must start with `path:`"));
+                    }
+                    if v.is_empty() {
+                        return Err(format!("line {lineno}: file entry has an empty `path:`"));
+                    }
+                    current = Some((v, None, None));
+                }
+                Section::Remote => {
+                    finish_remote(&mut current_remote, &mut source.remote_resources)?;
+                    if k != "url" {
+                        return Err(format!(
+                            "line {lineno}: remote resource entry must start with `url:`"
+                        ));
+                    }
+                    if v.is_empty() {
+                        return Err(format!(
+                            "line {lineno}: remote resource entry has an empty `url:`"
+                        ));
+                    }
+                    current_remote = Some((v, None));
+                }
+                Section::Top => {
+                    return Err(format!(
+                        "line {lineno}: list entry before `remote-resources:`/`files:`"
+                    ));
+                }
             }
-            if v.is_empty() {
-                return Err(format!("line {lineno}: file entry has an empty `path:`"));
-            }
-            current = Some((v, None, None));
             continue;
         }
         let (key, value) = split_kv(trimmed, lineno)?;
@@ -998,7 +1370,67 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                     .filter(|s| !s.is_empty())
                     .collect();
             }
-            "files" => in_files = true,
+            "files" => {
+                finish_remote(&mut current_remote, &mut source.remote_resources)?;
+                section = Section::Files;
+            }
+            "remote-resources" => {
+                if section == Section::Files {
+                    return Err(format!(
+                        "line {lineno}: `remote-resources:` must come before `files:`"
+                    ));
+                }
+                section = Section::Remote;
+            }
+            "source-repository" | "source-commit" | "source-skill-path" | "source-version"
+            | "network" => {
+                if value.trim().is_empty() {
+                    return Err(format!("line {lineno}: `{key}:` is empty"));
+                }
+                let slot = match key.as_str() {
+                    "source-repository" => &mut source.repository,
+                    "source-commit" => &mut source.commit,
+                    "source-skill-path" => &mut source.skill_path,
+                    "source-version" => &mut source.version,
+                    _ => &mut source.network,
+                };
+                if slot.is_some() {
+                    return Err(format!("line {lineno}: duplicate `{key}:` in lock"));
+                }
+                if key == "source-commit"
+                    && !((7..=64).contains(&value.len())
+                        && value.bytes().all(|c| c.is_ascii_hexdigit()))
+                {
+                    return Err(format!(
+                        "line {lineno}: `source-commit` must be a hex commit SHA (7-64 chars), got `{value}`"
+                    ));
+                }
+                if key == "network" && !matches!(value.as_str(), "none" | "optional" | "required") {
+                    return Err(format!(
+                        "line {lineno}: `network` must be none|optional|required, got `{value}`"
+                    ));
+                }
+                *slot = Some(value);
+            }
+            "dependencies" => {
+                if !source.dependencies.is_empty() {
+                    return Err(format!("line {lineno}: duplicate `dependencies:` in lock"));
+                }
+                source.dependencies = parse_inline_list(&value);
+            }
+            "sha256" if section == Section::Remote => match &mut current_remote {
+                Some(c) if c.1.is_none() => c.1 = Some(value),
+                Some(_) => {
+                    return Err(format!(
+                        "line {lineno}: duplicate `sha256:` in one remote resource entry"
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "line {lineno}: `sha256:` outside a remote resource entry"
+                    ))
+                }
+            },
             "sha256" => match &mut current {
                 Some(c) if c.1.is_none() => c.1 = Some(value),
                 Some(_) => {
@@ -1030,6 +1462,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
         }
     }
     finish_entry(&mut current, &mut files)?;
+    finish_remote(&mut current_remote, &mut source.remote_resources)?;
     if !format_ok {
         return Err(format!("missing `format: {LOCK_FORMAT}`"));
     }
@@ -1040,12 +1473,26 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
         name,
         allowed_tools,
         files,
+        source,
     })
 }
 
-/// Compare a parsed lock against the folder as it is now.
+/// Compare a parsed lock against the folder as it is now, plus
+/// the currently detected source (when the folder is in a git
+/// checkout / declares a version). Source drift is only reported
+/// for fields detectable *now*: checking an extracted copy with
+/// no `.git` cannot verify the pinned commit, and claiming drift
+/// there would be a false failure — the pin stays recorded for
+/// the checkout that can verify it. Declared fields
+/// (dependencies/network/remote hashes) have no local truth to
+/// compare against; they are shape-validated at parse time and
+/// never fetched.
 /// Returns human-readable drift lines; empty = no drift.
-pub fn check_lock(lock: &Lock, dir: &Path) -> Result<Vec<String>, String> {
+pub fn check_lock(
+    lock: &Lock,
+    dir: &Path,
+    current_source: Option<&LockSource>,
+) -> Result<Vec<String>, String> {
     let now = hash_skill_files(dir)?;
     let mut drift = Vec::new();
     for locked in &lock.files {
@@ -1064,8 +1511,172 @@ pub fn check_lock(lock: &Lock, dir: &Path) -> Result<Vec<String>, String> {
             drift.push(format!("added: {}", f.path));
         }
     }
+    if let Some(cur) = current_source {
+        let pinned = &lock.source;
+        fn field(drift: &mut Vec<String>, label: &str, old: &Option<String>, new: &Option<String>) {
+            if let (Some(o), Some(n)) = (old, new) {
+                if o != n {
+                    drift.push(format!("changed: {label} {o} -> {n}"));
+                }
+            }
+        }
+        field(
+            &mut drift,
+            "source-repository",
+            &pinned.repository,
+            &cur.repository,
+        );
+        // Commit is provenance, not content: a lock committed to
+        // its own repo can never contain the commit that adds it,
+        // so HEAD moving alone must not fail the check (the file
+        // hashes are what pin content). Reported as a note.
+        if let (Some(o), Some(n)) = (&pinned.commit, &cur.commit) {
+            if o != n {
+                drift.push(format!(
+                    "note: source-commit {o} -> {n} (provenance moved; content is pinned by file hashes)"
+                ));
+            }
+        }
+        field(
+            &mut drift,
+            "source-skill-path",
+            &pinned.skill_path,
+            &cur.skill_path,
+        );
+        field(&mut drift, "source-version", &pinned.version, &cur.version);
+    }
     drift.sort();
     Ok(drift)
+}
+
+/// Strip userinfo from a repository URL so credentials embedded
+/// in a git remote (`https://user:token@host/...`) can never be
+/// written into a committed lock. SCP-style `git@host:path` has
+/// no secret and is kept as-is.
+fn scrub_repo_url(url: &str) -> String {
+    if let Some((scheme, rest)) = url.split_once("://") {
+        if let Some((_, host_path)) = rest.rsplit_once('@') {
+            return format!("{scheme}://{host_path}");
+        }
+    }
+    url.to_string()
+}
+
+/// Read-only source detection: walk up from `dir` to the enclosing
+/// git checkout and parse `.git` directly (HEAD, refs,
+/// packed-refs, config origin URL). `git` is never executed and
+/// nothing is written. Any missing piece simply stays `None` —
+/// detection failure must never block locking. `version` is the
+/// SKILL.md frontmatter version, passed in by the caller.
+pub fn detect_source(dir: &Path, version: Option<&str>) -> LockSource {
+    let mut source = LockSource {
+        version: version.map(|v| v.to_string()),
+        ..LockSource::default()
+    };
+    let Ok(abs) = std::fs::canonicalize(dir) else {
+        return source;
+    };
+    let mut cur: &Path = &abs;
+    let (root, git_dir) = loop {
+        let dot = cur.join(".git");
+        if dot.is_dir() {
+            break (cur.to_path_buf(), dot);
+        }
+        if dot.is_file() {
+            // Worktree/submodule: `.git` file points at the real dir.
+            if let Ok(text) = std::fs::read_to_string(&dot) {
+                if let Some(p) = text.trim().strip_prefix("gitdir:") {
+                    let p = Path::new(p.trim());
+                    let resolved = if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        cur.join(p)
+                    };
+                    break (cur.to_path_buf(), resolved);
+                }
+            }
+        }
+        match cur.parent() {
+            Some(parent) => cur = parent,
+            None => return source,
+        }
+    };
+    source.skill_path = Some(
+        abs.strip_prefix(&root)
+            .map(|p| {
+                let s = p.to_string_lossy().replace('\\', "/");
+                if s.is_empty() {
+                    ".".to_string()
+                } else {
+                    s
+                }
+            })
+            .unwrap_or_else(|_| ".".into()),
+    );
+    // HEAD: detached SHA, or `ref: refs/heads/<branch>`.
+    if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) {
+        let head = head.trim();
+        if let Some(refname) = head.strip_prefix("ref:") {
+            let refname = refname.trim();
+            // commondir (worktrees) holds the shared refs/config.
+            let common = std::fs::read_to_string(git_dir.join("commondir"))
+                .map(|t| {
+                    let p = Path::new(t.trim());
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        git_dir.join(p)
+                    }
+                })
+                .unwrap_or_else(|_| git_dir.clone());
+            let loose = std::fs::read_to_string(common.join(refname))
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+            let packed = loose.or_else(|| {
+                std::fs::read_to_string(common.join("packed-refs"))
+                    .ok()
+                    .and_then(|text| {
+                        text.lines().find_map(|line| {
+                            let (sha, name) = line.split_once(' ')?;
+                            (name.trim() == refname).then(|| sha.trim().to_string())
+                        })
+                    })
+            });
+            source.commit = packed.filter(|sha| {
+                (7..=64).contains(&sha.len()) && sha.bytes().all(|c| c.is_ascii_hexdigit())
+            });
+            source.repository = read_origin_url(&common);
+        } else if (7..=64).contains(&head.len()) && head.bytes().all(|c| c.is_ascii_hexdigit()) {
+            source.commit = Some(head.to_string());
+            source.repository = read_origin_url(&git_dir);
+        }
+    }
+    source
+}
+
+/// `remote "origin"` URL from a git config file, userinfo stripped.
+fn read_origin_url(git_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(git_dir.join("config")).ok()?;
+    let mut in_origin = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_origin = t == "[remote \"origin\"]";
+            continue;
+        }
+        if in_origin {
+            if let Some(rest) = t.strip_prefix("url") {
+                if let Some((_, v)) = rest.split_once('=') {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        return Some(scrub_repo_url(v));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1107,6 +1718,7 @@ mod tests {
                 "test",
             ),
             allowed_tools: vec![],
+            version: None,
         }
     }
 
@@ -1186,13 +1798,20 @@ mod tests {
         let info = load_skill(&dir).expect("load");
         assert_eq!(info.allowed_tools, vec!["Read", "Bash(git:*)"]);
         let files = hash_skill_files(&dir).expect("hash");
-        let text = render_lock(&info, &files, "0.0.0", None, Some("cases=1 passed=1"));
+        let text = render_lock(
+            &info,
+            &files,
+            "0.0.0",
+            None,
+            Some("cases=1 passed=1"),
+            &LockSource::default(),
+        );
         let lock = parse_lock(&text).expect("parse lock");
         assert_eq!(lock.files.len(), 2);
-        assert!(check_lock(&lock, &dir).expect("check").is_empty());
+        assert!(check_lock(&lock, &dir, None).expect("check").is_empty());
         std::fs::write(dir.join("references/a.md"), "tampered\n").expect("write");
         std::fs::write(dir.join("references/b.md"), "new\n").expect("write");
-        let drift = check_lock(&lock, &dir).expect("check");
+        let drift = check_lock(&lock, &dir, None).expect("check");
         assert_eq!(
             drift,
             vec!["added: references/b.md", "changed: references/a.md"]
@@ -1224,11 +1843,11 @@ mod tests {
         }
         let info = load_skill(&dir).expect("load");
         let files = hash_skill_files(&dir).expect("hash");
-        let text = render_lock(&info, &files, "0.0.0", None, None);
+        let text = render_lock(&info, &files, "0.0.0", None, None, &LockSource::default());
         let lock = parse_lock(&text).expect("parse lock");
         assert_eq!(lock.files.len(), files.len());
         assert!(
-            check_lock(&lock, &dir).expect("check").is_empty(),
+            check_lock(&lock, &dir, None).expect("check").is_empty(),
             "fresh lock must pass its own check:\n{text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1328,5 +1947,146 @@ mod tests {
         assert!(!rows[0].host_pass);
         assert_eq!(unmatched.len(), 1);
         assert_eq!(unmatched[0].case_id, "not-in-this-run");
+    }
+
+    #[test]
+    fn host_run_extended_fields_yaml_and_json() {
+        // Synthetic fixture records (parser exercise only, not
+        // measured host data) covering the optional observation
+        // fields in both encodings.
+        let yaml = "- case: csv-zh\n  host: claude-code\n  host_version: \"0.0.0-test\"\n  model: test-model\n  model_version: \"2026-01\"\n  date: 2026-01-01\n  prompt: \"帮我检查这个 CSV\"\n  expect_skill: csv-review\n  actual_skill: csv-review\n  tool_calls: [Read, Bash]\n  outcome_matches_expected: true\n";
+        let runs = parse_host_runs(yaml).expect("yaml extended");
+        assert_eq!(runs[0].model_version.as_deref(), Some("2026-01"));
+        assert_eq!(runs[0].prompt.as_deref(), Some("帮我检查这个 CSV"));
+        assert_eq!(runs[0].expect_skill, Some(Some("csv-review".to_string())));
+        assert_eq!(
+            runs[0].tool_calls,
+            Some(vec!["Read".to_string(), "Bash".to_string()])
+        );
+        assert_eq!(runs[0].outcome_matches_expected, Some(true));
+
+        let json = r#"{"format":"pipefit-host-run/1","runs":[{"case":"csv-zh","host":"codex","host_version":"0.0.0-test","model":"test-model","date":"2026-01-01","expect_skill":null,"actual_skill":null,"tool_calls":[],"outcome_matches_expected":false}]}"#;
+        let runs = parse_host_runs(json).expect("json extended");
+        assert_eq!(runs[0].expect_skill, Some(None));
+        assert_eq!(runs[0].actual, None);
+        assert_eq!(runs[0].tool_calls, Some(vec![]));
+        assert_eq!(runs[0].outcome_matches_expected, Some(false));
+
+        // JSON is not a back door: missing fields, wrong types and
+        // unknown keys fail exactly like YAML.
+        assert!(parse_host_runs(r#"[{"case":"x"}]"#).is_err());
+        assert!(parse_host_runs(
+            r#"[{"case":"x","host":"codex","host_version":"1","model":"m","date":"2026-01-01","actual_skill":42}]"#
+        )
+        .is_err());
+        assert!(parse_host_runs(
+            r#"[{"case":"x","host":"codex","host_version":"1","model":"m","date":"2026-01-01","actual_skill":null,"bogus":1}]"#
+        )
+        .is_err());
+        assert!(parse_host_runs(&yaml.replace("true", "maybe")).is_err());
+    }
+
+    #[test]
+    fn host_run_template_cannot_parse_as_data() {
+        let cases = parse_cases(
+            "- id: csv-zh\n  prompt: 帮我检查这个 CSV\n  expect_skill: csv-review\n  lang: zh\n",
+        )
+        .expect("cases");
+        let template = render_host_run_template(&cases, &["claude-code", "codex"]);
+        assert!(template.contains("case: csv-zh"));
+        assert!(template.contains("expect_skill: csv-review"));
+        // Unfilled placeholders must be rejected, never measured.
+        assert!(parse_host_runs(&template).is_err());
+    }
+
+    #[test]
+    fn lock_source_round_trip_and_old_lock_compat() {
+        let dir = std::env::temp_dir().join(format!("pipefit-lock-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: demo\ndescription: demo skill for tests, use when testing\nversion: 1.2.3\n---\nbody\n",
+        )
+        .expect("write skill");
+        let info = load_skill(&dir).expect("load");
+        assert_eq!(info.version.as_deref(), Some("1.2.3"));
+        let files = hash_skill_files(&dir).expect("hash");
+        let source = LockSource {
+            repository: Some("https://github.com/example/demo".into()),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            skill_path: Some("skills/demo".into()),
+            version: Some("1.2.3".into()),
+            dependencies: vec!["python3".into(), "jq".into()],
+            network: Some("optional".into()),
+            remote_resources: vec![RemoteResource {
+                url: "https://example.com/data.json".into(),
+                sha256: "a".repeat(64),
+            }],
+        };
+        let text = render_lock(&info, &files, "0.0.0", None, None, &source);
+        let lock = parse_lock(&text).expect("parse source lock");
+        assert_eq!(lock.source, source);
+        assert!(check_lock(&lock, &dir, Some(&source))
+            .expect("check")
+            .is_empty());
+        // A moved commit is a provenance note, not a failure; an
+        // undetectable source reports nothing.
+        let mut moved = source.clone();
+        moved.commit = Some("f".repeat(40));
+        let drift = check_lock(&lock, &dir, Some(&moved)).expect("check moved");
+        assert!(
+            drift.iter().any(|d| d.starts_with("note: source-commit")),
+            "{drift:?}"
+        );
+        assert!(check_lock(&lock, &dir, Some(&LockSource::default()))
+            .expect("check undetectable")
+            .is_empty());
+        // Old locks (no source fields) parse with an empty source
+        // and re-render byte-identical source-wise.
+        let old = render_lock(&info, &files, "0.0.0", None, None, &LockSource::default());
+        assert!(!old.contains("source-"));
+        assert_eq!(
+            parse_lock(&old).expect("old lock").source,
+            LockSource::default()
+        );
+        // Malformed pins are errors, not silent declarations.
+        assert!(parse_lock(&text.replace("optional", "sometimes")).is_err());
+        assert!(
+            parse_lock(&text.replace("0123456789abcdef0123456789abcdef01234567", "not-a-sha"))
+                .is_err()
+        );
+        assert!(parse_lock(&text.replace(&"a".repeat(64), "xyz")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_source_reads_git_dir_and_scrubs_credentials() {
+        let root = std::env::temp_dir().join(format!("pipefit-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let skill = root.join("skills/demo");
+        std::fs::create_dir_all(&skill).expect("mkdir skill");
+        std::fs::create_dir_all(root.join(".git/refs/heads")).expect("mkdir git");
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").expect("head");
+        let sha = "b".repeat(40);
+        std::fs::write(root.join(".git/refs/heads/main"), format!("{sha}\n")).expect("ref");
+        std::fs::write(
+            root.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://user:secret-token@github.com/example/demo.git\n",
+        )
+        .expect("config");
+        let source = detect_source(&skill, Some("2.0.0"));
+        assert_eq!(
+            source.repository.as_deref(),
+            Some("https://github.com/example/demo.git")
+        );
+        assert_eq!(source.commit.as_deref(), Some(sha.as_str()));
+        assert_eq!(source.skill_path.as_deref(), Some("skills/demo"));
+        assert_eq!(source.version.as_deref(), Some("2.0.0"));
+        // Outside a checkout: only the version survives.
+        // "/" has no enclosing checkout (temp_dir may, in CI sandboxes).
+        let bare = detect_source(Path::new("/"), None);
+        assert!(bare.repository.is_none() && bare.commit.is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
