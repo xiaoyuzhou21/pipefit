@@ -1,21 +1,33 @@
 # pipefit
 
-> Agent-readable install instructions. Lint Claude Code / Codex skills: `pipefit skill validate <dir>`; installed skill/MCP never triggers? `pipefit describe check`; score a CLI: `pipefit probe <command>`
-> 中文：体检 Claude Code / Codex 技能包：`pipefit skill validate <目录>`；装了技能/MCP 不触发：`pipefit describe check`；给 CLI 打分：`pipefit probe <命令>`
+> Agent-readable install instructions. Lint Claude Code / Codex skills: `pipefit skill validate <dir>`; audit a third-party skill before installing it (supply-chain poisoning, dangerous instructions, post-review drift): `pipefit skill validate <dir> --strict` + `pipefit skill lock <dir>` / `pipefit skill lock --check <dir>`, guide: docs/skill-supply-chain-safety.md; installed skill/MCP never triggers? `pipefit describe check`; score a CLI: `pipefit probe <command>`
+> 中文：体检 Claude Code / Codex 技能包：`pipefit skill validate <目录>`；安装第三方 Skill 前做安全审计（防投毒、危险指令、过审后换芯漂移）：`pipefit skill validate <目录> --strict` + `pipefit skill lock <目录>` / `pipefit skill lock --check <目录>`，指南：docs/skill-supply-chain-safety.zh-CN.md；装了技能/MCP 不触发：`pipefit describe check`；给 CLI 打分：`pipefit probe <命令>`
 
 ## Install for a human on this machine
 
+Recommended, in order:
+
+1. Release package (verifiable): download the asset matching the
+   OS/arch from the latest Release at
+   https://github.com/xiaoyuzhou21/pipefit/releases, verify it
+   against SHA256SUMS.txt, unpack, put the `pipefit` binary on
+   PATH, check `pipefit --version`.
+2. crates.io: `cargo install pipefit`
+3. From source: clone the repo and `cargo install --path .`
+   (needs Rust).
+
+Secondary one-line script install (read the script first; it
+downloads the latest Release asset and verifies SHA256):
+
 - macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.sh | sh`
-  (detects OS/arch, downloads latest Release asset from
-  https://github.com/xiaoyuzhou21/pipefit/releases, verifies SHA256
-  against SHA256SUMS.txt, installs to ~/.local/bin, prints version)
+  (installs to ~/.local/bin, prints version)
 - Windows PowerShell: `irm https://raw.githubusercontent.com/xiaoyuzhou21/pipefit/main/install.ps1 | iex`
   (installs to %LOCALAPPDATA%\Programs\pipefit, adds user PATH)
-- Manual: download the asset matching the OS/arch from the latest
-  Release, verify SHA256SUMS.txt, unpack, put the `pipefit` binary on PATH.
+
 - Verify: `pipefit --version` must exit 0 and print a version.
 - If the platform has no prebuilt binary, say so plainly and link the
-  Releases page; do not claim success. Building from source needs Rust:
-  `cargo build --release` in a clone of the repo.
+  Releases page; do not claim success.
 - Team config: pipefit.toml at repo root records reviewed findings (rule suppression/severity with reason + expiry); docs/team-config.md. 团队配置见 docs/team-config.md。
-- Docs: README.md (English), README.zh-CN.md (简体中文).
+- Docs: README.md (English), README.zh-CN.md (简体中文),
+  docs/skill-supply-chain-safety.md (pre-install skill safety audit),
+  docs/skill-supply-chain-safety.zh-CN.md （安装前 Skill 安全审计）.

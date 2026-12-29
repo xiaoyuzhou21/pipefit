@@ -6,7 +6,7 @@ description = "CI checker for Claude Code / Codex skills: SKILL.md lint (trigger
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/xiaoyuzhou21/pipefit"
-keywords = ["claude-code", "codex", "skill", "lint", "agent"]
+keywords = ["claude-code", "codex", "skill", "lint", "security-audit"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]

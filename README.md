@@ -55,6 +55,11 @@ skill deterministically by hash. Zero dependencies, single binary
 by default (explicit `--host-exec` runs your local host), no
 telemetry, read-only by default.
 
+**Worried about skill supply-chain poisoning?** Audit a third-party
+skill before installing it — pin the source commit, check for
+dangerous instructions, and detect post-review drift with
+`skill.lock`: [pre-install skill safety audit guide](docs/skill-supply-chain-safety.md).
+
 ## Install
 
 Recommended, in order:

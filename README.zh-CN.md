@@ -52,6 +52,10 @@ error/warning/info 三级，每条带修复建议与文档链接），再用
 Linux x86_64 约 634 KiB，2026-12-28 实测），默认不联网
 （显式 `--host-exec` 才调用本机宿主）、无遥测、默认只读。
 
+**担心 Skill 投毒？** 安装第三方技能前先审计——锁定来源 commit、
+检查危险指令、用 `skill.lock` 发现过审后换芯漂移：
+[安装前 Skill 安全审计指南](docs/skill-supply-chain-safety.zh-CN.md)。
+
 ## 安装
 
 推荐顺序：
