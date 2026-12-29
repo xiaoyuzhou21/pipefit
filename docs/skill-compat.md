@@ -104,7 +104,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.46
+pipefit: 0.2.47
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -308,7 +308,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   -s read-only`，Claude Code 用 `-p --output-format stream-json
   --verbose` 且不加任何权限绕过参数。HOME 默认继承（保住宿主
   登录态）；`--host-isolated-home` 改临时 HOME，鉴权靠环境变量
-  API key。`--host-bin` 指定宿主二进制路径。
+  API key。`--host-bin` 指定宿主二进制路径（与 `--host-cmd`
+  模板不能同用，模板已定义整条命令，同用直接退出 2 而非静默
+  忽略；`--host-model` 与模板同用时模板须含 `{model}`，否则
+  模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
+  prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写）。
 - 判定：`actual_skill` 只认宿主事件流证据——Skill 工具调用、
   显式 skill 字段、或宿主打开 `skills/<名>/SKILL.md`；无证据
   记 `none`，判定依据写进记录 note。工具调用、宿主版本、模型
@@ -340,7 +344,12 @@ from host event evidence (Skill tool invocation, explicit
 skill field, or the host opening `skills/<name>/SKILL.md`);
 no evidence records `none` with the basis in the note. A custom
 `--host-cmd` template (placeholders `{prompt}` `{cwd}`
-`{case_id}` `{model}`, no shell) must print Claude stream-json,
+`{case_id}` `{model}`, no shell; expansion is single-pass, so
+placeholder-looking text inside the prompt reaches the host
+verbatim. `--host-bin` cannot combine with `--host-cmd`, and
+`--host-model` with a template requires a `{model}` placeholder
+-- both are usage errors (exit 2), never silently ignored) must
+print Claude stream-json,
 Codex `--json` JSONL, or the plain `actual_skill:` /
 `tool_call:` / `model:` lines. Exit codes: actual != expected
 exits 1; `--fail-on-deviation` also gates sim-vs-host

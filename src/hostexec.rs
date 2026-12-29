@@ -322,6 +322,42 @@ fn default_bin(host: &str) -> &'static str {
     }
 }
 
+/// Single-pass placeholder expansion for one `--host-cmd` part:
+/// substituted values (prompt, cwd, case id, model) are inserted
+/// verbatim and never re-scanned, so a prompt that literally
+/// contains `{cwd}` reaches the host unchanged instead of being
+/// rewritten to the workspace path. Unknown `{...}` text is kept.
+fn expand_template_part(part: &str, cfg: &HostExecConfig, case: &Case, cwd: &Path) -> String {
+    let cwd_s = cwd.display().to_string();
+    let model = cfg.model.as_deref().unwrap_or("");
+    let mut out = String::with_capacity(part.len());
+    let mut rest = part;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let mut matched = false;
+        for (name, value) in [
+            ("{prompt}", case.prompt.as_str()),
+            ("{cwd}", cwd_s.as_str()),
+            ("{case_id}", case.id.as_str()),
+            ("{model}", model),
+        ] {
+            if let Some(after) = tail.strip_prefix(name) {
+                out.push_str(value);
+                rest = after;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            out.push('{');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Built-in invocation shapes, from each host's own documented
 /// non-interactive mode (verified against `codex exec --help`
 /// locally; Claude Code `-p --output-format stream-json` per its
@@ -342,16 +378,10 @@ fn build_command(
         let mut argv: Vec<String> = Vec::new();
         let mut saw_prompt = false;
         for part in &parts {
-            let mut v = part.clone();
-            if v.contains("{prompt}") {
+            if part.contains("{prompt}") {
                 saw_prompt = true;
-                v = v.replace("{prompt}", &case.prompt);
             }
-            v = v
-                .replace("{cwd}", &cwd.display().to_string())
-                .replace("{case_id}", &case.id)
-                .replace("{model}", cfg.model.as_deref().unwrap_or(""));
-            argv.push(v);
+            argv.push(expand_template_part(part, cfg, case, cwd));
         }
         if !saw_prompt {
             argv.push(case.prompt.clone());
@@ -1180,6 +1210,44 @@ mod tests {
     }
 
     #[test]
+    fn template_expansion_is_single_pass() {
+        // Placeholder-looking text inside substituted values must
+        // reach the host verbatim, not be expanded a second time.
+        let cfg = HostExecConfig {
+            host: "codex".into(),
+            bin: None,
+            cmd_template: Some("run {prompt} {cwd} {model}".into()),
+            model: Some("{prompt}-model".into()),
+            timeout_secs: 1,
+            isolated_home: false,
+            repeat: 1,
+            enterprise: false,
+        };
+        let case = Case {
+            id: "c{model}".into(),
+            prompt: "explain {cwd} and {case_id} literally".into(),
+            expect: None,
+            host: None,
+            lang: None,
+        };
+        let (program, argv, _) = build_command(&cfg, &case, Path::new("/tmp/ws")).unwrap();
+        assert_eq!(program, "run");
+        assert_eq!(
+            argv,
+            vec![
+                "explain {cwd} and {case_id} literally",
+                "/tmp/ws",
+                "{prompt}-model",
+            ]
+        );
+        // Unknown placeholders stay as written.
+        assert_eq!(
+            expand_template_part("{unknown} {prompt}", &cfg, &case, Path::new("/tmp/ws")),
+            "{unknown} explain {cwd} and {case_id} literally"
+        );
+    }
+
+    #[test]
     fn parse_claude_stream_json_skill_tool() {
         let stdout = concat!(
             "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-test-1\"}\n",
@@ -1250,7 +1318,7 @@ mod tests {
             lang: Some("zh".into()),
             note: Some("basis: no skill evidence".into()),
             os: Some("linux-x86_64".into()),
-            pipefit_version: Some("0.2.46".into()),
+            pipefit_version: Some("0.2.47".into()),
             skill_version: None,
             skill_commit: None,
             prompt_sha256: Some("a".repeat(64)),

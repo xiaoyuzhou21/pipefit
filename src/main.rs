@@ -3064,6 +3064,33 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             lang,
         );
     }
+    // --host-bin only applies to the built-in invocation; with a
+    // --host-cmd template it would be silently ignored, so refuse
+    // the combination instead of pretending both took effect.
+    if opts.host_bin.is_some() && opts.host_cmd.is_some() {
+        return usage_error(
+            lang.pick(
+                "--host-bin and --host-cmd cannot combine: the template defines the whole command, so --host-bin would be silently ignored. Put the binary in the template, or drop --host-cmd.",
+                "--host-bin 与 --host-cmd 不能同用：模板已定义整条命令，--host-bin 会被静默忽略。请把二进制写进模板，或去掉 --host-cmd。",
+            ),
+            lang,
+        );
+    }
+    // With a template, --host-model only reaches the host through
+    // a {model} placeholder; without one the generated record
+    // would claim a model that was never passed. Refuse up front,
+    // before any host quota is spent.
+    if let (Some(_), Some(tmpl)) = (&opts.host_model, &opts.host_cmd) {
+        if !tmpl.contains("{model}") {
+            return usage_error(
+                lang.pick(
+                    "--host-model with --host-cmd needs a {model} placeholder in the template; otherwise the model never reaches the host but would be written into the record. Add {model} or drop --host-model.",
+                    "--host-model 与 --host-cmd 同用时模板须含 {model} 占位符；否则模型根本没传给宿主、却会写进记录。请加 {model} 或去掉 --host-model。",
+                ),
+                lang,
+            );
+        }
+    }
     if opts.host_enterprise && (opts.host_cmd.is_some() || opts.host_bin.is_some()) {
         return usage_error(
             lang.pick(

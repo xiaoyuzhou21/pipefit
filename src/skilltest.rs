@@ -3089,7 +3089,7 @@ mod tests {
         )
         .is_empty());
         // Pipefit version alone is a note, never drift.
-        let drift = check_audit_drift(&lock, "0.2.46", "2026-12-30", None, None, None, None);
+        let drift = check_audit_drift(&lock, "0.2.47", "2026-12-30", None, None, None, None);
         assert_eq!(drift.len(), 1, "{drift:?}");
         assert!(drift[0].starts_with("note: pipefit-version"), "{drift:?}");
         // Rules change is drift even at the same pipefit version.

@@ -9,7 +9,7 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
-## [Unreleased]
+## [0.2.47] - 2026-12-30
 
 ### Added / 新增
 
@@ -27,10 +27,16 @@ version.
   manual-only skills are never predicted to auto-trigger (caught
   by the new corpus). 模拟器尊重手动调用声明，不再误报触发。
 
-## [Unreleased]
-
 ### Fixed / 修复
 
+- Host-exec flag honesty (issue #14): `--host-bin` combined with
+  `--host-cmd` is now a usage error (exit 2) instead of silently
+  ignoring the binary; `--host-model` with a template lacking
+  `{model}` is refused up front instead of recording a model that
+  never reached the host; template placeholders expand in a
+  single pass, so literal `{cwd}`/`{case_id}` text inside a
+  prompt reaches the host verbatim. 宿主参数不再静默忽略，
+  占位符单遍展开。
 - Release trust chain: app.yml attests newly built installers and
   gates on SBOM + all CLI archives; release.yml pre-upload exact
   11-asset gate with checksum self-verify and stale-asset check;

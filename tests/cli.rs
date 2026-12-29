@@ -2000,6 +2000,60 @@ fn skill_test_host_exec_rejects_traversal_incomplete_and_mismatch() {
             || String::from_utf8_lossy(&out.stdout).contains("--host both")
     );
 
+    // --host-bin with --host-cmd: the template defines the whole
+    // command, so bin would be silently ignored. Usage error (2)
+    // before any host runs.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            good.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-bin",
+            "/bin/true",
+            "--host-cmd",
+            &tmpl,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("silently ignored"));
+
+    // --host-model with a template that has no {model}: the model
+    // would never reach the host yet land in the record. Usage
+    // error (2) before any quota is spent.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            good.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-model",
+            "some-model",
+            "--host-cmd",
+            &tmpl,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("{model}"));
+
     // A frontmatter name that traverses out of the isolated
     // workspace is refused before anything is copied or run.
     let evil = root.join("evil-skill");
