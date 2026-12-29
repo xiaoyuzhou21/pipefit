@@ -27,6 +27,16 @@ version.
   manual-only skills are never predicted to auto-trigger (caught
   by the new corpus). 模拟器尊重手动调用声明，不再误报触发。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- Release trust chain: app.yml attests newly built installers and
+  gates on SBOM + all CLI archives; release.yml pre-upload exact
+  11-asset gate with checksum self-verify and stale-asset check;
+  backfill guard covers app/action/install/hooks/server.json;
+  scripts/check-version-sync.sh enforced in CI and release verify.
+
 ## [0.2.46] - 2026-12-30
 
 ### Added / 新增

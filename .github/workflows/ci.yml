@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Version surfaces in sync
+        run: ./scripts/check-version-sync.sh
 
       - name: Install Rust (stable, clippy + rustfmt)
         uses: dtolnay/rust-toolchain@stable

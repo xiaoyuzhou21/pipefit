@@ -59,6 +59,9 @@ jobs:
             exit 1
           fi
 
+      - name: Version surfaces in sync
+        shell: bash
+        run: ./scripts/check-version-sync.sh
       - name: Manual backfill must not rebuild changed code under an old tag
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -66,10 +69,10 @@ jobs:
           set -euo pipefail
           git rev-parse "refs/tags/${RELEASE_TAG}" > /dev/null
           if ! git diff --quiet "${RELEASE_TAG}" HEAD -- \
-              src tests fixtures examples skills Cargo.toml Cargo.lock; then
+              src tests fixtures examples skills Cargo.toml Cargo.lock app action.yml install.sh install.ps1 hooks server.json .pre-commit-hooks.yaml; then
             echo "::error::Source code changed since ${RELEASE_TAG}; bump the version and push a new tag instead of backfilling."
             git diff --stat "${RELEASE_TAG}" HEAD -- \
-              src tests fixtures examples skills Cargo.toml Cargo.lock
+              src tests fixtures examples skills Cargo.toml Cargo.lock app action.yml install.sh install.ps1 hooks server.json .pre-commit-hooks.yaml
             exit 1
           fi
           echo "No source changes since ${RELEASE_TAG}; backfill is safe."
@@ -430,6 +433,20 @@ jobs:
         with:
           subject-path: "dist/*"
 
+      - name: Pre-upload asset gate (exact set + checksum self-verify)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          count="$(ls -1 | wc -l)"
+          echo "assets: $count"; ls -1
+          [ "$count" -eq 11 ] || { echo "::error::expected exactly 11 assets, got $count"; exit 1; }
+          for pat in '\.dmg$' '-setup\.exe$' '\.deb$' '\.AppImage$' '^SHA256SUMS\.txt$' '^sbom\.spdx\.json$' 'x86_64-unknown-linux-gnu\.tar\.gz$' 'aarch64-unknown-linux-gnu\.tar\.gz$' 'aarch64-apple-darwin\.tar\.gz$' 'x86_64-apple-darwin\.tar\.gz$' 'x86_64-pc-windows-msvc\.zip$'; do
+            ls -1 | grep -qE "$pat" || { echo "::error::missing asset matching $pat"; exit 1; }
+          done
+          ls -1 | grep -v "${RELEASE_TAG#v}" | grep -vE '^(SHA256SUMS\.txt|sbom\.spdx\.json)$' && { echo "::error::asset without version ${RELEASE_TAG} (stale leftover?)"; exit 1; } || true
+          echo "pre-upload gate OK"
       - name: Create release and upload assets
         shell: bash
         run: |
