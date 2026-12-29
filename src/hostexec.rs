@@ -30,7 +30,8 @@
 //! record's note says which basis decided it.
 
 use crate::json::{self, Json};
-use crate::skilltest::{Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
+use crate::sha256::sha256_hex;
+use crate::skilltest::{detect_source, Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -58,6 +59,13 @@ pub struct HostExecConfig {
     pub model: Option<String>,
     pub timeout_secs: u64,
     pub isolated_home: bool,
+    /// Repeat each case this many times (1 = single run).
+    pub repeat: u32,
+    /// Enterprise defaults: isolated HOME + scrubbed environment
+    /// (only PATH/locale + host auth keys pass through), read-only
+    /// permission mode where the host supports it. Still NOT a
+    /// security sandbox and network is not disabled by pipefit.
+    pub enterprise: bool,
 }
 
 /// (exit code, English, Chinese). Host unavailable / auth / timeout
@@ -145,9 +153,30 @@ fn run_capped(
     cwd: &Path,
     envs: &[(String, String)],
     timeout: Duration,
+    scrub_env: bool,
 ) -> Result<ProcOut, std::io::Error> {
     let start = Instant::now();
     let mut cmd = Command::new(program);
+    if scrub_env {
+        cmd.env_clear();
+        for key in [
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "LC_MESSAGES",
+            "TMPDIR",
+            "SystemRoot",
+            "WINDIR",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+        ] {
+            if let Ok(v) = std::env::var(key) {
+                cmd.env(key, v);
+            }
+        }
+    }
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -377,11 +406,15 @@ fn build_command(
             args.push("--model".into());
             args.push(m.clone());
         }
-        Ok((
-            bin,
-            args,
-            "claude -p <prompt> --output-format stream-json --verbose".into(),
-        ))
+        let mut label = "claude -p <prompt> --output-format stream-json --verbose".to_string();
+        if cfg.enterprise {
+            // Read-only planning mode; never a bypass flag. An old
+            // host without this flag fails as environment error.
+            args.push("--permission-mode".into());
+            args.push("plan".into());
+            label.push_str(" --permission-mode plan");
+        }
+        Ok((bin, args, label))
     }
 }
 
@@ -730,7 +763,7 @@ pub fn run_host_cases(
     }
 
     let mut envs: Vec<(String, String)> = Vec::new();
-    if cfg.isolated_home {
+    if cfg.isolated_home || cfg.enterprise {
         let home = root.join("home");
         let _ = std::fs::create_dir_all(&home);
         envs.push(("HOME".into(), home.display().to_string()));
@@ -769,6 +802,7 @@ pub fn run_host_cases(
         &workspace,
         &envs,
         Duration::from_secs(15),
+        cfg.enterprise,
     );
     let host_version = match version_out {
         Ok(out) if out.exit_code == Some(0) && !first_line(&out.stdout).is_empty() => {
@@ -829,6 +863,7 @@ pub fn run_host_cases(
             &workspace,
             &envs,
             Duration::from_secs(15),
+            cfg.enterprise,
         );
         let logged_in = matches!(&status, Ok(out) if out.exit_code == Some(0));
         if !logged_in {
@@ -853,14 +888,16 @@ pub fn run_host_cases(
     let mut runs: Vec<HostRun> = Vec::new();
     let mut command_label = String::new();
     for case in &selected {
-        let (program, args, label) = build_command(cfg, case, &workspace)?;
-        command_label = label;
-        let out = run_capped(
+        for attempt in 1..=cfg.repeat.max(1) {
+            let (program, args, label) = build_command(cfg, case, &workspace)?;
+            command_label = label;
+            let out = run_capped(
             &program,
             &args,
             &workspace,
             &envs,
             Duration::from_secs(cfg.timeout_secs.max(1)),
+            cfg.enterprise,
         )
         .map_err(|e| {
             err3(
@@ -874,9 +911,9 @@ pub fn run_host_cases(
                 ),
             )
         })?;
-        if out.timed_out {
-            let _ = std::fs::remove_dir_all(&root);
-            return Err(err3(
+            if out.timed_out {
+                let _ = std::fs::remove_dir_all(&root);
+                return Err(err3(
                 format!(
                     "host `{}` timed out after {}s on case `{}` (process group killed). Regression aborted; raise --host-timeout or check the host login.",
                     cfg.host, cfg.timeout_secs, case.id
@@ -886,14 +923,14 @@ pub fn run_host_cases(
                     cfg.host, case.id, cfg.timeout_secs
                 ),
             ));
-        }
-        let obs = parse_host_output(&out.stdout, &known);
-        let combined_err = format!("{}\n{}", out.stderr, obs.error.clone().unwrap_or_default());
-        if out.exit_code != Some(0) || obs.error.is_some() {
-            let detail = first_line(&combined_err);
-            let auth = looks_like_auth_failure(&combined_err);
-            let _ = std::fs::remove_dir_all(&root);
-            return Err(err3(
+            }
+            let obs = parse_host_output(&out.stdout, &known);
+            let combined_err = format!("{}\n{}", out.stderr, obs.error.clone().unwrap_or_default());
+            if out.exit_code != Some(0) || obs.error.is_some() {
+                let detail = first_line(&combined_err);
+                let auth = looks_like_auth_failure(&combined_err);
+                let _ = std::fs::remove_dir_all(&root);
+                return Err(err3(
                 format!(
                     "host `{}` failed on case `{}` (exit {:?}{}): {}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.{}",
                     cfg.host,
@@ -925,63 +962,97 @@ pub fn run_host_cases(
                     }
                 ),
             ));
-        }
-        // Exit 0 alone is not evidence: without a completion
-        // marker (Claude `result` / Codex `turn.completed` /
-        // template `actual_skill:` line) the stream may be empty,
-        // garbled or cut off, and truncated output may hide the
-        // skill event. Either way `actual=none` would be a
-        // fabricated observation, so this is an environment
-        // failure (exit 3), never a record.
-        if !obs.completed || out.stdout_truncated {
-            let why_en = if out.stdout_truncated {
-                "host output was truncated/incomplete, so skill evidence may be missing"
-            } else {
-                "host exited 0 but produced no completion marker (result / turn.completed / actual_skill: line)"
-            };
-            let why_zh = if out.stdout_truncated {
-                "宿主输出被截断/不完整，skill 证据可能缺失"
-            } else {
-                "宿主退出码为 0 但没有完成标记（result / turn.completed / actual_skill: 行）"
-            };
-            let _ = std::fs::remove_dir_all(&root);
-            return Err(err3(
+            }
+            // Exit 0 alone is not evidence: without a completion
+            // marker (Claude `result` / Codex `turn.completed` /
+            // template `actual_skill:` line) the stream may be empty,
+            // garbled or cut off, and truncated output may hide the
+            // skill event. Either way `actual=none` would be a
+            // fabricated observation, so this is an environment
+            // failure (exit 3), never a record.
+            if !obs.completed || out.stdout_truncated {
+                let why_en = if out.stdout_truncated {
+                    "host output was truncated/incomplete, so skill evidence may be missing"
+                } else {
+                    "host exited 0 but produced no completion marker (result / turn.completed / actual_skill: line)"
+                };
+                let why_zh = if out.stdout_truncated {
+                    "宿主输出被截断/不完整，skill 证据可能缺失"
+                } else {
+                    "宿主退出码为 0 但没有完成标记（result / turn.completed / actual_skill: 行）"
+                };
+                let _ = std::fs::remove_dir_all(&root);
+                return Err(err3(
                 format!("host `{}` on case `{}`: {why_en}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.", cfg.host, case.id),
                 format!("宿主 `{}` 在用例 `{}`：{why_zh}。回归已中止；这是环境失败、不是触发结果，未生成任何记录。", cfg.host, case.id),
             ));
-        }
-        let model = obs
-            .model
-            .clone()
-            .or_else(|| cfg.model.clone())
-            .unwrap_or_else(|| "unknown (host did not report)".to_string());
-        let mut note = format!(
+            }
+            let model = obs
+                .model
+                .clone()
+                .or_else(|| cfg.model.clone())
+                .unwrap_or_else(|| "unknown (host did not report)".to_string());
+            let mut note = format!(
             "pipefit --host-exec automatic run; isolated temp workspace, skills installed project-locally; actual_skill basis: {}; host exit 0 in {}ms",
             obs.basis, out.elapsed_ms
         );
-        if out.stdout_truncated || out.stderr_truncated {
-            note.push_str(&format!(
-                "; host output truncated at {HOST_OUTPUT_CAP} bytes per stream"
-            ));
+            if out.stdout_truncated || out.stderr_truncated {
+                note.push_str(&format!(
+                    "; host output truncated at {HOST_OUTPUT_CAP} bytes per stream"
+                ));
+            }
+            if cfg.cmd_template.is_some() {
+                note.push_str("; via --host-cmd template");
+            }
+            let expected_skill = case
+                .expect
+                .as_ref()
+                .and_then(|name| skills.iter().find(|sk| &sk.name == name));
+            let permission_mode = if cfg.cmd_template.is_some() {
+                "custom --host-cmd template (caller-defined)"
+            } else if cfg.host == "codex" {
+                "codex read-only sandbox, ephemeral, ignore-user-config"
+            } else if cfg.enterprise {
+                "claude-code plan (read-only) permission mode"
+            } else {
+                "claude-code default permission mode (no bypass)"
+            };
+            runs.push(HostRun {
+                case_id: case.id.clone(),
+                host: cfg.host.clone(),
+                host_version: host_version.clone(),
+                model,
+                model_version: None,
+                date: date.to_string(),
+                prompt: Some(case.prompt.clone()),
+                expect_skill: Some(case.expect.clone()),
+                actual: obs.actual.clone(),
+                tool_calls: Some(obs.tool_calls.clone()),
+                outcome_matches_expected: None,
+                lang: case.lang.clone(),
+                note: Some(note),
+                os: Some(format!(
+                    "{}-{}",
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                )),
+                pipefit_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                skill_version: expected_skill.and_then(|sk| sk.version.clone()),
+                skill_commit: expected_skill
+                    .and_then(|sk| detect_source(&sk.dir, sk.version.as_deref()).commit),
+                prompt_sha256: Some(sha256_hex(case.prompt.as_bytes())),
+                permission_mode: Some(permission_mode.to_string()),
+                network_mode: Some(
+                    "host-default (pipefit does not disable network; not a sandbox)".to_string(),
+                ),
+                exit_reason: Some(format!(
+                    "host exit 0 with completion marker in {}ms",
+                    out.elapsed_ms
+                )),
+                result_sha256: Some(sha256_hex(out.stdout.as_bytes())),
+                attempt: Some(attempt),
+            });
         }
-        if cfg.cmd_template.is_some() {
-            note.push_str("; via --host-cmd template");
-        }
-        runs.push(HostRun {
-            case_id: case.id.clone(),
-            host: cfg.host.clone(),
-            host_version: host_version.clone(),
-            model,
-            model_version: None,
-            date: date.to_string(),
-            prompt: Some(case.prompt.clone()),
-            expect_skill: Some(case.expect.clone()),
-            actual: obs.actual.clone(),
-            tool_calls: Some(obs.tool_calls.clone()),
-            outcome_matches_expected: None,
-            lang: case.lang.clone(),
-            note: Some(note),
-        });
     }
     let _ = std::fs::remove_dir_all(&root);
     Ok(HostExecOutcome {
@@ -1054,6 +1125,24 @@ pub fn render_host_runs(runs: &[HostRun]) -> String {
         }
         if let Some(lang) = &r.lang {
             s.push_str(&format!("    lang: {}\n", yaml_scalar(lang)));
+        }
+        for (key, value) in [
+            ("os", &r.os),
+            ("pipefit_version", &r.pipefit_version),
+            ("skill_version", &r.skill_version),
+            ("skill_commit", &r.skill_commit),
+            ("prompt_sha256", &r.prompt_sha256),
+            ("permission_mode", &r.permission_mode),
+            ("network_mode", &r.network_mode),
+            ("exit_reason", &r.exit_reason),
+            ("result_sha256", &r.result_sha256),
+        ] {
+            if let Some(v) = value {
+                s.push_str(&format!("    {key}: {}\n", yaml_scalar(v)));
+            }
+        }
+        if let Some(a) = r.attempt {
+            s.push_str(&format!("    attempt: {a}\n"));
         }
         if let Some(note) = &r.note {
             s.push_str(&format!("    note: {}\n", yaml_scalar(note)));
@@ -1160,6 +1249,16 @@ mod tests {
             outcome_matches_expected: None,
             lang: Some("zh".into()),
             note: Some("basis: no skill evidence".into()),
+            os: Some("linux-x86_64".into()),
+            pipefit_version: Some("0.2.46".into()),
+            skill_version: None,
+            skill_commit: None,
+            prompt_sha256: Some("a".repeat(64)),
+            permission_mode: Some("read-only".into()),
+            network_mode: Some("host-default".into()),
+            exit_reason: Some("host exit 0".into()),
+            result_sha256: Some("b".repeat(64)),
+            attempt: Some(2),
         }];
         let text = render_host_runs(&runs);
         let parsed = parse_host_runs(&text).unwrap();
@@ -1175,6 +1274,8 @@ mod tests {
             model: None,
             timeout_secs: 5,
             isolated_home: false,
+            repeat: 1,
+            enterprise: false,
         };
         let cases = vec![Case {
             id: "c1".into(),
@@ -1197,6 +1298,57 @@ mod tests {
         assert_eq!(err.0, 3);
         assert!(err.1.contains("no record was fabricated"));
         assert!(err.2.contains("未生成任何记录"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn repeat_runs_produce_attempt_records_with_provenance() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("pipefit-hostexec-repeat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let skill_dir = dir.join("csv-review");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: csv-review\ndescription: review csv\nversion: 1.2.3\n---\nbody\n",
+        )
+        .unwrap();
+        let script = dir.join("fake-host.sh");
+        std::fs::write(&script, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo fake-host 1.0; exit 0; fi\necho \"model: fake-1\"\necho \"actual_skill: csv-review\"\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg = HostExecConfig {
+            host: "codex".into(),
+            bin: None,
+            cmd_template: Some(format!("{} {{prompt}}", script.display())),
+            model: None,
+            timeout_secs: 10,
+            isolated_home: false,
+            repeat: 3,
+            enterprise: true,
+        };
+        let cases = vec![Case {
+            id: "c1".into(),
+            prompt: "check csv".into(),
+            expect: Some("csv-review".into()),
+            lang: None,
+            host: None,
+        }];
+        let skills = vec![crate::skilltest::load_skill(&skill_dir).unwrap()];
+        let out = run_host_cases(&cfg, &cases, &skills, "2026-12-30").unwrap();
+        assert_eq!(out.runs.len(), 3);
+        assert_eq!(
+            out.runs.iter().map(|r| r.attempt).collect::<Vec<_>>(),
+            vec![Some(1), Some(2), Some(3)]
+        );
+        let r = &out.runs[0];
+        assert_eq!(r.skill_version.as_deref(), Some("1.2.3"));
+        assert!(r.os.is_some() && r.pipefit_version.is_some());
+        assert_eq!(r.prompt_sha256.as_ref().map(|h| h.len()), Some(64));
+        assert_eq!(r.result_sha256.as_ref().map(|h| h.len()), Some(64));
+        assert!(r.permission_mode.as_deref().unwrap().contains("template"));
+        let text = render_host_runs(&out.runs);
+        assert_eq!(parse_host_runs(&text).unwrap(), out.runs);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

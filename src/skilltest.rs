@@ -560,6 +560,21 @@ pub struct HostRun {
     pub outcome_matches_expected: Option<bool>,
     pub lang: Option<String>,
     pub note: Option<String>,
+    /// Audit provenance (all optional for old records; host-exec
+    /// always fills them): OS, pipefit version, expected skill's
+    /// declared version + enclosing git commit when detectable,
+    /// prompt/result SHA-256, permission/network modes, how the
+    /// host process ended, and 1-based repeat attempt number.
+    pub os: Option<String>,
+    pub pipefit_version: Option<String>,
+    pub skill_version: Option<String>,
+    pub skill_commit: Option<String>,
+    pub prompt_sha256: Option<String>,
+    pub permission_mode: Option<String>,
+    pub network_mode: Option<String>,
+    pub exit_reason: Option<String>,
+    pub result_sha256: Option<String>,
+    pub attempt: Option<u32>,
 }
 
 /// Parse the pipefit-host-run/1 YAML subset. Same stance as the
@@ -725,6 +740,17 @@ fn parse_inline_list(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn check_sha256(value: &str, key: &str, lineno: usize) -> Result<String, String> {
+    let v = value.trim().to_ascii_lowercase();
+    if v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(v)
+    } else {
+        Err(format!(
+            "line {lineno}: `{key}` must be a 64-hex SHA-256, got `{value}`"
+        ))
+    }
+}
+
 fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<HostRun, String> {
     let mut case_id = None;
     let mut host = None;
@@ -739,6 +765,16 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
     let mut outcome_matches_expected: Option<bool> = None;
     let mut lang = None;
     let mut note = None;
+    let mut os = None;
+    let mut pipefit_version = None;
+    let mut skill_version = None;
+    let mut skill_commit = None;
+    let mut prompt_sha256 = None;
+    let mut permission_mode = None;
+    let mut network_mode = None;
+    let mut exit_reason = None;
+    let mut result_sha256 = None;
+    let mut attempt: Option<u32> = None;
     for (key, value, lineno) in fields {
         match key.as_str() {
             "case" => case_id = Some(value),
@@ -790,9 +826,31 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
             }
             "lang" => lang = Some(value).filter(|s| !s.trim().is_empty()),
             "note" => note = Some(value).filter(|s| !s.trim().is_empty()),
+            "os" => os = Some(value).filter(|s| !s.trim().is_empty()),
+            "pipefit_version" => pipefit_version = Some(value).filter(|s| !s.trim().is_empty()),
+            "skill_version" => skill_version = Some(value).filter(|s| !s.trim().is_empty()),
+            "skill_commit" => skill_commit = Some(value).filter(|s| !s.trim().is_empty()),
+            "prompt_sha256" => prompt_sha256 = Some(check_sha256(&value, "prompt_sha256", lineno)?),
+            "permission_mode" => permission_mode = Some(value).filter(|s| !s.trim().is_empty()),
+            "network_mode" => network_mode = Some(value).filter(|s| !s.trim().is_empty()),
+            "exit_reason" => exit_reason = Some(value).filter(|s| !s.trim().is_empty()),
+            "result_sha256" => result_sha256 = Some(check_sha256(&value, "result_sha256", lineno)?),
+            "attempt" => {
+                attempt = Some(
+                    value
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .ok_or_else(|| {
+                            format!(
+                                "line {lineno}: `attempt` must be an integer >= 1, got `{value}`"
+                            )
+                        })?,
+                );
+            }
             other => {
                 return Err(format!(
-                    "line {lineno}: unknown host-run key `{other}` (case|host|host_version|model|model_version|date|prompt|expect_skill|actual_skill|tool_calls|outcome_matches_expected|lang|note)"
+                    "line {lineno}: unknown host-run key `{other}` (case|host|host_version|model|model_version|date|prompt|expect_skill|actual_skill|tool_calls|outcome_matches_expected|lang|note|os|pipefit_version|skill_version|skill_commit|prompt_sha256|permission_mode|network_mode|exit_reason|result_sha256|attempt)"
                 ));
             }
         }
@@ -819,6 +877,16 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
         outcome_matches_expected,
         lang,
         note,
+        os,
+        pipefit_version,
+        skill_version,
+        skill_commit,
+        prompt_sha256,
+        permission_mode,
+        network_mode,
+        exit_reason,
+        result_sha256,
+        attempt,
     })
 }
 
@@ -874,6 +942,11 @@ fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
                 (_, crate::json::Json::Str(s)) => s.clone(),
                 ("actual_skill" | "expect_skill", crate::json::Json::Null) => "none".into(),
                 ("outcome_matches_expected", crate::json::Json::Bool(b)) => b.to_string(),
+                ("attempt", crate::json::Json::Num(n))
+                    if n.fract() == 0.0 && *n >= 1.0 && *n <= u32::MAX as f64 =>
+                {
+                    (*n as u32).to_string()
+                }
                 ("tool_calls", crate::json::Json::Arr(a)) => {
                     let mut names = Vec::new();
                     for t in a {
@@ -889,7 +962,7 @@ fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
                 }
                 _ => {
                     return Err(format!(
-                        "host run {n}: `{key}` has the wrong JSON type (strings; null only for actual_skill/expect_skill; boolean only for outcome_matches_expected; string array only for tool_calls)"
+                        "host run {n}: `{key}` has the wrong JSON type (strings; null only for actual_skill/expect_skill; boolean only for outcome_matches_expected; integer only for attempt; string array only for tool_calls)"
                     ))
                 }
             };
@@ -1032,6 +1105,80 @@ pub fn compare_host_runs(
     (rows, unmatched)
 }
 
+/// Repeat-run statistics for one (case, host): agent results are
+/// stochastic, so a single pass is not stability. `correct` =
+/// actual == expected (including expected-none), `never_triggered`
+/// counts actual=none when a skill was expected, `wrong_skill`
+/// counts a different skill triggering. Classification:
+/// `never` (0 correct), `sometimes` (some but not all), `always`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostRepeatStats {
+    pub case_id: String,
+    pub host: String,
+    pub expect: Option<String>,
+    pub runs: usize,
+    pub correct: usize,
+    pub never_triggered: usize,
+    pub wrong_skill: usize,
+    pub distinct_actuals: Vec<Option<String>>,
+}
+impl HostRepeatStats {
+    pub fn rate(&self) -> f64 {
+        if self.runs == 0 {
+            0.0
+        } else {
+            self.correct as f64 / self.runs as f64
+        }
+    }
+    pub fn classification(&self) -> &'static str {
+        if self.correct == 0 {
+            "never"
+        } else if self.correct == self.runs {
+            "always"
+        } else {
+            "sometimes"
+        }
+    }
+}
+
+pub fn host_repeat_stats(rows: &[DeviationRow]) -> Vec<HostRepeatStats> {
+    let mut out: Vec<HostRepeatStats> = Vec::new();
+    for r in rows {
+        let idx = match out
+            .iter()
+            .position(|s| s.case_id == r.run.case_id && s.host == r.run.host)
+        {
+            Some(i) => i,
+            None => {
+                out.push(HostRepeatStats {
+                    case_id: r.run.case_id.clone(),
+                    host: r.run.host.clone(),
+                    expect: r.expect.clone(),
+                    runs: 0,
+                    correct: 0,
+                    never_triggered: 0,
+                    wrong_skill: 0,
+                    distinct_actuals: Vec::new(),
+                });
+                out.len() - 1
+            }
+        };
+        let st = &mut out[idx];
+        st.runs += 1;
+        if r.host_pass {
+            st.correct += 1;
+        } else if r.run.actual.is_none() {
+            st.never_triggered += 1;
+        } else {
+            st.wrong_skill += 1;
+        }
+        if !st.distinct_actuals.contains(&r.run.actual) {
+            st.distinct_actuals.push(r.run.actual.clone());
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- lock
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1075,12 +1222,131 @@ pub struct LockSource {
     pub remote_resources: Vec<RemoteResource>,
 }
 
-#[derive(Debug, Clone)]
+/// OS/arch recorded at lock time (`environment-os:` /
+/// `environment-arch:`). Either half may be absent on its own;
+/// old locks have neither.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockEnvironment {
+    pub os: Option<String>,
+    pub arch: Option<String>,
+}
+
+impl LockEnvironment {
+    /// The environment this pipefit binary is running on
+    /// (`std::env::consts::OS` / `ARCH`, e.g. `linux` / `x86_64`).
+    pub fn current() -> Self {
+        LockEnvironment {
+            os: Some(std::env::consts::OS.to_string()),
+            arch: Some(std::env::consts::ARCH.to_string()),
+        }
+    }
+}
+
+/// Summary of one recorded regression run, as declared in the
+/// lock's `regression:` block. This is a *record*, not a
+/// re-execution: pipefit does not run the host/model named here
+/// and cannot verify the run happened — it validates the
+/// record's shape (real date, 64-hex hashes, `passed <= runs`)
+/// and, via [`check_audit_drift`], its freshness. Every field is
+/// optional so a partial record can be written, but a block with
+/// no fields at all is rejected at parse time, and a record
+/// without a `date` cannot satisfy a freshness requirement.
+/// `file_sha256` pins the file the regression ran against (e.g.
+/// the cases file); `result_hash` pins the recorded result
+/// artifact. Both are 64-hex sha256 digests when present.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockRegression {
+    /// Host the regression ran on (`claude-code` / `codex`).
+    pub host: Option<String>,
+    pub host_version: Option<String>,
+    pub model: Option<String>,
+    /// `YYYY-MM-DD`, the day the regression was observed.
+    pub date: Option<String>,
+    /// Number of runs/cases executed; must be ≥ 1 when present.
+    pub runs: Option<u64>,
+    /// How many passed; requires `runs` and must not exceed it.
+    pub passed: Option<u64>,
+    pub file_sha256: Option<String>,
+    pub result_hash: Option<String>,
+}
+
+/// Audit metadata recorded in the lock: which pipefit and rule
+/// set produced it, what was tested, and under which
+/// agent/model/permission/network/environment it was locked.
+/// Every field is optional and absent fields are not written, so
+/// locks from before this metadata existed parse unchanged (the
+/// four legacy lines `pipefit:` / `rules:` / `cases-sha256:` /
+/// `last-test:` now land here instead of being ignored).
+/// Agent/model/permission/network values are declarations
+/// recorded at lock time — pipefit does not run any agent and
+/// cannot verify them; [`check_audit_drift`] only compares them
+/// against caller-supplied expectations. Use the canonical host
+/// spellings (`claude-code` / `codex`) for `agent`: comparison
+/// is exact, nothing is normalized, so what was written is what
+/// is audited.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockAudit {
+    /// pipefit version that wrote the lock (`pipefit:`).
+    pub pipefit_version: Option<String>,
+    /// Rule-set identity at lock time (`rules:`); see
+    /// [`current_rules`].
+    pub rules: Option<String>,
+    /// sha256 of the cases file the lock was tested against.
+    pub cases_sha256: Option<String>,
+    /// Human-readable summary of the last simulated test run.
+    pub last_test: Option<String>,
+    pub agent: Option<String>,
+    pub agent_version: Option<String>,
+    pub model: Option<String>,
+    pub model_version: Option<String>,
+    /// Permission mode in effect (e.g. `default`, `plan`).
+    /// Free-form: host vocabularies differ and evolve.
+    pub permission_mode: Option<String>,
+    /// Network mode in effect (e.g. `offline`, `online`).
+    /// Distinct from the source declaration `network:`
+    /// (none|optional|required — what the skill *needs*); this
+    /// records the mode the lock/test actually ran under.
+    pub network_mode: Option<String>,
+    pub environment: LockEnvironment,
+    pub regression: Option<LockRegression>,
+}
+
+impl LockAudit {
+    /// Audit for a lock being written now: the given pipefit
+    /// version, the current rule set, and the current
+    /// environment prefilled; the caller fills in
+    /// agent/model/cases/regression fields it actually knows.
+    /// Fields left `None` are omitted from the rendered lock —
+    /// never invent values to fill them.
+    pub fn current(pipefit_version: &str) -> Self {
+        LockAudit {
+            pipefit_version: Some(pipefit_version.to_string()),
+            rules: Some(current_rules()),
+            environment: LockEnvironment::current(),
+            ..LockAudit::default()
+        }
+    }
+}
+
+/// The rule-set identity a lock written by this pipefit records
+/// (`rules:` line): skill-lint version + listing rules version +
+/// simulation version. A lock whose recorded rules differ was
+/// produced under different checks — that is drift, unlike a
+/// pipefit version change on its own.
+pub fn current_rules() -> String {
+    format!(
+        "skill-lint/1 + listing ({}) + sim {SIM_VERSION}",
+        describe::RULES_VERSION
+    )
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lock {
     pub name: String,
     pub allowed_tools: Vec<String>,
     pub files: Vec<LockFile>,
     pub source: LockSource,
+    pub audit: LockAudit,
 }
 
 /// Hash every regular file under `dir` (sorted, `.git/` and the
@@ -1168,6 +1434,11 @@ fn lock_scalar(s: &str) -> String {
 
 /// Render a deterministic skill.lock (no timestamps: same folder +
 /// same options = byte-identical lock, so CI diffs mean drift).
+/// Compatibility wrapper over [`render_lock_audit`]: the audit
+/// carries only pipefit version / current rules / cases hash /
+/// last test, so output is byte-identical to locks written
+/// before audit metadata existed.
+#[allow(dead_code)] // compatibility wrapper, exercised by tests
 pub fn render_lock(
     info: &SkillInfo,
     files: &[LockFile],
@@ -1176,6 +1447,30 @@ pub fn render_lock(
     last_test: Option<&str>,
     source: &LockSource,
 ) -> String {
+    let audit = LockAudit {
+        pipefit_version: Some(pipefit_version.to_string()),
+        rules: Some(current_rules()),
+        cases_sha256: cases_sha256.map(|h| h.to_string()),
+        last_test: last_test.map(|t| t.to_string()),
+        ..LockAudit::default()
+    };
+    render_lock_audit(info, files, source, &audit)
+}
+
+/// Render a skill.lock with full audit metadata. Only present
+/// (`Some`) audit fields are written, in a fixed order, so a
+/// default audit renders the minimal lock and re-rendering a
+/// parsed lock is stable. Rendering does not validate: an empty
+/// value, a malformed hash, or an all-empty regression block is
+/// written as-is and then rejected by [`parse_lock`] — bad audit
+/// data must fail loudly at the parse gate, never be silently
+/// dropped here into a lock that looks cleaner than it is.
+pub fn render_lock_audit(
+    info: &SkillInfo,
+    files: &[LockFile],
+    source: &LockSource,
+    audit: &LockAudit,
+) -> String {
     let mut s = String::new();
     s.push_str("# skill.lock — generated by `pipefit skill lock`; verify with `pipefit skill lock --check <dir>`.\n");
     s.push_str(
@@ -1183,21 +1478,46 @@ pub fn render_lock(
     );
     s.push_str(&format!("format: {LOCK_FORMAT}\n"));
     s.push_str(&format!("name: {}\n", lock_scalar(&info.name)));
-    s.push_str(&format!("pipefit: {pipefit_version}\n"));
-    s.push_str(&format!(
-        "rules: skill-lint/1 + listing ({}) + sim {SIM_VERSION}\n",
-        describe::RULES_VERSION
-    ));
+    if let Some(v) = &audit.pipefit_version {
+        s.push_str(&format!("pipefit: {}\n", lock_scalar(v)));
+    }
+    if let Some(v) = &audit.rules {
+        s.push_str(&format!("rules: {}\n", lock_scalar(v)));
+    }
     s.push_str("platforms: [claude-code, codex]\n");
     s.push_str(&format!(
         "allowed-tools: [{}]\n",
         info.allowed_tools.join(", ")
     ));
-    if let Some(h) = cases_sha256 {
-        s.push_str(&format!("cases-sha256: {h}\n"));
+    if let Some(h) = &audit.cases_sha256 {
+        s.push_str(&format!("cases-sha256: {}\n", lock_scalar(h)));
     }
-    if let Some(t) = last_test {
-        s.push_str(&format!("last-test: \"{}\"\n", t.replace('"', "'")));
+    if let Some(t) = &audit.last_test {
+        // Keep the historical quoted form for ordinary summaries
+        // (byte-identical re-locks); values a plain quoted string
+        // cannot carry exactly (quotes, backslashes, control
+        // characters) go through lock_scalar instead of the old
+        // lossy quote replacement.
+        if t.contains(['"', '\\']) || t.chars().any(|c| c.is_control()) {
+            s.push_str(&format!("last-test: {}\n", lock_scalar(t)));
+        } else {
+            s.push_str(&format!("last-test: \"{t}\"\n"));
+        }
+    }
+    // Audit declarations: only present fields are written.
+    for (key, value) in [
+        ("agent", &audit.agent),
+        ("agent-version", &audit.agent_version),
+        ("model", &audit.model),
+        ("model-version", &audit.model_version),
+        ("permission-mode", &audit.permission_mode),
+        ("network-mode", &audit.network_mode),
+        ("environment-os", &audit.environment.os),
+        ("environment-arch", &audit.environment.arch),
+    ] {
+        if let Some(v) = value {
+            s.push_str(&format!("{key}: {}\n", lock_scalar(v)));
+        }
     }
     // Source pinning: only present fields are written, so a lock
     // with no source information stays byte-identical to old locks.
@@ -1237,6 +1557,33 @@ pub fn render_lock(
             ));
         }
     }
+    if let Some(r) = &audit.regression {
+        s.push_str("regression:\n");
+        for (key, value) in [
+            ("host", &r.host),
+            ("host-version", &r.host_version),
+            ("model", &r.model),
+            ("date", &r.date),
+        ] {
+            if let Some(v) = value {
+                s.push_str(&format!("  {key}: {}\n", lock_scalar(v)));
+            }
+        }
+        if let Some(n) = r.runs {
+            s.push_str(&format!("  runs: {n}\n"));
+        }
+        if let Some(n) = r.passed {
+            s.push_str(&format!("  passed: {n}\n"));
+        }
+        for (key, value) in [
+            ("file-sha256", &r.file_sha256),
+            ("result-hash", &r.result_hash),
+        ] {
+            if let Some(v) = value {
+                s.push_str(&format!("  {key}: {}\n", lock_scalar(v)));
+            }
+        }
+    }
     s.push_str("files:\n");
     for f in files {
         s.push_str(&format!(
@@ -1249,11 +1596,26 @@ pub fn render_lock(
     s
 }
 
+/// A 64-hex sha256 digest (either case; comparison elsewhere is
+/// case-insensitive, and the recorded spelling round-trips).
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Parse a skill.lock. Old locks parse unchanged: every audit
+/// and source field is optional, and absent means `None`, never
+/// a guessed default. What is present is validated strictly —
+/// duplicate keys, empty values, malformed hashes, impossible
+/// dates, and inconsistent regression counts are errors, because
+/// an audit record that silently tolerates ambiguity audits
+/// nothing. Canonical section order is top-level fields, then
+/// `remote-resources:`, then `regression:`, then `files:`.
 pub fn parse_lock(text: &str) -> Result<Lock, String> {
     let mut name = String::new();
     let mut allowed_tools = Vec::new();
     let mut files: Vec<LockFile> = Vec::new();
     let mut source = LockSource::default();
+    let mut audit = LockAudit::default();
     // (path, sha256, bytes); sha/bytes start unset so a truncated
     // entry is an error, not a silent empty hash / zero size.
     let mut current: Option<(String, Option<String>, Option<u64>)> = None;
@@ -1263,10 +1625,88 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
     enum Section {
         Top,
         Remote,
+        Regression,
         Files,
     }
     let mut section = Section::Top;
     let mut format_ok = false;
+    // Duplicate top-level keys are ambiguous audit data (which
+    // `model:` was it locked under?), never last-one-wins.
+    // Entry fields (`sha256:`/`bytes:`) repeat per entry and are
+    // duplicate-checked within their entry instead; regression
+    // fields have their own set, so a top-level `model:` and a
+    // regression `model:` coexist.
+    let mut seen_top: BTreeSet<String> = BTreeSet::new();
+    let mut seen_regression: BTreeSet<String> = BTreeSet::new();
+    let mut regression_lineno: Option<usize> = None;
+
+    fn audit_slot<'a>(audit: &'a mut LockAudit, key: &str) -> Option<&'a mut Option<String>> {
+        match key {
+            "pipefit" => Some(&mut audit.pipefit_version),
+            "rules" => Some(&mut audit.rules),
+            "cases-sha256" => Some(&mut audit.cases_sha256),
+            "last-test" => Some(&mut audit.last_test),
+            "agent" => Some(&mut audit.agent),
+            "agent-version" => Some(&mut audit.agent_version),
+            "model" => Some(&mut audit.model),
+            "model-version" => Some(&mut audit.model_version),
+            "permission-mode" => Some(&mut audit.permission_mode),
+            "network-mode" => Some(&mut audit.network_mode),
+            "environment-os" => Some(&mut audit.environment.os),
+            "environment-arch" => Some(&mut audit.environment.arch),
+            _ => None,
+        }
+    }
+
+    fn set_field(
+        slot: &mut Option<String>,
+        key: &str,
+        value: String,
+        lineno: usize,
+    ) -> Result<(), String> {
+        if value.trim().is_empty() {
+            return Err(format!(
+                "line {lineno}: `{key}:` is empty (record a value, or omit the field)"
+            ));
+        }
+        if slot.is_some() {
+            return Err(format!("line {lineno}: duplicate `{key}:` in lock"));
+        }
+        *slot = Some(value);
+        Ok(())
+    }
+
+    /// Cross-field regression checks that need the whole block:
+    /// a header with no fields records nothing, `passed` without
+    /// `runs` is uninterpretable, and more passes than runs is
+    /// not a measurement.
+    fn validate_regression(audit: &LockAudit, lineno: Option<usize>) -> Result<(), String> {
+        let Some(r) = &audit.regression else {
+            return Ok(());
+        };
+        let at = lineno.map(|n| format!("line {n}: ")).unwrap_or_default();
+        if *r == LockRegression::default() {
+            return Err(format!(
+                "{at}`regression:` block is empty (record the run, or omit the block)"
+            ));
+        }
+        if let Some(runs) = r.runs {
+            if runs == 0 {
+                return Err(format!(
+                    "{at}`regression.runs` is 0 (a regression that ran nothing records nothing)"
+                ));
+            }
+        }
+        match (r.runs, r.passed) {
+            (None, Some(_)) => Err(format!(
+                "{at}`regression.passed` without `regression.runs` is uninterpretable"
+            )),
+            (Some(runs), Some(passed)) if passed > runs => Err(format!(
+                "{at}`regression.passed` ({passed}) exceeds `regression.runs` ({runs})"
+            )),
+            _ => Ok(()),
+        }
+    }
 
     fn finish_remote(
         current: &mut Option<(String, Option<String>)>,
@@ -1275,7 +1715,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
         if let Some((url, h)) = current.take() {
             let sha256 =
                 h.ok_or_else(|| format!("remote resource `{url}` is missing its sha256"))?;
-            if sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+            if !valid_sha256(&sha256) {
                 return Err(format!(
                     "remote resource `{url}` has a malformed sha256 (expected 64 hex chars)"
                 ));
@@ -1294,7 +1734,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
     ) -> Result<(), String> {
         if let Some((p, h, b)) = current.take() {
             let sha256 = h.ok_or_else(|| format!("file entry `{p}` is missing its sha256"))?;
-            if sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+            if !valid_sha256(&sha256) {
                 return Err(format!(
                     "file entry `{p}` has a malformed sha256 (expected 64 hex chars)"
                 ));
@@ -1344,6 +1784,11 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                     }
                     current_remote = Some((v, None));
                 }
+                Section::Regression => {
+                    return Err(format!(
+                        "line {lineno}: list entry inside `regression:` (its fields are plain `key: value` lines)"
+                    ));
+                }
                 Section::Top => {
                     return Err(format!(
                         "line {lineno}: list entry before `remote-resources:`/`files:`"
@@ -1353,6 +1798,73 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             continue;
         }
         let (key, value) = split_kv(trimmed, lineno)?;
+        // Inside `regression:` every key but the closing `files:`
+        // header is a regression field — including `model:`,
+        // which at top level is the audit model. The section, not
+        // the key name alone, decides where a value lands.
+        if section == Section::Regression && key != "files" {
+            if !seen_regression.insert(key.clone()) {
+                return Err(format!(
+                    "line {lineno}: duplicate `regression.{key}:` in lock"
+                ));
+            }
+            if value.trim().is_empty() {
+                return Err(format!(
+                    "line {lineno}: `regression.{key}:` is empty (record a value, or omit the field)"
+                ));
+            }
+            let Some(reg) = &mut audit.regression else {
+                return Err(format!(
+                    "line {lineno}: regression field outside a `regression:` block"
+                ));
+            };
+            match key.as_str() {
+                "host" => reg.host = Some(value),
+                "host-version" => reg.host_version = Some(value),
+                "model" => reg.model = Some(value),
+                "date" => {
+                    if !valid_calendar_date(&value) {
+                        return Err(format!(
+                            "line {lineno}: `regression.date` must be a real YYYY-MM-DD calendar date, got `{value}`"
+                        ));
+                    }
+                    reg.date = Some(value);
+                }
+                "runs" | "passed" => {
+                    let n: u64 = value.parse().map_err(|_| {
+                        format!(
+                            "line {lineno}: `regression.{key}` must be a non-negative integer, got `{value}`"
+                        )
+                    })?;
+                    if key == "runs" {
+                        reg.runs = Some(n);
+                    } else {
+                        reg.passed = Some(n);
+                    }
+                }
+                "file-sha256" | "result-hash" => {
+                    if !valid_sha256(&value) {
+                        return Err(format!(
+                            "line {lineno}: `regression.{key}` must be a sha256 (64 hex chars), got `{value}`"
+                        ));
+                    }
+                    if key == "file-sha256" {
+                        reg.file_sha256 = Some(value);
+                    } else {
+                        reg.result_hash = Some(value);
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unknown regression key `{other}` (host|host-version|model|date|runs|passed|file-sha256|result-hash)"
+                    ));
+                }
+            }
+            continue;
+        }
+        if !matches!(key.as_str(), "sha256" | "bytes") && !seen_top.insert(key.clone()) {
+            return Err(format!("line {lineno}: duplicate `{key}:` in lock"));
+        }
         match key.as_str() {
             "format" => {
                 if value != LOCK_FORMAT {
@@ -1362,8 +1874,18 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                 }
                 format_ok = true;
             }
-            "name" => name = value,
+            "name" => {
+                if value.trim().is_empty() {
+                    return Err(format!("line {lineno}: `name:` is empty"));
+                }
+                name = value;
+            }
             "allowed-tools" => {
+                if value.trim().is_empty() {
+                    return Err(format!(
+                        "line {lineno}: `allowed-tools:` is empty (use `[]` for no tools)"
+                    ));
+                }
                 let v = value.trim_matches(|c| c == '[' || c == ']');
                 allowed_tools = v
                     .split(',')
@@ -1371,17 +1893,77 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                     .filter(|s| !s.is_empty())
                     .collect();
             }
+            "platforms" => {
+                // Recorded for humans; the platform set is fixed
+                // by the format. Present-but-empty is still an
+                // error, and duplicates were rejected above.
+                if value.trim().is_empty() {
+                    return Err(format!("line {lineno}: `platforms:` is empty"));
+                }
+            }
             "files" => {
+                if !value.trim().is_empty() {
+                    return Err(format!("line {lineno}: `files:` takes no inline value"));
+                }
                 finish_remote(&mut current_remote, &mut source.remote_resources)?;
+                validate_regression(&audit, regression_lineno)?;
                 section = Section::Files;
             }
             "remote-resources" => {
+                if !value.trim().is_empty() {
+                    return Err(format!(
+                        "line {lineno}: `remote-resources:` takes no inline value"
+                    ));
+                }
                 if section == Section::Files {
                     return Err(format!(
                         "line {lineno}: `remote-resources:` must come before `files:`"
                     ));
                 }
                 section = Section::Remote;
+            }
+            "regression" => {
+                if !value.trim().is_empty() {
+                    return Err(format!(
+                        "line {lineno}: `regression:` takes no inline value"
+                    ));
+                }
+                if section == Section::Files {
+                    return Err(format!(
+                        "line {lineno}: `regression:` must come before `files:`"
+                    ));
+                }
+                // Canonical order: remote-resources, then
+                // regression, then files. Closing the remote
+                // section here surfaces a truncated entry now.
+                finish_remote(&mut current_remote, &mut source.remote_resources)?;
+                audit.regression = Some(LockRegression::default());
+                regression_lineno = Some(lineno);
+                section = Section::Regression;
+            }
+            // Audit metadata, including the four legacy lines that
+            // used to be accepted and ignored. Top-level only: an
+            // `agent:` line inside `files:` is a crafted entry,
+            // not audit data.
+            "pipefit" | "rules" | "cases-sha256" | "last-test" | "agent" | "agent-version"
+            | "model" | "model-version" | "permission-mode" | "network-mode" | "environment-os"
+            | "environment-arch" => {
+                if section != Section::Top {
+                    return Err(format!(
+                        "line {lineno}: `{key}:` must come before `remote-resources:`/`regression:`/`files:`"
+                    ));
+                }
+                if key == "cases-sha256" && !valid_sha256(&value) {
+                    return Err(format!(
+                        "line {lineno}: `cases-sha256` must be a sha256 (64 hex chars), got `{value}`"
+                    ));
+                }
+                match audit_slot(&mut audit, &key) {
+                    Some(slot) => set_field(slot, &key, value, lineno)?,
+                    None => {
+                        return Err(format!("line {lineno}: unknown lock key `{key}`"));
+                    }
+                }
             }
             "source-repository" | "source-commit" | "source-skill-path" | "source-version"
             | "network" => {
@@ -1414,8 +1996,10 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                 *slot = Some(value);
             }
             "dependencies" => {
-                if !source.dependencies.is_empty() {
-                    return Err(format!("line {lineno}: duplicate `dependencies:` in lock"));
+                if value.trim().is_empty() {
+                    return Err(format!(
+                        "line {lineno}: `dependencies:` is empty (use `[]` for none, or omit the field)"
+                    ));
                 }
                 source.dependencies = parse_inline_list(&value);
             }
@@ -1456,14 +2040,12 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                 }
                 None => return Err(format!("line {lineno}: `bytes:` outside a file entry")),
             },
-            // Informational fields are accepted and ignored on check:
-            // pipefit/rules/platforms/cases-sha256/last-test.
-            "pipefit" | "rules" | "platforms" | "cases-sha256" | "last-test" => {}
             other => return Err(format!("line {lineno}: unknown lock key `{other}`")),
         }
     }
     finish_entry(&mut current, &mut files)?;
     finish_remote(&mut current_remote, &mut source.remote_resources)?;
+    validate_regression(&audit, regression_lineno)?;
     if !format_ok {
         return Err(format!("missing `format: {LOCK_FORMAT}`"));
     }
@@ -1475,6 +2057,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
         allowed_tools,
         files,
         source,
+        audit,
     })
 }
 
@@ -1548,6 +2131,146 @@ pub fn check_lock(
     }
     drift.sort();
     Ok(drift)
+}
+
+/// Days since the civil epoch (1970-01-01) for a real
+/// `YYYY-MM-DD` date, or `None` for anything else. Howard
+/// Hinnant's days-from-civil algorithm: exact across leap years,
+/// including the century rules (1900 not leap, 2000 leap), with
+/// no calendar dependency.
+fn calendar_days(value: &str) -> Option<i64> {
+    if !valid_calendar_date(value) {
+        return None;
+    }
+    let year: i64 = value.get(0..4)?.parse().ok()?;
+    let month: i64 = value.get(5..7)?.parse().ok()?;
+    let day: i64 = value.get(8..10)?.parse().ok()?;
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Compare a lock's audit metadata against what the caller
+/// expects now. Returns human-readable lines in the same
+/// vocabulary as [`check_lock`]: `note:` lines are information,
+/// everything else is drift.
+///
+/// - Rules: a recorded rule set different from
+///   [`current_rules`] is drift (`changed: rules ...`) — the
+///   lock was produced under different checks. No recorded
+///   rules (old lock) is only a note: absence is not evidence
+///   the rules changed.
+/// - Pipefit version: a difference is a `note:`, never drift on
+///   its own; the rules line above is what decides whether the
+///   checks actually changed.
+/// - `expect_agent` / `expect_model` / `expect_agent_version`:
+///   when `Some`, the lock must record exactly that value —
+///   a different value *or no recorded value* is drift, because
+///   the caller explicitly required that provenance. `None`
+///   means "not checked".
+/// - Regression freshness: when `max_regression_age_days` is
+///   `Some(max)`, the lock must carry a regression record dated
+///   within `max` days of `today` (`YYYY-MM-DD`). A missing
+///   regression block, a block without a date, a future date,
+///   or an age over `max` is drift — the caller required fresh
+///   evidence, so absence cannot pass as a note. Age exactly
+///   `max` is fresh. An invalid `today` (or a hand-built lock
+///   with an invalid regression date, which [`parse_lock`]
+///   would have rejected) is reported as drift rather than
+///   silently skipping the check. When `None`, regression
+///   dates are not checked at all.
+pub fn check_audit_drift(
+    lock: &Lock,
+    current_pipefit_version: &str,
+    today: &str,
+    max_regression_age_days: Option<u64>,
+    expect_agent: Option<&str>,
+    expect_model: Option<&str>,
+    expect_agent_version: Option<&str>,
+) -> Vec<String> {
+    let audit = &lock.audit;
+    let mut drift = Vec::new();
+    match &audit.rules {
+        Some(rules) if rules != &current_rules() => {
+            drift.push(format!("changed: rules {rules} -> {}", current_rules()));
+        }
+        Some(_) => {}
+        None => drift.push(format!(
+            "note: rules not recorded in lock (current: {})",
+            current_rules()
+        )),
+    }
+    match &audit.pipefit_version {
+        Some(v) if v != current_pipefit_version => {
+            drift.push(format!(
+                "note: pipefit-version {v} -> {current_pipefit_version} (lock written by another pipefit version; the rules line decides drift)"
+            ));
+        }
+        Some(_) => {}
+        None => drift.push("note: pipefit version not recorded in lock".to_string()),
+    }
+    fn expect_field(
+        drift: &mut Vec<String>,
+        label: &str,
+        actual: &Option<String>,
+        expect: Option<&str>,
+    ) {
+        if let Some(expected) = expect {
+            match actual {
+                Some(a) if a == expected => {}
+                Some(a) => drift.push(format!("changed: {label} {a} -> {expected}")),
+                None => drift.push(format!(
+                    "missing: {label} (expected {expected}, lock records none)"
+                )),
+            }
+        }
+    }
+    expect_field(&mut drift, "agent", &audit.agent, expect_agent);
+    expect_field(&mut drift, "model", &audit.model, expect_model);
+    expect_field(
+        &mut drift,
+        "agent-version",
+        &audit.agent_version,
+        expect_agent_version,
+    );
+    if let Some(max_age) = max_regression_age_days {
+        match &audit.regression {
+            None => drift.push(format!(
+                "missing: regression (a regression no older than {max_age} day(s) is required, lock records none)"
+            )),
+            Some(reg) => match &reg.date {
+                None => drift.push(format!(
+                    "missing: regression date (freshness within {max_age} day(s) cannot be verified)"
+                )),
+                Some(date) => match (calendar_days(today), calendar_days(date)) {
+                    (None, _) => drift.push(format!(
+                        "invalid: today date `{today}` (expected a real YYYY-MM-DD date)"
+                    )),
+                    (_, None) => drift.push(format!(
+                        "invalid: regression date `{date}` (expected a real YYYY-MM-DD date)"
+                    )),
+                    (Some(today_days), Some(date_days)) => {
+                        let age = today_days - date_days;
+                        if age < 0 {
+                            drift.push(format!(
+                                "invalid: regression date {date} is in the future (today {today})"
+                            ));
+                        } else if age as u64 > max_age {
+                            drift.push(format!(
+                                "stale: regression date {date} is {age} day(s) old (max {max_age})"
+                            ));
+                        }
+                    }
+                },
+            },
+        }
+    }
+    drift.sort();
+    drift
 }
 
 /// Strip userinfo from a repository URL so credentials embedded
@@ -2072,6 +2795,391 @@ mod tests {
         );
         assert!(parse_lock(&text.replace(&"a".repeat(64), "xyz")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn full_audit() -> LockAudit {
+        LockAudit {
+            pipefit_version: Some("0.2.45".into()),
+            rules: Some(current_rules()),
+            cases_sha256: Some("c".repeat(64)),
+            // A quote in the summary must round-trip exactly, not
+            // be lossily replaced as the old renderer did.
+            last_test: Some("cases=4 passed=4 note=\"all hosts\"".into()),
+            agent: Some("claude-code".into()),
+            agent_version: Some("2.0.0-test".into()),
+            model: Some("test-model".into()),
+            model_version: Some("2026-01".into()),
+            permission_mode: Some("default".into()),
+            network_mode: Some("offline".into()),
+            environment: LockEnvironment {
+                os: Some("linux".into()),
+                arch: Some("x86_64".into()),
+            },
+            regression: Some(LockRegression {
+                host: Some("claude-code".into()),
+                host_version: Some("2.0.0-test".into()),
+                // Same key name as the top-level audit model, a
+                // different value: the section decides the slot.
+                model: Some("regression-model".into()),
+                date: Some("2026-12-29".into()),
+                runs: Some(12),
+                passed: Some(11),
+                file_sha256: Some("d".repeat(64)),
+                result_hash: Some("e".repeat(64)),
+            }),
+        }
+    }
+
+    #[test]
+    fn lock_audit_round_trip_and_old_lock_compat() {
+        let info = info("demo", "demo skill, use when testing locks.");
+        let files = vec![LockFile {
+            path: "SKILL.md".into(),
+            sha256: "a".repeat(64),
+            bytes: 3,
+        }];
+        let audit = full_audit();
+        // Remote resources render before the regression block;
+        // both sections must parse in that canonical order.
+        let source = LockSource {
+            network: Some("optional".into()),
+            remote_resources: vec![RemoteResource {
+                url: "https://example.com/data.json".into(),
+                sha256: "b".repeat(64),
+            }],
+            ..LockSource::default()
+        };
+        let text = render_lock_audit(&info, &files, &source, &audit);
+        let lock = parse_lock(&text).expect("parse audit lock");
+        assert_eq!(lock.audit, audit);
+        assert_eq!(lock.source, source);
+        // Re-rendering the parsed lock is byte-identical.
+        assert_eq!(
+            render_lock_audit(&info, &lock.files, &lock.source, &lock.audit),
+            text
+        );
+        // A default audit writes no audit lines at all.
+        let bare = render_lock_audit(&info, &files, &LockSource::default(), &LockAudit::default());
+        assert!(!bare.contains("pipefit:"));
+        assert!(!bare.contains("regression:"));
+        assert_eq!(
+            parse_lock(&bare).expect("bare lock").audit,
+            LockAudit::default()
+        );
+
+        // The legacy wrapper populates only the four historical
+        // fields and renders exactly as before audit metadata.
+        let legacy = render_lock(
+            &info,
+            &files,
+            "0.2.45",
+            Some(&"c".repeat(64)),
+            Some("cases=1 passed=1"),
+            &LockSource::default(),
+        );
+        assert!(legacy.contains("pipefit: 0.2.45\n"));
+        assert!(legacy.contains(&format!("rules: {}\n", current_rules())));
+        assert!(legacy.contains("last-test: \"cases=1 passed=1\"\n"));
+        assert!(!legacy.contains("agent:"));
+        assert!(!legacy.contains("regression:"));
+        let lock = parse_lock(&legacy).expect("parse legacy lock");
+        assert_eq!(lock.audit.pipefit_version.as_deref(), Some("0.2.45"));
+        assert_eq!(lock.audit.rules.as_deref(), Some(current_rules().as_str()));
+        assert_eq!(
+            lock.audit.cases_sha256.as_deref(),
+            Some("c".repeat(64).as_str())
+        );
+        assert_eq!(lock.audit.last_test.as_deref(), Some("cases=1 passed=1"));
+        assert_eq!(lock.audit.agent, None);
+        assert_eq!(lock.audit.regression, None);
+
+        // A lock from before even pipefit/rules were recorded:
+        // audit is simply empty, nothing is invented.
+        let ancient = format!(
+            "format: {LOCK_FORMAT}\nname: demo\nallowed-tools: []\nfiles:\n  - path: SKILL.md\n    sha256: {}\n    bytes: 3\n",
+            "a".repeat(64)
+        );
+        assert_eq!(
+            parse_lock(&ancient).expect("ancient lock").audit,
+            LockAudit::default()
+        );
+
+        // LockAudit::current prefills only what pipefit knows.
+        let current = LockAudit::current("9.9.9");
+        assert_eq!(current.pipefit_version.as_deref(), Some("9.9.9"));
+        assert_eq!(current.rules.as_deref(), Some(current_rules().as_str()));
+        assert_eq!(
+            current.environment.os.as_deref(),
+            Some(std::env::consts::OS)
+        );
+        assert_eq!(current.agent, None);
+        assert_eq!(current.regression, None);
+    }
+
+    #[test]
+    fn parse_lock_rejects_bad_audit_data() {
+        let info = info("demo", "demo skill, use when testing locks.");
+        let files = vec![LockFile {
+            path: "SKILL.md".into(),
+            sha256: "a".repeat(64),
+            bytes: 3,
+        }];
+        let good = render_lock_audit(&info, &files, &LockSource::default(), &full_audit());
+        assert!(parse_lock(&good).is_ok());
+        // Duplicates: top-level, legacy, and inside regression.
+        assert!(
+            parse_lock(&good.replace("agent: claude-code\n", "agent: claude-code\nagent: codex\n"))
+                .is_err(),
+            "duplicate agent"
+        );
+        assert!(
+            parse_lock(&good.replace("pipefit: 0.2.45\n", "pipefit: 0.2.45\npipefit: 0.2.44\n"))
+                .is_err(),
+            "duplicate pipefit"
+        );
+        assert!(
+            parse_lock(&good.replace(
+                "  model: regression-model\n",
+                "  model: regression-model\n  model: other\n"
+            ))
+            .is_err(),
+            "duplicate regression model"
+        );
+        assert!(
+            parse_lock(&good.replace("name: demo\n", "name: demo\nname: demo\n")).is_err(),
+            "duplicate name"
+        );
+        // Empty values are unfilled placeholders, not records.
+        assert!(
+            parse_lock(&good.replace("agent: claude-code\n", "agent:\n")).is_err(),
+            "empty agent"
+        );
+        assert!(
+            parse_lock(&good.replace("model: test-model\n", "model: \"\"\n")).is_err(),
+            "empty model"
+        );
+        assert!(
+            parse_lock(&good.replace("environment-os: linux\n", "environment-os: \n")).is_err(),
+            "empty environment-os"
+        );
+        assert!(
+            parse_lock(&good.replace("  host: claude-code\n", "  host:\n")).is_err(),
+            "empty regression host"
+        );
+        // Malformed hashes.
+        assert!(
+            parse_lock(&good.replace(&"c".repeat(64), "xyz")).is_err(),
+            "bad cases-sha256"
+        );
+        assert!(
+            parse_lock(&good.replace(&"d".repeat(64), "xyz")).is_err(),
+            "bad regression file-sha256"
+        );
+        assert!(
+            parse_lock(&good.replace(&"e".repeat(64), "xyz")).is_err(),
+            "bad regression result-hash"
+        );
+        // Impossible regression dates (2026 is not a leap year).
+        assert!(
+            parse_lock(&good.replace("2026-12-29", "2026-02-29")).is_err(),
+            "bad regression date"
+        );
+        assert!(
+            parse_lock(&good.replace("2026-12-29", "2024-02-29")).is_ok(),
+            "leap day ok"
+        );
+        // Inconsistent counts.
+        assert!(
+            parse_lock(&good.replace("passed: 11", "passed: 13")).is_err(),
+            "passed > runs"
+        );
+        assert!(
+            parse_lock(
+                &good
+                    .replace("runs: 12", "runs: 0")
+                    .replace("passed: 11", "passed: 0")
+            )
+            .is_err(),
+            "runs 0"
+        );
+        assert!(
+            parse_lock(&good.replace("  runs: 12\n", "")).is_err(),
+            "passed without runs"
+        );
+        assert!(
+            parse_lock(&good.replace("runs: 12", "runs: many")).is_err(),
+            "non-numeric runs"
+        );
+        // Empty regression block, unknown regression key, and a
+        // regression block after files: all rejected.
+        let sha = "a".repeat(64);
+        let empty_reg = format!(
+            "format: {LOCK_FORMAT}\nname: demo\nregression:\nfiles:\n  - path: SKILL.md\n    sha256: {sha}\n    bytes: 3\n"
+        );
+        assert!(parse_lock(&empty_reg).is_err(), "empty regression");
+        assert!(
+            parse_lock(&good.replace("  host: claude-code\n", "  bogus: x\n")).is_err(),
+            "unknown regression key"
+        );
+        let late_reg = format!(
+            "format: {LOCK_FORMAT}\nname: demo\nfiles:\n  - path: SKILL.md\n    sha256: {sha}\n    bytes: 3\nregression:\n  host: codex\n"
+        );
+        assert!(parse_lock(&late_reg).is_err(), "regression after files");
+        // An audit key inside files: is a crafted entry.
+        let crafted = format!(
+            "format: {LOCK_FORMAT}\nname: demo\nfiles:\n  - path: SKILL.md\n    sha256: {sha}\n    bytes: 3\n  agent: codex\n"
+        );
+        assert!(parse_lock(&crafted).is_err(), "agent inside files");
+    }
+
+    fn lock_with_audit(audit: LockAudit) -> Lock {
+        Lock {
+            name: "demo".into(),
+            allowed_tools: vec![],
+            files: vec![],
+            source: LockSource::default(),
+            audit,
+        }
+    }
+
+    #[test]
+    fn audit_drift_rules_version_and_expectations() {
+        let lock = lock_with_audit(full_audit());
+        // Everything as expected: no lines at all.
+        assert!(check_audit_drift(
+            &lock,
+            "0.2.45",
+            "2026-12-30",
+            Some(30),
+            Some("claude-code"),
+            Some("test-model"),
+            Some("2.0.0-test"),
+        )
+        .is_empty());
+        // Pipefit version alone is a note, never drift.
+        let drift = check_audit_drift(&lock, "0.2.46", "2026-12-30", None, None, None, None);
+        assert_eq!(drift.len(), 1, "{drift:?}");
+        assert!(drift[0].starts_with("note: pipefit-version"), "{drift:?}");
+        // Rules change is drift even at the same pipefit version.
+        let mut old_rules = full_audit();
+        old_rules.rules = Some("skill-lint/0 + listing (old) + sim lexical/0".into());
+        let drift = check_audit_drift(
+            &lock_with_audit(old_rules),
+            "0.2.45",
+            "2026-12-30",
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(
+            drift.iter().any(|d| d.starts_with("changed: rules")),
+            "{drift:?}"
+        );
+        // Agent/model/agent-version mismatch is drift; an
+        // expectation against a lock recording none is drift too.
+        let drift = check_audit_drift(
+            &lock,
+            "0.2.45",
+            "2026-12-30",
+            None,
+            Some("codex"),
+            Some("other-model"),
+            Some("3.0.0"),
+        );
+        assert_eq!(drift.len(), 3, "{drift:?}");
+        assert!(drift.iter().all(|d| d.starts_with("changed:")), "{drift:?}");
+        let bare = lock_with_audit(LockAudit::default());
+        let drift = check_audit_drift(
+            &bare,
+            "0.2.45",
+            "2026-12-30",
+            None,
+            Some("codex"),
+            None,
+            None,
+        );
+        assert!(
+            drift.iter().any(|d| d.starts_with("missing: agent")),
+            "{drift:?}"
+        );
+        // No expectations: a bare old lock yields notes only.
+        let drift = check_audit_drift(&bare, "0.2.45", "2026-12-30", None, None, None, None);
+        assert!(drift.iter().all(|d| d.starts_with("note: ")), "{drift:?}");
+    }
+
+    #[test]
+    fn audit_drift_regression_freshness_and_leap_years() {
+        let dated = |date: &str| {
+            let mut audit = full_audit();
+            audit.regression = Some(LockRegression {
+                date: Some(date.into()),
+                ..LockRegression::default()
+            });
+            lock_with_audit(audit)
+        };
+        let check = |lock: &Lock, today: &str, max: Option<u64>| {
+            check_audit_drift(lock, "0.2.45", today, max, None, None, None)
+        };
+        // Age exactly max is fresh; one day more is stale.
+        assert!(check(&dated("2026-12-01"), "2026-12-31", Some(30)).is_empty());
+        let drift = check(&dated("2026-11-30"), "2026-12-31", Some(30));
+        assert!(
+            drift.iter().any(|d| d.starts_with("stale: regression")),
+            "{drift:?}"
+        );
+        // No freshness requirement: age is not checked.
+        assert!(check(&dated("2020-01-01"), "2026-12-31", None).is_empty());
+        // Missing regression / missing date under a freshness
+        // requirement is drift, not a note.
+        let mut no_reg = full_audit();
+        no_reg.regression = None;
+        let drift = check(&lock_with_audit(no_reg), "2026-12-31", Some(30));
+        assert!(
+            drift.iter().any(|d| d.starts_with("missing: regression ")),
+            "{drift:?}"
+        );
+        let mut no_date = full_audit();
+        no_date.regression = Some(LockRegression {
+            host: Some("codex".into()),
+            ..LockRegression::default()
+        });
+        let drift = check(&lock_with_audit(no_date), "2026-12-31", Some(30));
+        assert!(
+            drift
+                .iter()
+                .any(|d| d.starts_with("missing: regression date")),
+            "{drift:?}"
+        );
+        // Future dates and invalid inputs are drift, not passes.
+        let drift = check(&dated("2027-01-01"), "2026-12-31", Some(30));
+        assert!(
+            drift.iter().any(|d| d.contains("in the future")),
+            "{drift:?}"
+        );
+        let drift = check(&dated("2026-12-01"), "not-a-date", Some(30));
+        assert!(
+            drift.iter().any(|d| d.starts_with("invalid: today")),
+            "{drift:?}"
+        );
+        let drift = check(&dated("2026-02-29"), "2026-12-31", Some(30));
+        assert!(
+            drift
+                .iter()
+                .any(|d| d.starts_with("invalid: regression date")),
+            "{drift:?}"
+        );
+        // Leap years: Feb 28 -> Mar 1 is 2 days in a leap year
+        // (2024, and 2000 by the 400 rule), 1 day otherwise
+        // (2023, and 1900 by the 100 rule).
+        assert!(!check(&dated("2024-02-28"), "2024-03-01", Some(1)).is_empty());
+        assert!(check(&dated("2024-02-28"), "2024-03-01", Some(2)).is_empty());
+        assert!(check(&dated("2023-02-28"), "2023-03-01", Some(1)).is_empty());
+        assert!(!check(&dated("2000-02-28"), "2000-03-01", Some(1)).is_empty());
+        assert!(check(&dated("1900-02-28"), "1900-03-01", Some(1)).is_empty());
+        // Year boundary.
+        assert!(check(&dated("2025-12-31"), "2026-01-01", Some(1)).is_empty());
+        assert!(!check(&dated("2025-12-31"), "2026-01-02", Some(1)).is_empty());
     }
 
     #[test]

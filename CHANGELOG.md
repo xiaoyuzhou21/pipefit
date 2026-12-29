@@ -9,6 +9,46 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.46] - 2026-12-30
+
+### Added / 新增
+
+- Host regression repeat statistics: `--host-repeat 1-50` runs each
+  case repeatedly, `--host-min-pass-rate 0-1` gates on measured
+  correct rate (never/sometimes/always, never-triggered vs
+  wrong-skill split; zero compared records never passes).
+  Generated records carry audit provenance (OS, pipefit/skill
+  versions, skill git commit, prompt/result SHA-256, permission/
+  network modes, exit reason, attempt). `--host-enterprise`:
+  isolated HOME, scrubbed environment, read-only permission mode,
+  refuses custom host commands; `--host-exec` warns up front it may
+  spend quota / access network / call local tools and is not a
+  sandbox. Docs: docs/host-regression.md, docs/versioning.md.
+  宿主回归重复统计与审计记录、企业安全默认值，见新文档。
+- Release workflow: every packaged archive is extract-and-install
+  smoke-tested in CI; asset gate requires all five CLI archives.
+
+- `pipefit init [dir] [--mode static|sim|host] [--skill-dir <dir>]
+  [--force]`: one-command onboarding — generates the GitHub Action
+  workflow (three modes; host mode ships disabled, self-hosted
+  only), `skill-tests.yaml`, `.pre-commit-config.yaml`,
+  `pipefit.toml`, SARIF upload wiring, and `skill.lock` for the
+  detected skill. Existing files are skipped, never overwritten
+  without `--force`. Action gains `mode`/`cases`/`host` inputs
+  (default `static`, backward compatible).
+  一键接入：生成 Action 三模式工作流（host 默认禁用、仅自托管）、
+  用例、pre-commit、团队配置、SARIF 接线与 skill.lock；已有文件
+  默认跳过不覆盖。
+- Auditable `skill.lock`: audit pin records pipefit/rules versions,
+  cases hash, agent/model (+versions), permission/network modes,
+  environment (os/arch), and a regression summary summarized from
+  a recorded host-run file (`--regression`). `lock --check` now
+  fails on rules drift, agent/model mismatch (`--agent/--model`),
+  and stale regression evidence (`--max-regression-age-days`);
+  old locks parse unchanged. skill.lock 可审计升级：钉版本/规则/
+  宿主/模型/权限/网络/环境/回归摘要，--check 查规则漂移、宿主
+  模型不符与回归过期；旧 lock 照常解析。
+
 ## [0.2.45] - 2026-12-29
 
 ### Fixed / 修复

@@ -14,6 +14,18 @@ inputs:
     description: "Skill folder to lint instead of probing a CLI (SKILL.md + references). Error-level findings fail the step."
     required: false
     default: ""
+  mode:
+    description: "Skill mode only: static = lint only (default); sim = lint + offline trigger simulation (skill test --cases, not a measured host trigger rate); host = lint + real-host regression (skill test --host-exec; self-hosted runner with a logged-in host, spends quota, not a sandbox)."
+    required: false
+    default: "static"
+  cases:
+    description: "Skill mode only: trigger test cases file (pipefit-skill-tests/1, e.g. skill-tests.yaml). Required for mode sim/host, ignored in static."
+    required: false
+    default: ""
+  host:
+    description: "Skill mode only: host for sim listing / host-exec: claude-code or codex."
+    required: false
+    default: "claude-code"
   fail-on-warning:
     description: "Skill mode only: also fail the step when the skill lint reports warnings (true/false)."
     required: false
@@ -88,7 +100,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.45" ;;
+            *) ver="v0.2.46" ;;
           esac
         fi
         ver="${ver#v}"
@@ -144,9 +156,32 @@ runs:
         PIPEFIT_SARIF_PATH: ${{ inputs.sarif-path }}
         PIPEFIT_CONFIG: ${{ inputs.config }}
         PIPEFIT_NO_CONFIG: ${{ inputs.no-config }}
+        PIPEFIT_MODE: ${{ inputs.mode }}
+        PIPEFIT_CASES: ${{ inputs.cases }}
+        PIPEFIT_HOST: ${{ inputs.host }}
       run: |
         set -uo pipefail
         json_path="${RUNNER_TEMP}/pipefit-report.json"
+        case "${PIPEFIT_MODE}" in
+          static|sim|host) ;;
+          *) echo "::error::invalid mode '${PIPEFIT_MODE}' (expected static|sim|host)"; exit 2 ;;
+        esac
+        case "${PIPEFIT_HOST}" in
+          claude-code|codex) ;;
+          *) echo "::error::invalid host '${PIPEFIT_HOST}' (expected claude-code|codex)"; exit 2 ;;
+        esac
+        if [ "${PIPEFIT_MODE}" != "static" ]; then
+          if [ -z "${PIPEFIT_SKILL_DIR}" ]; then
+            echo "::error::mode ${PIPEFIT_MODE} requires skill-dir (it does not apply to command probing)"
+            exit 2
+          fi
+          if [ -z "${PIPEFIT_CASES}" ]; then
+            echo "::error::mode ${PIPEFIT_MODE} requires the cases input (pipefit-skill-tests/1 file, e.g. skill-tests.yaml)"
+            exit 2
+          fi
+        elif [ -n "${PIPEFIT_CASES}" ]; then
+          echo "::warning::cases input is ignored in static mode"
+        fi
         if [ -n "${PIPEFIT_SKILL_DIR}" ] && [ -n "${PIPEFIT_COMMAND}" ]; then
           echo "::error::give exactly one of command / skill-dir, not both"
           exit 2
@@ -188,8 +223,33 @@ runs:
             cat "${RUNNER_TEMP}/pipefit-report.txt"
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
+          test_status=0
+          if [ "${PIPEFIT_MODE}" = "sim" ]; then
+            echo "pipefit mode=sim: offline trigger simulation (lexical sim, not a measured host trigger rate)"
+            "${PIPEFIT_BIN}" skill test "${PIPEFIT_SKILL_DIR}" --cases "${PIPEFIT_CASES}" --host "${PIPEFIT_HOST}" --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-skill-test.txt"
+            test_status=${PIPESTATUS[0]}
+          elif [ "${PIPEFIT_MODE}" = "host" ]; then
+            echo "::warning::pipefit mode=host runs your real ${PIPEFIT_HOST} per case: it needs a self-hosted runner with ${PIPEFIT_HOST} installed and logged in, it spends your account quota, and the host runs as the runner user -- this is NOT a sandbox. Trusted code only; never enable for fork PRs."
+            echo "::warning::host 模式会逐条真实调用 ${PIPEFIT_HOST}：需要自托管 runner 且已登录、消耗账号额度、宿主以 runner 用户身份运行（不是沙箱）。只对可信代码启用，切勿对 fork PR 开放。"
+            "${PIPEFIT_BIN}" skill test "${PIPEFIT_SKILL_DIR}" --cases "${PIPEFIT_CASES}" --host-exec "${PIPEFIT_HOST}" --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-skill-test.txt"
+            test_status=${PIPESTATUS[0]}
+          fi
+          if [ "${PIPEFIT_MODE}" != "static" ]; then
+            {
+              echo ""
+              echo "## pipefit: skill test (${PIPEFIT_MODE})"
+              echo ""
+              echo '```text'
+              cat "${RUNNER_TEMP}/pipefit-skill-test.txt"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
           if [ "${validate_status}" -ne 0 ]; then
             exit "${validate_status}"
+          fi
+          if [ "${test_status}" -ne 0 ]; then
+            echo "::error::pipefit skill test (${PIPEFIT_MODE}) failed with exit ${test_status}"
+            exit "${test_status}"
           fi
           if [ "${PIPEFIT_FAIL_ON_WARNING}" = "true" ] && [ "${warnings:-0}" -gt 0 ]; then
             echo "::error::skill lint reported ${warnings} warning(s) and fail-on-warning is true"

@@ -2033,3 +2033,107 @@ fn skill_test_host_exec_rejects_traversal_incomplete_and_mismatch() {
     assert!(!std::env::temp_dir().join("pipefit-escape-test").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn init_generates_onboarding_and_lock_audit_gates_stale_regression() {
+    let root = std::env::temp_dir().join(format!("pipefit-init-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let skill = root.join("skills/csv-review");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: csv-review\ndescription: Use when reviewing CSV files.\n---\nReview it.\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["init", root.to_str().unwrap(), "--mode", "sim", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for rel in [
+        ".github/workflows/pipefit.yml",
+        "skill-tests.yaml",
+        ".pre-commit-config.yaml",
+        "pipefit.toml",
+        "skills/csv-review/skill.lock",
+    ] {
+        assert!(root.join(rel).is_file(), "missing {rel}");
+    }
+    // Second init never overwrites without --force.
+    let out = pipefit()
+        .args(["init", root.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"created\": []"));
+    // Pin a recorded regression, then gate on its freshness.
+    let record = root.join("host-run.yaml");
+    std::fs::write(
+        &record,
+        "format: pipefit-host-run/1\nruns:\n  - case: csv-1\n    host: codex\n    host_version: \"0.1.0\"\n    model: test-model\n    date: 2026-12-01\n    expect_skill: csv-review\n    actual_skill: csv-review\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args([
+            "skill",
+            "lock",
+            skill.to_str().unwrap(),
+            "--regression",
+            record.to_str().unwrap(),
+            "--permission-mode",
+            "read-only",
+            "--network-mode",
+            "offline",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lock = std::fs::read_to_string(skill.join("skill.lock")).unwrap();
+    assert!(lock.contains("agent: codex"), "{lock}");
+    assert!(lock.contains("permission-mode: read-only"), "{lock}");
+    assert!(lock.contains("regression:"), "{lock}");
+    let stale = pipefit()
+        .env("PIPEFIT_TODAY", "2026-12-30")
+        .args([
+            "skill",
+            "lock",
+            "--check",
+            skill.to_str().unwrap(),
+            "--agent",
+            "codex",
+            "--model",
+            "test-model",
+            "--max-regression-age-days",
+            "7",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stdout).contains("stale: regression"));
+    let fresh = pipefit()
+        .env("PIPEFIT_TODAY", "2026-12-30")
+        .args([
+            "skill",
+            "lock",
+            "--check",
+            skill.to_str().unwrap(),
+            "--max-regression-age-days",
+            "60",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        fresh.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fresh.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -104,7 +104,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.45
+pipefit: 0.2.46
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -173,6 +173,60 @@ files:
   stay plain and old locks are unchanged. A lock with duplicate
   paths, a malformed sha256, or missing bytes/name is rejected,
   never silently passed.
+
+### 审计钉与回归新鲜度 / Audit pin & regression freshness
+
+```sh
+# 钉宿主/模型/权限/网络 + 真实回归摘要（host-run 记录汇总）
+pipefit skill lock ./my-skill --cases skill-tests.yaml \
+  --regression host-run.yaml --permission-mode read-only \
+  --network-mode offline
+# 查漂移：规则变化、agent/model 不符、回归证据过期都失败（退出 1）
+pipefit skill lock --check ./my-skill --agent codex \
+  --model <model> --max-regression-age-days 30
+```
+
+lock 审计段记录 pipefit 版本、规则版本、用例哈希、agent/model
+（及版本）、权限/网络模式、运行环境（os/arch）与回归摘要
+（宿主/版本/模型/日期/runs/passed/记录文件哈希/结果哈希）。
+`--check`：规则变化算漂移，pipefit 版本变化只提示；给了
+`--agent/--model/--agent-version` 期望时 lock 没记录或不符都
+算漂移；给了 `--max-regression-age-days` 时回归缺失、无日期、
+未来日期或超龄都算漂移。声明字段重新 lock 时保留；旧 lock
+无审计段照常解析。回归摘要是记录汇总、不是重跑宿主——pipefit
+不验证那次运行真的发生过，只校验形状与新鲜度。
+
+The audit block pins pipefit/rules versions, cases hash,
+agent/model (+versions), permission/network modes, environment
+(os/arch) and a regression summary (host/version/model/date/
+runs/passed/record-file hash/result hash). `--check` fails on
+rules drift, on agent/model mismatch when expectations are
+given, and on missing/undated/future/stale regression evidence
+when a max age is required; a pipefit version change alone is a
+note. Declared fields survive re-locking; old locks parse
+unchanged. The regression summary summarizes a record, it does
+not re-run the host.
+
+## 一键接入 / One-command init
+
+```sh
+pipefit init                 # static：只静态检查
+pipefit init --mode sim      # 静态 + 离线模拟
+pipefit init --mode host     # 真实宿主回归（生成即禁用，仅自托管）
+pipefit skill test ./skills/my-skill --cases skill-tests.yaml
+```
+
+生成 `.github/workflows/pipefit.yml`（含 SARIF 上传接线）、
+`skill-tests.yaml`、`.pre-commit-config.yaml`、`pipefit.toml`
+与探测到的 skill 的 `skill.lock`。已有文件默认跳过不覆盖，
+`--force` 才覆盖；多 skill 仓库 workflow 用 matrix 全覆盖。
+host 模式涉及登录状态、模型额度与本机工具权限，生成的工作流
+默认禁用，只应在自托管 runner 上手动启用，普通公共 CI 不要跑。
+
+Generates the workflow (SARIF upload wired), cases, pre-commit,
+team config and the detected skill's `skill.lock`; existing
+files are skipped unless `--force`. Host mode ships disabled —
+enable it only on a self-hosted runner, never in public CI.
 
 ## 真实宿主记录与偏差对比 / Host-run records & deviation (`pipefit-host-run/1`)
 

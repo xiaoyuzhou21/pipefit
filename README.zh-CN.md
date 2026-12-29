@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.45
+      - uses: xiaoyuzhou21/pipefit@v0.2.46
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -124,6 +124,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 # （显式 opt-in，隔离临时工作区，可能消耗宿主额度；宿主缺失/未登录退出 3）
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
+# 一键接入：Action（static|sim|host）+ 用例 + lock + pre-commit
+# + SARIF 接线；已有文件永不覆盖（--force 才覆盖）。
+pipefit init --mode sim
 pipefit skill lock --check ./my-skill
 ```
 
@@ -269,3 +272,4 @@ pipefit 用同一套规则体检自家兄弟项目，不搞特殊照顾。
 ## 许可证
 
 MIT。见 [LICENSE](LICENSE)。
+- [真实宿主回归](docs/host-regression.md) · [版本与兼容策略](docs/versioning.md)

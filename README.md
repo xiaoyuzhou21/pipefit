@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.45
+      - uses: xiaoyuzhou21/pipefit@v0.2.46
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -130,6 +130,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 # may spend host quota; missing/not-logged-in host exits 3).
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
+# One-command onboarding: Action (static|sim|host) + cases + lock
+# + pre-commit + SARIF wiring; existing files are never overwritten.
+pipefit init --mode sim
 pipefit skill lock --check ./my-skill
 ```
 
@@ -304,3 +307,4 @@ MIT. See [LICENSE](LICENSE).
 
 - MCP Registry name: `mcp-name: io.github.xiaoyuzhou21/pipefit`
 - 作为 MCP 服务器运行 / Run as an MCP server (stdio): `pipefit mcp`
+- [Real host regression](docs/host-regression.md) · [Versioning policy](docs/versioning.md)

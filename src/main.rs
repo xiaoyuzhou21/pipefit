@@ -20,6 +20,7 @@ mod describe;
 mod fuzz_tests;
 mod hostexec;
 mod i18n;
+mod init;
 mod json;
 mod mcp;
 mod probe;
@@ -79,6 +80,7 @@ Commands:
   skill lock <dir>      Write skill.lock (file hashes, rules,
                         allowed tools); --check verifies drift
   describe [check|scan|simulate|mcp|stress]  Listing bill
+  init [dir]          One-command setup (Action/cases/lock/pre-commit)
 
 Options:
   --json              Machine JSON report
@@ -103,7 +105,13 @@ Options:
                         temp workspace (opt-in; may spend quota).
                         Plus --host-bin/--host-cmd <tmpl>/--host-model
                         /--host-timeout <s>/--host-out/--host-isolated-home
+                        /--host-repeat <1-50>/--host-min-pass-rate <0-1>
+                        /--host-enterprise (isolated HOME, scrubbed env,
+                        read-only; still not a sandbox)
   --check             skill lock: verify against existing skill.lock
+  --agent/--model <v> lock audit pin (+versions/permission/network/
+                        --regression/--max-regression-age-days)
+  --mode/--skill-dir/--force  init options
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
   --badge <file.svg>  Also write an SVG badge (probe, single target)
@@ -125,8 +133,7 @@ Examples:
   pipefit skill validate ./my-skill --json
   pipefit skill pack ./my-skill --out my-skill.zip
   pipefit skill test ./my-skill --cases skill-tests.yaml
-  pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
-  pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
+  pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex
   pipefit skill lock ./my-skill --check
 
 Environment: LANG/LC_ALL (zh = Chinese unless --lang), NO_COLOR.
@@ -159,6 +166,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   skill lock <目录>     写 skill.lock（文件哈希/规则/允许工具）；
                         --check 校验漂移
   describe [check|scan|simulate|mcp|stress]  技能/MCP 清单可见性账单（原 descfit 并入）
+  init [目录]         一键接入：Action（static|sim|host）/用例/lock/pre-commit/SARIF
 
 选项 Options:
   --json              机读 JSON 报告
@@ -190,7 +198,12 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
                         --host-bin <路径> --host-cmd <模板>
                         --host-model <id> --host-timeout <秒=180>
                         --host-out <文件> --host-isolated-home
+                        --host-repeat <1-50> --host-min-pass-rate <0-1>
+                        --host-enterprise（隔离 HOME/环境清洗/只读；
+                        仍不是安全沙箱）
   --check             skill lock：对照已有 skill.lock 校验
+  --agent/--model <值> lock 审计钉（版本/权限/网络/--regression/过期查）
+  --mode/--skill-dir/--force  init 选项
   --lang <en|zh>      报告语言（默认跟随 locale 语言环境）
   --ruleset <v1|v2>   评分口径版本（默认 v2）
   --badge <文件.svg>  另写一份 SVG 徽章（probe，单目标）
@@ -207,7 +220,6 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
 `skill test --host-exec`：在隔离临时工作区调用本机宿主逐条跑用例。
 
 示例 Examples:
-  pipefit probe git
   pipefit probe git curl ls --json
   pipefit probe ./my-cli --fail-under 80 --fix --lang zh
   pipefit probe ./my-cli --baseline last.json --fail-on-regression
@@ -494,10 +506,24 @@ struct Opts {
     host_timeout: Option<u64>,
     host_out: Option<PathBuf>,
     host_isolated_home: bool,
+    host_repeat: Option<u32>,
+    host_min_pass_rate: Option<f64>,
+    host_enterprise: bool,
     fail_on_deviation: bool,
     host: Option<String>,
     context: Option<String>,
     check: bool,
+    agent: Option<String>,
+    agent_version: Option<String>,
+    model: Option<String>,
+    model_version: Option<String>,
+    permission_mode: Option<String>,
+    network_mode: Option<String>,
+    regression: Option<PathBuf>,
+    max_regression_age_days: Option<u64>,
+    mode: Option<String>,
+    skill_dir: Option<PathBuf>,
+    force: bool,
     config: Option<PathBuf>,
     no_config: bool,
     lang: Lang,
@@ -577,10 +603,24 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         host_timeout: None,
         host_out: None,
         host_isolated_home: false,
+        host_repeat: None,
+        host_min_pass_rate: None,
+        host_enterprise: false,
         fail_on_deviation: false,
         host: None,
         context: None,
         check: false,
+        agent: None,
+        agent_version: None,
+        model: None,
+        model_version: None,
+        permission_mode: None,
+        network_mode: None,
+        regression: None,
+        max_regression_age_days: None,
+        mode: None,
+        skill_dir: None,
+        force: false,
         config: None,
         no_config: false,
         lang,
@@ -654,11 +694,25 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--host-timeout" => Some("--host-timeout"),
             "--host-out" => Some("--host-out"),
             "--host-isolated-home" => Some("--host-isolated-home"),
+            "--host-repeat" => Some("--host-repeat"),
+            "--host-min-pass-rate" => Some("--host-min-pass-rate"),
+            "--host-enterprise" => Some("--host-enterprise"),
             "--record" => Some("--record"),
             "--fail-on-deviation" => Some("--fail-on-deviation"),
             "--host" => Some("--host"),
             "--context" => Some("--context"),
             "--check" => Some("--check"),
+            "--agent" => Some("--agent"),
+            "--agent-version" => Some("--agent-version"),
+            "--model" => Some("--model"),
+            "--model-version" => Some("--model-version"),
+            "--permission-mode" => Some("--permission-mode"),
+            "--network-mode" => Some("--network-mode"),
+            "--regression" => Some("--regression"),
+            "--max-regression-age-days" => Some("--max-regression-age-days"),
+            "--mode" => Some("--mode"),
+            "--skill-dir" => Some("--skill-dir"),
+            "--force" => Some("--force"),
             "--config" => Some("--config"),
             "--no-config" => Some("--no-config"),
             _ => None,
@@ -832,6 +886,38 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
                 no_value("--host-isolated-home")?;
                 opts.host_isolated_home = true;
             }
+            "--host-repeat" => {
+                let v = take_value(args, &mut i, inline, "--host-repeat", lang)?;
+                match v.parse::<u32>().ok().filter(|n| (1..=50).contains(n)) {
+                    Some(n) => opts.host_repeat = Some(n),
+                    None => {
+                        return Err(match lang {
+                            Lang::Zh => format!("--host-repeat 必须是 1-50，拿到 `{v}`"),
+                            Lang::En => format!("--host-repeat must be 1-50, got `{v}`"),
+                        })
+                    }
+                }
+            }
+            "--host-min-pass-rate" => {
+                let v = take_value(args, &mut i, inline, "--host-min-pass-rate", lang)?;
+                match v.parse::<f64>().ok().filter(|n| (0.0..=1.0).contains(n)) {
+                    Some(n) => opts.host_min_pass_rate = Some(n),
+                    None => {
+                        return Err(match lang {
+                            Lang::Zh => {
+                                format!("--host-min-pass-rate 必须是 0-1（如 0.8），拿到 `{v}`")
+                            }
+                            Lang::En => {
+                                format!("--host-min-pass-rate must be 0-1 (e.g. 0.8), got `{v}`")
+                            }
+                        })
+                    }
+                }
+            }
+            "--host-enterprise" => {
+                no_value("--host-enterprise")?;
+                opts.host_enterprise = true;
+            }
             "--context" => {
                 let v = take_value(args, &mut i, inline, "--context", lang)?;
                 opts.context = Some(v);
@@ -839,6 +925,62 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--check" => {
                 no_value("--check")?;
                 opts.check = true;
+            }
+            "--agent" => opts.agent = Some(take_value(args, &mut i, inline, "--agent", lang)?),
+            "--agent-version" => {
+                opts.agent_version =
+                    Some(take_value(args, &mut i, inline, "--agent-version", lang)?)
+            }
+            "--model" => opts.model = Some(take_value(args, &mut i, inline, "--model", lang)?),
+            "--model-version" => {
+                opts.model_version =
+                    Some(take_value(args, &mut i, inline, "--model-version", lang)?)
+            }
+            "--permission-mode" => {
+                opts.permission_mode =
+                    Some(take_value(args, &mut i, inline, "--permission-mode", lang)?)
+            }
+            "--network-mode" => {
+                opts.network_mode = Some(take_value(args, &mut i, inline, "--network-mode", lang)?)
+            }
+            "--regression" => {
+                opts.regression = Some(PathBuf::from(take_value(
+                    args,
+                    &mut i,
+                    inline,
+                    "--regression",
+                    lang,
+                )?))
+            }
+            "--max-regression-age-days" => {
+                let v = take_value(args, &mut i, inline, "--max-regression-age-days", lang)?;
+                match v.parse::<u64>() {
+                    Ok(n) => opts.max_regression_age_days = Some(n),
+                    Err(_) => {
+                        return Err(match lang {
+                            Lang::Zh => {
+                                format!("--max-regression-age-days 必须是非负整数，拿到 `{v}`")
+                            }
+                            Lang::En => {
+                                format!("--max-regression-age-days must be a non-negative integer, got `{v}`")
+                            }
+                        })
+                    }
+                }
+            }
+            "--mode" => opts.mode = Some(take_value(args, &mut i, inline, "--mode", lang)?),
+            "--skill-dir" => {
+                opts.skill_dir = Some(PathBuf::from(take_value(
+                    args,
+                    &mut i,
+                    inline,
+                    "--skill-dir",
+                    lang,
+                )?))
+            }
+            "--force" => {
+                no_value("--force")?;
+                opts.force = true;
             }
             "--config" => {
                 let v = take_value(args, &mut i, inline, "--config", lang)?;
@@ -2231,6 +2373,9 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--host-timeout",
             "--host-out",
             "--host-isolated-home",
+            "--host-repeat",
+            "--host-min-pass-rate",
+            "--host-enterprise",
         ],
         "lock" => &[
             "--help",
@@ -2240,6 +2385,14 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--cases",
             "--check",
             "--out",
+            "--agent",
+            "--agent-version",
+            "--model",
+            "--model-version",
+            "--permission-mode",
+            "--network-mode",
+            "--regression",
+            "--max-regression-age-days",
         ],
         _ => &["--help", "--json", "--no-color", "--lang"],
     };
@@ -2899,12 +3052,32 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             || opts.host_model.is_some()
             || opts.host_timeout.is_some()
             || opts.host_out.is_some()
-            || opts.host_isolated_home)
+            || opts.host_isolated_home
+            || opts.host_repeat.is_some()
+            || opts.host_enterprise)
     {
         return usage_error(
             lang.pick(
-                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home need --host-exec <claude-code|codex>",
-                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home 需要 --host-exec <claude-code|codex>",
+                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home/--host-repeat/--host-enterprise need --host-exec <claude-code|codex>",
+                "--host-bin/--host-cmd/--host-model/--host-timeout/--host-out/--host-isolated-home/--host-repeat/--host-enterprise 需要 --host-exec <claude-code|codex>",
+            ),
+            lang,
+        );
+    }
+    if opts.host_enterprise && (opts.host_cmd.is_some() || opts.host_bin.is_some()) {
+        return usage_error(
+            lang.pick(
+                "--host-enterprise refuses --host-cmd/--host-bin: scrubbed auth keys must only reach the built-in host command",
+                "--host-enterprise 拒绝 --host-cmd/--host-bin：清洗后保留的鉴权 key 只能传给内置宿主命令",
+            ),
+            lang,
+        );
+    }
+    if opts.host_min_pass_rate.is_some() && opts.host_exec.is_none() && opts.host_run.is_none() {
+        return usage_error(
+            lang.pick(
+                "--host-min-pass-rate needs --host-exec <host> or --host-run <records>",
+                "--host-min-pass-rate 需要 --host-exec <宿主> 或 --host-run <记录>",
             ),
             lang,
         );
@@ -3155,7 +3328,16 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             model: opts.host_model.clone(),
             timeout_secs: opts.host_timeout.unwrap_or(hostexec::DEFAULT_TIMEOUT_SECS),
             isolated_home: opts.host_isolated_home,
+            repeat: opts.host_repeat.unwrap_or(1),
+            enterprise: opts.host_enterprise,
         };
+        eprintln!(
+            "{}",
+            lang.pick(
+                "warning: --host-exec runs a real agent host: it may spend model quota, access the network, and call local tools. It is NOT a security sandbox. Use --host-enterprise (isolated HOME, scrubbed env, read-only mode) on a dedicated CI runner for untrusted skills.",
+                "警告：--host-exec 会运行真实 Agent 宿主：可能消耗模型额度、访问网络、调用本机工具。它不是安全沙箱。测不可信 skill 请加 --host-enterprise（隔离 HOME、环境清洗、只读模式）并用专用 CI runner。"
+            )
+        );
         let outcome = match hostexec::run_host_cases(&cfg, &cases, &skills, &date) {
             Ok(o) => o,
             Err((code, en, zh)) => {
@@ -3229,7 +3411,12 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         .any(|r| r.deviation != skilltest::Deviation::Agree);
     // A live host regression gates on reality: actual != expected
     // fails even when the simulation predicted the miss.
-    let host_failed = host_exec_meta.is_some() && deviation_rows.iter().any(|r| !r.host_pass);
+    let repeat_stats = skilltest::host_repeat_stats(&deviation_rows);
+    let host_failed = match opts.host_min_pass_rate {
+        // A gate with zero compared records must never pass.
+        Some(min) => deviation_rows.is_empty() || repeat_stats.iter().any(|st| st.rate() < min),
+        None => host_exec_meta.is_some() && deviation_rows.iter().any(|r| !r.host_pass),
+    };
     let ok = passed == total
         && !host_failed
         && !(opts.fail_on_regression && regressed)
@@ -3314,7 +3501,7 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         None => "null".into(),
                     };
                     format!(
-                        "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"model_version\": {}, \"date\": \"{}\", \"lang\": {}, \"prompt\": {}, \"prompt_matches\": {}, \"expect\": {}, \"expect_recorded\": {}, \"expect_matches\": {}, \"sim_predicted\": {}, \"host_actual\": {}, \"tool_calls\": {}, \"outcome_matches_expected\": {}, \"deviation\": \"{}\", \"host_pass\": {}}}",
+                        "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"model_version\": {}, \"date\": \"{}\", \"lang\": {}, \"prompt\": {}, \"prompt_matches\": {}, \"expect\": {}, \"expect_recorded\": {}, \"expect_matches\": {}, \"sim_predicted\": {}, \"host_actual\": {}, \"tool_calls\": {}, \"outcome_matches_expected\": {}, \"deviation\": \"{}\", \"host_pass\": {}, \"attempt\": {}, \"os\": {}, \"pipefit_version\": {}, \"skill_version\": {}, \"skill_commit\": {}, \"prompt_sha256\": {}, \"permission_mode\": {}, \"network_mode\": {}, \"exit_reason\": {}, \"result_sha256\": {}}}",
                         json_escape(&r.run.case_id),
                         r.run.host,
                         json_escape(&r.run.host_version),
@@ -3335,7 +3522,17 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         tool_calls,
                         bool_json(&r.run.outcome_matches_expected),
                         r.deviation.label(),
-                        r.host_pass
+                        r.host_pass,
+                        r.run.attempt.map(|a| a.to_string()).unwrap_or_else(|| "null".into()),
+                        opt_json(&r.run.os),
+                        opt_json(&r.run.pipefit_version),
+                        opt_json(&r.run.skill_version),
+                        opt_json(&r.run.skill_commit),
+                        opt_json(&r.run.prompt_sha256),
+                        opt_json(&r.run.permission_mode),
+                        opt_json(&r.run.network_mode),
+                        opt_json(&r.run.exit_reason),
+                        opt_json(&r.run.result_sha256)
                     )
                 })
                 .collect();
@@ -3343,7 +3540,7 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                 deviation_rows.iter().filter(|r| r.deviation == d).count()
             };
             format!(
-                "{{\"format\": \"{}\", \"source\": \"{}\", \"compared\": {}, \"agree\": {}, \"sim_overpredict\": {}, \"sim_underpredict\": {}, \"wrong_skill\": {}, \"unmatched\": {}, \"rows\": [{}]}}",
+                "{{\"format\": \"{}\", \"source\": \"{}\", \"compared\": {}, \"agree\": {}, \"sim_overpredict\": {}, \"sim_underpredict\": {}, \"wrong_skill\": {}, \"unmatched\": {}, \"mode\": \"{}\", \"min_pass_rate\": {}, \"repeat_stats\": [{}], \"rows\": [{}]}}",
                 skilltest::HOST_RUN_FORMAT,
                 if host_exec_meta.is_some() {
                     "host-exec (pipefit drove the local host CLI just now; real host observations, not simulated)"
@@ -3356,6 +3553,37 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                 count(skilltest::Deviation::SimUnderpredict),
                 count(skilltest::Deviation::WrongSkill),
                 unmatched_runs.len(),
+                if host_exec_meta.is_some() { "host-exec" } else { "host-run" },
+                opts.host_min_pass_rate
+                    .map(|m| format!("{m:.4}"))
+                    .unwrap_or_else(|| "null".into()),
+                repeat_stats
+                    .iter()
+                    .map(|st| format!(
+                        "{{\"case\": \"{}\", \"host\": \"{}\", \"expect\": {}, \"runs\": {}, \"correct\": {}, \"never_triggered\": {}, \"wrong_skill\": {}, \"rate\": {:.4}, \"classification\": \"{}\", \"distinct_actuals\": [{}]}}",
+                        json_escape(&st.case_id),
+                        st.host,
+                        st.expect
+                            .as_ref()
+                            .map(|e| format!("\"{}\"", json_escape(e)))
+                            .unwrap_or_else(|| "null".into()),
+                        st.runs,
+                        st.correct,
+                        st.never_triggered,
+                        st.wrong_skill,
+                        st.rate(),
+                        st.classification(),
+                        st.distinct_actuals
+                            .iter()
+                            .map(|a| a
+                                .as_ref()
+                                .map(|e| format!("\"{}\"", json_escape(e)))
+                                .unwrap_or_else(|| "null".into()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 rows_json.join(", ")
             )
         } else {
@@ -3465,6 +3693,23 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         );
                     }
                 }
+                for st in &repeat_stats {
+                    outln!(
+                        "重复运行统计 {} {} 期望={} 正确 {}/{} = {:.0}% 未触发={} 误触发={} 分类={}{}",
+                        st.host,
+                        st.case_id,
+                        st.expect.as_deref().unwrap_or("none"),
+                        st.correct,
+                        st.runs,
+                        st.rate() * 100.0,
+                        st.never_triggered,
+                        st.wrong_skill,
+                        st.classification(),
+                        opts.host_min_pass_rate
+                            .map(|m| format!(" 最低通过率={:.0}% {}", m * 100.0, if st.rate() >= m { "达标" } else { "未达标，阻断" }))
+                            .unwrap_or_default()
+                    );
+                }
                 outln!("汇总：{passed}/{total} 通过");
             }
             Lang::En => {
@@ -3548,6 +3793,23 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
                         );
                     }
                 }
+                for st in &repeat_stats {
+                    outln!(
+                        "repeat stats {} {} expect={} correct {}/{} = {:.0}% never_triggered={} wrong_skill={} classification={}{}",
+                        st.host,
+                        st.case_id,
+                        st.expect.as_deref().unwrap_or("none"),
+                        st.correct,
+                        st.runs,
+                        st.rate() * 100.0,
+                        st.never_triggered,
+                        st.wrong_skill,
+                        st.classification(),
+                        opts.host_min_pass_rate
+                            .map(|m| format!(" min_pass_rate={:.0}% {}", m * 100.0, if st.rate() >= m { "met" } else { "NOT met, blocked" }))
+                            .unwrap_or_default()
+                    );
+                }
                 outln!("summary: {passed}/{total} passed");
             }
         }
@@ -3595,6 +3857,92 @@ fn lock_source_json(source: &skilltest::LockSource) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+fn lock_audit_json(audit: &skilltest::LockAudit) -> String {
+    let opt = |v: &Option<String>| {
+        v.as_ref()
+            .map(|x| format!("\"{}\"", json_escape(x)))
+            .unwrap_or_else(|| "null".into())
+    };
+    let regression = match &audit.regression {
+        Some(r) => format!(
+            "{{\"host\": {}, \"host_version\": {}, \"model\": {}, \"date\": {}, \"runs\": {}, \"passed\": {}, \"file_sha256\": {}, \"result_hash\": {}}}",
+            opt(&r.host),
+            opt(&r.host_version),
+            opt(&r.model),
+            opt(&r.date),
+            r.runs.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+            r.passed.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+            opt(&r.file_sha256),
+            opt(&r.result_hash)
+        ),
+        None => "null".into(),
+    };
+    format!(
+        "{{\"pipefit_version\": {}, \"rules\": {}, \"cases_sha256\": {}, \"last_test\": {}, \"agent\": {}, \"agent_version\": {}, \"model\": {}, \"model_version\": {}, \"permission_mode\": {}, \"network_mode\": {}, \"environment\": {{\"os\": {}, \"arch\": {}}}, \"regression\": {}}}",
+        opt(&audit.pipefit_version),
+        opt(&audit.rules),
+        opt(&audit.cases_sha256),
+        opt(&audit.last_test),
+        opt(&audit.agent),
+        opt(&audit.agent_version),
+        opt(&audit.model),
+        opt(&audit.model_version),
+        opt(&audit.permission_mode),
+        opt(&audit.network_mode),
+        opt(&audit.environment.os),
+        opt(&audit.environment.arch),
+        regression
+    )
+}
+
+/// Summarize a recorded host-run file into the lock regression
+/// block. Passed = outcome recorded as matching, else actual ==
+/// recorded expectation; runs with neither recorded count as
+/// not passed (never invented as passes).
+fn regression_summary(path: &Path, lang: Lang) -> Result<skilltest::LockRegression, ExitCode> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        internal_error(
+            &match lang {
+                Lang::Zh => format!("无法读取回归记录 {}：{e}", path.display()),
+                Lang::En => format!("cannot read regression record {}: {e}", path.display()),
+            },
+            lang,
+        )
+    })?;
+    let text = String::from_utf8_lossy(&bytes);
+    let runs = skilltest::parse_host_runs(strip_bom(&text))
+        .map_err(|e| usage_error(&format!("{}: {e}", path.display()), lang))?;
+    let passed = runs
+        .iter()
+        .filter(|r| {
+            r.outcome_matches_expected.unwrap_or_else(|| {
+                r.expect_skill
+                    .as_ref()
+                    .is_some_and(|expect| expect == &r.actual)
+            })
+        })
+        .count() as u64;
+    let uniform = |pick: &dyn Fn(&skilltest::HostRun) -> &str| -> Option<String> {
+        let first = pick(runs.first()?);
+        runs.iter()
+            .all(|r| pick(r) == first)
+            .then(|| first.to_string())
+    };
+    let date = runs.iter().map(|r| r.date.clone()).max();
+    Ok(skilltest::LockRegression {
+        host: uniform(&|r| &r.host),
+        host_version: uniform(&|r| &r.host_version),
+        model: uniform(&|r| &r.model),
+        date,
+        runs: Some(runs.len() as u64),
+        passed: Some(passed),
+        file_sha256: Some(sha256::sha256_hex(&bytes)),
+        result_hash: Some(sha256::sha256_hex(
+            format!("runs={} passed={}", runs.len(), passed).as_bytes(),
+        )),
+    })
 }
 
 /// `skill lock <dir>` writes skill.lock; `--check` verifies the
@@ -3651,7 +3999,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
             match std::fs::read(cases_path) {
                 Ok(bytes) => {
                     let hash = sha256::sha256_hex(&bytes);
-                    if !text.contains(&format!("cases-sha256: {hash}")) {
+                    if lock.audit.cases_sha256.as_deref() != Some(hash.as_str()) {
                         drift.push(format!("changed: cases file {}", cases_path.display()));
                     }
                 }
@@ -3670,6 +4018,23 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
                 }
             }
         }
+        // Audit drift: rules/agent/model pins and regression
+        // freshness (only when a max age is required).
+        let today = match config_today(lang) {
+            Ok(t) => t,
+            Err(e) => return usage_error(&e, lang),
+        };
+        drift.extend(skilltest::check_audit_drift(
+            &lock,
+            VERSION,
+            &today,
+            opts.max_regression_age_days,
+            opts.agent.as_deref(),
+            opts.model.as_deref(),
+            opts.agent_version.as_deref(),
+        ));
+        drift.sort();
+        drift.dedup();
         // `note:` lines are provenance information (e.g. HEAD
         // moved since locking), not drift failures.
         let ok = drift.iter().all(|d| d.starts_with("note: "));
@@ -3679,13 +4044,14 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
                 .map(|d| format!("\"{}\"", json_escape(d)))
                 .collect();
             outln!(
-                "{{\"tool\": \"pipefit\", \"command\": \"skill lock --check\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"source\": {}, \"drift\": [{}]}}",
+                "{{\"tool\": \"pipefit\", \"command\": \"skill lock --check\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"ok\": {}, \"files_checked\": {}, \"source\": {}, \"audit\": {}, \"drift\": [{}]}}",
                 skilltest::LOCK_FORMAT,
                 json_escape(&lock.name),
                 json_escape(&lock_path.display().to_string()),
                 ok,
                 lock.files.len(),
                 lock_source_json(&lock.source),
+                lock_audit_json(&lock.audit),
                 drift_json.join(", ")
             );
         } else if ok {
@@ -3780,8 +4146,65 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
     // detection cannot see right now are preserved from the
     // existing lock, so hand-edited declarations survive re-lock.
     let mut source = skilltest::detect_source(dir, info.version.as_deref());
+    // Audit pin: current pipefit/rules/environment plus whatever
+    // the caller declares (agent/model/permission/network) and a
+    // regression summary from a recorded host-run file. Declared
+    // audit fields survive re-lock like source declarations.
+    let mut audit = skilltest::LockAudit::current(VERSION);
+    audit.cases_sha256 = cases_hash.clone();
+    audit.last_test = last_test.clone();
+    audit.agent = opts.agent.clone();
+    audit.agent_version = opts.agent_version.clone();
+    audit.model = opts.model.clone();
+    audit.model_version = opts.model_version.clone();
+    audit.permission_mode = opts.permission_mode.clone();
+    audit.network_mode = opts.network_mode.clone();
+    if let Some(regression_path) = &opts.regression {
+        match regression_summary(regression_path, lang) {
+            Ok(summary) => {
+                if audit.agent.is_none() {
+                    audit.agent = summary.host.clone();
+                }
+                if audit.agent_version.is_none() {
+                    audit.agent_version = summary.host_version.clone();
+                }
+                if audit.model.is_none() {
+                    audit.model = summary.model.clone();
+                }
+                audit.regression = Some(summary);
+            }
+            Err(code) => return code,
+        }
+    }
     if let Ok(old_text) = std::fs::read_to_string(&lock_path) {
         if let Ok(old) = skilltest::parse_lock(strip_bom(&old_text)) {
+            if audit.cases_sha256.is_none() {
+                audit.cases_sha256 = old.audit.cases_sha256.clone();
+            }
+            if audit.last_test.is_none() {
+                audit.last_test = old.audit.last_test.clone();
+            }
+            if audit.agent.is_none() {
+                audit.agent = old.audit.agent.clone();
+            }
+            if audit.agent_version.is_none() {
+                audit.agent_version = old.audit.agent_version.clone();
+            }
+            if audit.model.is_none() {
+                audit.model = old.audit.model.clone();
+            }
+            if audit.model_version.is_none() {
+                audit.model_version = old.audit.model_version.clone();
+            }
+            if audit.permission_mode.is_none() {
+                audit.permission_mode = old.audit.permission_mode.clone();
+            }
+            if audit.network_mode.is_none() {
+                audit.network_mode = old.audit.network_mode.clone();
+            }
+            if audit.regression.is_none() {
+                audit.regression = old.audit.regression.clone();
+            }
             if source.repository.is_none() {
                 source.repository = old.source.repository;
             }
@@ -3799,14 +4222,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
             source.remote_resources = old.source.remote_resources;
         }
     }
-    let text = skilltest::render_lock(
-        &info,
-        &files,
-        VERSION,
-        cases_hash.as_deref(),
-        last_test.as_deref(),
-        &source,
-    );
+    let text = skilltest::render_lock_audit(&info, &files, &source, &audit);
     if let Err(e) = std::fs::write(&lock_path, &text) {
         return internal_error(
             &match lang {
@@ -3818,7 +4234,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
     }
     if opts.json {
         outln!(
-            "{{\"tool\": \"pipefit\", \"command\": \"skill lock\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"files\": {}, \"allowed_tools\": [{}], \"source\": {}, \"last_test\": {}}}",
+            "{{\"tool\": \"pipefit\", \"command\": \"skill lock\", \"format\": \"{}\", \"skill\": \"{}\", \"lock\": \"{}\", \"files\": {}, \"allowed_tools\": [{}], \"source\": {}, \"audit\": {}, \"last_test\": {}}}",
             skilltest::LOCK_FORMAT,
             json_escape(&info.name),
             json_escape(&lock_path.display().to_string()),
@@ -3829,6 +4245,7 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
                 .collect::<Vec<_>>()
                 .join(", "),
             lock_source_json(&source),
+            lock_audit_json(&audit),
             last_test
                 .as_ref()
                 .map(|t| format!("\"{}\"", json_escape(t)))
@@ -3851,6 +4268,169 @@ fn cmd_skill_lock(opts: &Opts, target: &str, lang: Lang) -> ExitCode {
         }
         if let Some(t) = &last_test {
             outln!("last-test: {t}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// `pipefit init [dir]` — one-command onboarding: GitHub Action
+/// (static|sim|host), skill-tests.yaml, pre-commit, pipefit.toml
+/// (SARIF upload wired in the workflow) plus skill.lock for the
+/// detected skill. Existing files are never overwritten unless
+/// `--force`; host mode is generated disabled (self-hosted only).
+fn cmd_init(args: &[String], initial_lang: Lang) -> ExitCode {
+    let opts = match parse_opts(args, initial_lang) {
+        Ok(o) => o,
+        Err(e) => return usage_error(&e, initial_lang),
+    };
+    let lang = opts.lang;
+    if opts.help {
+        out!("{}", help_text(lang));
+        return ExitCode::SUCCESS;
+    }
+    if let Err(e) = reject_unsupported(
+        &opts,
+        "init",
+        &[
+            "--help",
+            "--json",
+            "--no-color",
+            "--lang",
+            "--mode",
+            "--skill-dir",
+            "--force",
+        ],
+        lang,
+    ) {
+        return usage_error(&e, lang);
+    }
+    if opts.positional.len() > 1 {
+        return usage_error(
+            lang.pick("init takes at most one directory", "init 最多接受一个目录"),
+            lang,
+        );
+    }
+    let dir = PathBuf::from(opts.positional.first().map(|s| s.as_str()).unwrap_or("."));
+    let mode = opts.mode.clone().unwrap_or_else(|| "static".into());
+    if !matches!(mode.as_str(), "static" | "sim" | "host") {
+        return usage_error(
+            &match lang {
+                Lang::Zh => format!("--mode 只能是 static|sim|host，拿到 `{mode}`"),
+                Lang::En => format!("--mode must be static|sim|host, got `{mode}`"),
+            },
+            lang,
+        );
+    }
+    let mut report = match init::run_init(&init::InitOptions {
+        dir: dir.clone(),
+        skill_dir: opts.skill_dir.clone(),
+        mode: mode.clone(),
+        force: opts.force,
+        lang_zh: matches!(lang, Lang::Zh),
+    }) {
+        Ok(r) => r,
+        Err(e) => return usage_error(&e, lang),
+    };
+    // skill.lock for the detected skill (placeholder my-skill has
+    // no SKILL.md yet, so there is nothing honest to lock).
+    let skill_path = if report.skill_dir == "." {
+        dir.clone()
+    } else {
+        dir.join(&report.skill_dir)
+    };
+    if skill_path.join("SKILL.md").is_file() {
+        let lock_path = skill_path.join(skilltest::LOCK_NAME);
+        let lock_rel = if report.skill_dir == "." {
+            skilltest::LOCK_NAME.to_string()
+        } else {
+            format!("{}/{}", report.skill_dir, skilltest::LOCK_NAME)
+        };
+        if lock_path.exists() && !opts.force {
+            report.skipped.push(lock_rel);
+        } else {
+            match skilltest::load_skill(&skill_path)
+                .and_then(|info| skilltest::hash_skill_files(&skill_path).map(|f| (info, f)))
+            {
+                Ok((info, files)) => {
+                    let source = skilltest::detect_source(&skill_path, info.version.as_deref());
+                    let mut audit = skilltest::LockAudit::current(VERSION);
+                    if let Ok(bytes) = std::fs::read(dir.join("skill-tests.yaml")) {
+                        audit.cases_sha256 = Some(sha256::sha256_hex(&bytes));
+                    }
+                    let text = skilltest::render_lock_audit(&info, &files, &source, &audit);
+                    match std::fs::write(&lock_path, text) {
+                        Ok(()) => report.created.push(lock_rel),
+                        Err(e) => {
+                            return internal_error(
+                                &match lang {
+                                    Lang::Zh => {
+                                        format!("无法写入 {}：{e}", lock_path.display())
+                                    }
+                                    Lang::En => {
+                                        format!("cannot write {}: {e}", lock_path.display())
+                                    }
+                                },
+                                lang,
+                            )
+                        }
+                    }
+                }
+                Err(e) => return internal_error(&e, lang),
+            }
+        }
+    }
+    if opts.json {
+        let list = |items: &[String]| {
+            items
+                .iter()
+                .map(|x| format!("\"{}\"", json_escape(x)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        outln!(
+            "{{\"tool\": \"pipefit\", \"command\": \"init\", \"mode\": \"{}\", \"skill_dir\": \"{}\", \"skill_name\": {}, \"created\": [{}], \"skipped\": [{}]}}",
+            json_escape(&mode),
+            json_escape(&report.skill_dir),
+            report
+                .skill_name
+                .as_ref()
+                .map(|n| format!("\"{}\"", json_escape(n)))
+                .unwrap_or_else(|| "null".into()),
+            list(&report.created),
+            list(&report.skipped)
+        );
+    } else {
+        for f in &report.created {
+            outln!("{} {f}", lang.pick("created", "已生成"));
+        }
+        for f in &report.skipped {
+            outln!(
+                "{} {f} {}",
+                lang.pick("skipped", "跳过"),
+                lang.pick("(exists; --force overwrites)", "（已存在；--force 覆盖）")
+            );
+        }
+        match lang {
+            Lang::Zh => {
+                outln!("下一步：编辑 skill-tests.yaml 的 TODO 用例，然后");
+                outln!(
+                    "  pipefit skill test {} --cases skill-tests.yaml",
+                    report.skill_dir
+                );
+                if mode == "host" {
+                    outln!("host 模式默认禁用：只在自托管 runner 上手动启用（消耗额度、非沙箱）。");
+                }
+            }
+            Lang::En => {
+                outln!("next: edit the TODO case in skill-tests.yaml, then");
+                outln!(
+                    "  pipefit skill test {} --cases skill-tests.yaml",
+                    report.skill_dir
+                );
+                if mode == "host" {
+                    outln!("host mode ships disabled: enable only on a self-hosted runner (spends quota, not a sandbox).");
+                }
+            }
         }
     }
     ExitCode::SUCCESS
@@ -3910,6 +4490,7 @@ fn run() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..], false, lang),
         Some("badge") => cmd_probe(&args[1..], true, lang),
         Some("skill") => cmd_skill(&args[1..], lang),
+        Some("init") => cmd_init(&args[1..], lang),
         Some("describe") => {
             // Re-inject the resolved language: leading --lang was
             // stripped above, describe parses its own flags.
