@@ -80,7 +80,8 @@ Commands:
   describe [check|scan|simulate|mcp|stress]  Skill/MCP listing visibility bill (merged descfit)
 
 Options:
-  --json              Machine-readable JSON report on stdout
+  --json              Machine JSON report
+  --format <f>        validate: human|json|sarif|github
   --fail-under <n>    CI gate: exit 1 if any score is below n
   --file <list>       Read targets from a file, one per line (# comments)
   --baseline <file>   Compare against a previous --json report (diff)
@@ -165,7 +166,8 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   describe [check|scan|simulate|mcp|stress]  技能/MCP 清单可见性账单（原 descfit 并入）
 
 选项 Options:
-  --json              在 stdout 输出机读 JSON 报告
+  --json              机读 JSON 报告
+  --format <格式>     validate：human|json|sarif|github
   --fail-under <n>    CI 门禁：任一分数低于 n 时以 1 退出
   --file <清单>       从文件读目标，每行一个（# 为注释）
   --baseline <文件>   与之前的 --json 报告对比（diff）
@@ -466,6 +468,7 @@ struct Opts {
     positional: Vec<String>,
     files: Vec<PathBuf>,
     json: bool,
+    format: Option<String>,
     fail_under: Option<u32>,
     badge: Option<PathBuf>,
     endpoint: Option<PathBuf>,
@@ -539,6 +542,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         positional: Vec::new(),
         files: Vec::new(),
         json: false,
+        format: None,
         fail_under: None,
         badge: None,
         endpoint: None,
@@ -602,6 +606,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "-h" | "--help" => Some("--help"),
             "--file" => Some("--file"),
             "--json" => Some("--json"),
+            "--format" => Some("--format"),
             "--fix" => Some("--fix"),
             "--apply" => Some("--apply"),
             "--strict" => Some("--strict"),
@@ -643,6 +648,20 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--json" => {
                 no_value("--json")?;
                 opts.json = true;
+            }
+            "--format" => {
+                let v = take_value(args, &mut i, inline, "--format", lang)?;
+                match v.as_str() {
+                    "human" | "json" | "sarif" | "github" => opts.format = Some(v),
+                    _ => {
+                        return Err(lang
+                            .pick(
+                                "--format must be human, json, sarif or github",
+                                "--format 只能是 human、json、sarif 或 github",
+                            )
+                            .to_string())
+                    }
+                }
             }
             "--fix" => {
                 no_value("--fix")?;
@@ -1436,6 +1455,206 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
     s
 }
 
+/// Repo-relative artifact path for SARIF / GitHub annotations:
+/// the skill dir as given joined with the finding's file,
+/// normalized to forward slashes without a leading `./`.
+/// Absolute dirs under the current directory are relativized so
+/// Code Scanning can match them to repository files.
+fn artifact_path(dir: &Path, file: &str) -> String {
+    let joined = if file.is_empty() || file == "." {
+        dir.to_path_buf()
+    } else {
+        dir.join(file)
+    };
+    let rel = if joined.is_absolute() {
+        match std::env::current_dir() {
+            Ok(cwd) => joined
+                .strip_prefix(&cwd)
+                .map(|r| r.to_path_buf())
+                .unwrap_or(joined),
+            Err(_) => joined,
+        }
+    } else {
+        joined
+    };
+    let mut out = rel.display().to_string().replace('\\', "/");
+    while let Some(rest) = out.strip_prefix("./") {
+        out = rest.to_string();
+    }
+    if out.is_empty() {
+        out = "SKILL.md".to_string();
+    }
+    out
+}
+
+/// Best-effort 1-based line from a finding message (`line 12:`,
+/// `frontmatter line 3`, Chinese `第 12 行`); 1 when the finding
+/// is about the file as a whole.
+fn finding_line(f: &skill::Finding) -> u64 {
+    for text in [&f.message, &f.message_zh] {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit() {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let before = &text[..start];
+                let after = &text[i..];
+                if before.ends_with("line ")
+                    || before.ends_with("第 ")
+                    || before.ends_with('第')
+                    || after.starts_with(" 行")
+                    || after.starts_with('行')
+                {
+                    if let Ok(n) = text[start..i].parse::<u64>() {
+                        if n > 0 {
+                            return n;
+                        }
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    1
+}
+
+fn sarif_level(sev: &Severity) -> &'static str {
+    match sev {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "note",
+    }
+}
+
+/// SARIF 2.1.0 log for `skill validate --format sarif`, ready
+/// for GitHub Code Scanning via upload-sarif. Rules are
+/// deduplicated by diagnostic code; every result carries the
+/// rule source provenance in properties.
+fn sarif_report(results: &[(PathBuf, skill::Validation)], lang: Lang) -> String {
+    let mut rules: Vec<&skill::Finding> = Vec::new();
+    for (_, v) in results {
+        for f in &v.findings {
+            if !rules.iter().any(|r| r.code == f.code) {
+                rules.push(f);
+            }
+        }
+    }
+    let mut s = String::new();
+    s.push_str("{\n  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [{\n");
+    s.push_str(&format!(
+        "    \"tool\": {{\"driver\": {{\"name\": \"pipefit\", \"version\": \"{}\", \"informationUri\": \"https://github.com/xiaoyuzhou21/pipefit\", \"rules\": [",
+        VERSION
+    ));
+    for (i, f) in rules.iter().enumerate() {
+        s.push_str(&format!(
+            "{{\"id\": \"{}\", \"name\": \"{}\", \"shortDescription\": {{\"text\": \"{}\"}}, \"fullDescription\": {{\"text\": \"{}\"}}, \"help\": {{\"text\": \"{}\"}}, \"helpUri\": \"{}\", \"defaultConfiguration\": {{\"level\": \"{}\"}}, \"properties\": {{\"source_kind\": \"{}\", \"source_url\": {}, \"source_host\": {}, \"source_checked\": \"{}\", \"affects_loading\": {}}}}}{}",
+            f.code,
+            f.code.replace('-', ""),
+            json_escape(lang.pick(f.fix, f.fix_zh)),
+            json_escape(lang.pick(f.fix, f.fix_zh)),
+            json_escape(lang.pick(f.fix, f.fix_zh)),
+            f.docs,
+            sarif_level(&f.severity),
+            f.source.kind,
+            f.source
+                .url
+                .map(|u| format!("\"{}\"", json_escape(u)))
+                .unwrap_or_else(|| "null".into()),
+            f.source
+                .host
+                .map(|h| format!("\"{}\"", json_escape(h)))
+                .unwrap_or_else(|| "null".into()),
+            f.source.checked,
+            f.source.affects_loading,
+            if i + 1 == rules.len() { "" } else { "," }
+        ));
+    }
+    s.push_str("]}},\n    \"results\": [");
+    let mut first = true;
+    for (dir, v) in results {
+        for f in &v.findings {
+            if !first {
+                s.push(',');
+            }
+            first = false;
+            let path = artifact_path(dir, &f.file);
+            let fingerprint =
+                sha256::sha256_hex(format!("{}|{}|{}", f.code, path, f.message).as_bytes());
+            s.push_str(&format!(
+                "{{\"ruleId\": \"{}\", \"level\": \"{}\", \"message\": {{\"text\": \"{}\"}}, \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": \"{}\"}}, \"region\": {{\"startLine\": {}}}}}}}], \"partialFingerprints\": {{\"pipefit/v1\": \"{}\"}}, \"properties\": {{\"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\"}}}}",
+                f.code,
+                sarif_level(&f.severity),
+                json_escape(lang.pick(&f.message, &f.message_zh)),
+                json_escape(&path),
+                finding_line(f),
+                fingerprint,
+                json_escape(f.fix),
+                json_escape(f.fix_zh),
+                f.docs
+            ));
+        }
+    }
+    s.push_str("]\n  }]\n}");
+    s
+}
+
+/// Escape a GitHub workflow-command property value.
+fn gh_escape_prop(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+        .replace(':', "%3A")
+        .replace(',', "%2C")
+}
+
+/// Escape GitHub workflow-command message data.
+fn gh_escape_data(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+/// `skill validate --format github`: one workflow command per
+/// finding, so GitHub renders PR inline annotations on the
+/// changed files. A clean run prints a single notice.
+fn print_github_annotations(results: &[(PathBuf, skill::Validation)], lang: Lang) {
+    let mut any = false;
+    for (dir, v) in results {
+        for f in &v.findings {
+            any = true;
+            let cmd = match f.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+                Severity::Info => "notice",
+            };
+            outln!(
+                "::{} file={},line={},title={}::{} {}",
+                cmd,
+                gh_escape_prop(&artifact_path(dir, &f.file)),
+                finding_line(f),
+                gh_escape_prop(f.code),
+                gh_escape_data(lang.pick(&f.message, &f.message_zh)),
+                gh_escape_data(&format!(
+                    "({}: {} {})",
+                    lang.pick("fix", "修复建议"),
+                    lang.pick(f.fix, f.fix_zh),
+                    f.docs
+                ))
+            );
+        }
+    }
+    if !any {
+        outln!(
+            "::notice title=pipefit::{}",
+            gh_escape_data(lang.pick("skill validate: no findings", "skill 体检：无发现问题"))
+        );
+    }
+}
+
 fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, strict: bool) {
     if json {
         outln!("{}", validation_json(dir, v, strict));
@@ -1608,7 +1827,14 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--lang",
             "--strict",
         ],
-        "validate" => &["--help", "--json", "--no-color", "--lang", "--strict"],
+        "validate" => &[
+            "--help",
+            "--json",
+            "--format",
+            "--no-color",
+            "--lang",
+            "--strict",
+        ],
         "fix" => &["--help", "--json", "--no-color", "--lang", "--apply"],
         "test" => &[
             "--help",
@@ -1684,7 +1910,29 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 .collect();
             let gate_ok = |v: &skill::Validation| v.ok() && (!opts.strict || v.warnings() == 0);
             let all_ok = results.iter().all(|(_, v)| gate_ok(v));
-            if opts.json && results.len() > 1 {
+            // --format picks the report shape; --json is the
+            // long-standing spelling of --format json. Giving
+            // both with different shapes is a usage error, never
+            // a silently ignored flag.
+            let format = match (opts.json, opts.format.as_deref()) {
+                (true, Some(f)) if f != "json" => {
+                    return usage_error(
+                        lang.pick(
+                            "--json conflicts with --format (give one report shape)",
+                            "--json 与 --format 冲突（只能给一种报告格式）",
+                        ),
+                        lang,
+                    );
+                }
+                (true, _) => "json",
+                (false, Some(f)) => f,
+                (false, None) => "human",
+            };
+            if format == "sarif" {
+                outln!("{}", sarif_report(&results, lang));
+            } else if format == "github" {
+                print_github_annotations(&results, lang);
+            } else if format == "json" && results.len() > 1 {
                 let inner: Vec<String> = results
                     .iter()
                     .map(|(dir, v)| validation_json(dir, v, opts.strict))
@@ -1700,9 +1948,9 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                     if i > 0 {
                         outln!("");
                     }
-                    print_validation(dir, v, opts.json, lang, opts.strict);
+                    print_validation(dir, v, format == "json", lang, opts.strict);
                 }
-                if results.len() > 1 {
+                if format == "human" && results.len() > 1 {
                     let passed = results.iter().filter(|(_, v)| gate_ok(v)).count();
                     match lang {
                         Lang::Zh => outln!(

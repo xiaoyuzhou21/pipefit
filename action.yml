@@ -30,6 +30,14 @@ inputs:
     description: "Also write an SVG score badge to this path (single command only)."
     required: false
     default: ""
+  annotations:
+    description: "Skill mode only: emit GitHub PR inline annotations for findings (true/false)."
+    required: false
+    default: "true"
+  sarif-path:
+    description: "Skill mode only: also write a SARIF 2.1.0 report to this path (for upload-sarif / Code Scanning). Empty = runner temp only."
+    required: false
+    default: ""
   lang:
     description: "Report language: en or zh."
     required: false
@@ -54,6 +62,9 @@ outputs:
   skill-warnings:
     description: "Skill mode: number of warning-level skill findings."
     value: ${{ steps.probe.outputs.skill-warnings }}
+  sarif-path:
+    description: "Skill mode: path to the SARIF report."
+    value: ${{ steps.probe.outputs.sarif-path }}
 
 runs:
   using: "composite"
@@ -69,7 +80,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.40" ;;
+            *) ver="v0.2.41" ;;
           esac
         fi
         ver="${ver#v}"
@@ -121,6 +132,8 @@ runs:
         PIPEFIT_FAIL_UNDER: ${{ inputs.fail-under }}
         PIPEFIT_BADGE: ${{ inputs.badge-path }}
         PIPEFIT_LANG: ${{ inputs.lang }}
+        PIPEFIT_ANNOTATIONS: ${{ inputs.annotations }}
+        PIPEFIT_SARIF_PATH: ${{ inputs.sarif-path }}
       run: |
         set -uo pipefail
         json_path="${RUNNER_TEMP}/pipefit-report.json"
@@ -137,6 +150,11 @@ runs:
           "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-report.txt"
           validate_status=${PIPESTATUS[0]}
           "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --json > "${json_path}" || true
+          sarif_path="${PIPEFIT_SARIF_PATH:-${RUNNER_TEMP}/pipefit.sarif}"
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format sarif --lang "${PIPEFIT_LANG}" > "${sarif_path}" || true
+          if [ "${PIPEFIT_ANNOTATIONS}" = "true" ]; then
+            "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format github --lang "${PIPEFIT_LANG}" || true
+          fi
           errors="$(grep -m1 '"errors":' "${json_path}" | sed -E 's/[^0-9]//g')"
           warnings="$(grep -m1 '"warnings":' "${json_path}" | sed -E 's/[^0-9]//g')"
           ok=true
@@ -145,6 +163,7 @@ runs:
           echo "skill-errors=${errors:-0}" >> "${GITHUB_OUTPUT}"
           echo "skill-warnings=${warnings:-0}" >> "${GITHUB_OUTPUT}"
           echo "json-path=${json_path}" >> "${GITHUB_OUTPUT}"
+          echo "sarif-path=${sarif_path}" >> "${GITHUB_OUTPUT}"
           {
             echo "## pipefit: skill lint"
             echo ""

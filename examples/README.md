@@ -50,6 +50,17 @@ Copy [`skill-ci.yml`](skill-ci.yml) to
 `.github/workflows/skill-ci.yml` in your repo and adjust
 `skill-dir`. Error-level findings fail the job; set
 `fail-on-warning: "true"` to fail on warnings too.
+Findings show as PR inline annotations by default.
+
+要把诊断上传到 GitHub Code Scanning，用
+[`skill-sarif.yml`](skill-sarif.yml)：pipefit 生成 SARIF，
+`upload-sarif` 步骤上传（必须有这一步，文件本身不会自动
+出现在代码扫描页），最后按 lint 结果决定流水线成败。
+
+For GitHub Code Scanning, use [`skill-sarif.yml`](skill-sarif.yml):
+pipefit writes SARIF, the `upload-sarif` step publishes it
+(required — the file alone never reaches the Code Scanning
+page), and the final step gates on the lint outcome.
 
 ## 分数徽章 Score badge
 

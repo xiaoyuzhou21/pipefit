@@ -1,0 +1,61 @@
+# 技能包 SARIF 示例：把 pipefit 诊断上传到 GitHub Code Scanning，
+# 在 PR 里以行内注释和代码扫描告警呈现。
+# Skill-pack SARIF example: upload pipefit findings to GitHub Code
+# Scanning so they show as PR annotations and code-scanning alerts.
+#
+# 复制到你的仓库 .github/workflows/skill-sarif.yml，
+# 把 skill-dir 改成你的技能包目录即可。
+# Copy to .github/workflows/skill-sarif.yml in your repo and
+# point skill-dir at your skill folder.
+#
+# 注意：必须有 upload-sarif 这一步，SARIF 文件本身不会自动
+# 出现在代码扫描页面。security-events: write 权限不可少；
+# 来自 fork 的 PR 拿不到写权限，上传会失败（属预期）。
+# Note: the upload-sarif step is required — a SARIF file alone
+# never reaches the Code Scanning page. The security-events:
+# write permission is required; fork PRs cannot get it, so the
+# upload fails there (expected).
+name: skill lint (SARIF)
+
+on:
+  push:
+    paths:
+      - "my-skill/**"
+      - ".github/workflows/skill-sarif.yml"
+  pull_request:
+    paths:
+      - "my-skill/**"
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  skill-lint-sarif:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the skill pack with pipefit
+        id: pipefit
+        # 先不让这一步直接失败：SARIF 要先上传，之后再按
+        # 结果决定流水线成败（见最后一步）。
+        # Do not fail here yet: upload the SARIF first, then
+        # gate on the outcome in the last step.
+        continue-on-error: true
+        uses: xiaoyuzhou21/pipefit@v0.2.41
+        with:
+          skill-dir: my-skill
+          lang: zh
+          sarif-path: pipefit.sarif
+          # annotations: "false"  # 关掉 PR 行内注释 / disable PR annotations
+          # fail-on-warning: "true"  # 警告也让 CI 失败 / fail on warnings too
+      - name: Upload SARIF to Code Scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: pipefit.sarif
+          category: pipefit-skill-lint
+      - name: Fail if the skill lint failed
+        if: steps.pipefit.outcome == 'failure'
+        run: |
+          echo "::error::pipefit skill lint failed (see annotations / Code Scanning)"
+          exit 1

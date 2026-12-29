@@ -9,6 +9,36 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.41] - 2026-12-29
+
+### Added
+
+- `skill validate --format sarif|github|json|human`: SARIF
+  2.1.0 report for GitHub Code Scanning (rules deduplicated by
+  diagnostic code, source provenance in properties, stable
+  partial fingerprints), and GitHub workflow-command output
+  for PR inline annotations. `--json` remains the spelling of
+  `--format json`; conflicting shapes are a usage error.
+- GitHub Action skill mode emits PR inline annotations by
+  default (`annotations: "false"` disables) and always writes
+  a SARIF report (`sarif-path` input/output).
+- `examples/skill-sarif.yml`: complete upload-sarif example
+  (Chinese/English) — lint, upload to Code Scanning, then
+  gate on the lint outcome.
+
+### 新增（中文）
+
+- `skill validate --format sarif|github|json|human`：SARIF
+  2.1.0 报告供 GitHub Code Scanning（规则按诊断代码去重、
+  来源出处进 properties、稳定 partial fingerprints），以及
+  GitHub 工作流命令输出供 PR 行内注释。`--json` 仍是
+  `--format json` 的等价写法；格式冲突报用法错误。
+- GitHub Action 技能模式默认输出 PR 行内注释
+  （`annotations: "false"` 可关），并始终写 SARIF 报告
+  （`sarif-path` 输入/输出）。
+- `examples/skill-sarif.yml`：完整 upload-sarif 示例
+  （中英双语）——体检、上传 Code Scanning、再按结果门禁。
+
 ## [0.2.40] - 2026-12-29
 
 ### Fixed

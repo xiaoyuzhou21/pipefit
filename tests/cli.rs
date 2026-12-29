@@ -1414,3 +1414,92 @@ fn skill_test_and_lock_roundtrip() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn skill_validate_sarif_and_github_formats() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let broken = root.join("examples/broken-skills/meeting-notes");
+    // Run from the repo root with a relative skill dir, as CI does,
+    // so artifact paths are repository-relative.
+    let out = pipefit()
+        .current_dir(&root)
+        .args([
+            "skill",
+            "validate",
+            "examples/broken-skills/meeting-notes",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "\"version\": \"2.1.0\"",
+        "\"ruleId\": \"PF-SKILL-E030\"",
+        "\"uri\": \"examples/broken-skills/meeting-notes/SKILL.md\"",
+        "\"partialFingerprints\"",
+        "\"source_kind\"",
+    ] {
+        assert!(text.contains(needle), "sarif missing {}: {}", needle, text);
+    }
+    let out = pipefit()
+        .current_dir(&root)
+        .args([
+            "skill",
+            "validate",
+            "examples/broken-skills/meeting-notes",
+            "--format=github",
+            "--lang",
+            "zh",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(
+            "::error file=examples/broken-skills/meeting-notes/SKILL.md,line=1,title=PF-SKILL-E030::"
+        ),
+        "github annotation: {}",
+        text
+    );
+    assert!(text.contains("修复建议"), "zh annotation: {}", text);
+    // Clean skill: notice, exit 0. Conflicting shapes: usage error.
+    let sample = root.join("examples/sample-skill");
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            sample.to_str().unwrap(),
+            "--format",
+            "github",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("::notice"));
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            broken.to_str().unwrap(),
+            "--json",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            broken.to_str().unwrap(),
+            "--format",
+            "yaml",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

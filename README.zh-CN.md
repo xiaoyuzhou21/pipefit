@@ -24,12 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.40
+      - uses: xiaoyuzhou21/pipefit@v0.2.41
         with:
           skill-dir: ./my-skill
           lang: zh
           # fail-on-warning: "true"   # 警告也让 CI 失败
 ```
+
+诊断默认以 PR 行内注释呈现（`annotations: "false"` 可关）。
+要进 Code Scanning，用 `--format sarif` 生成 SARIF 2.1.0
+报告，再用 `github/codeql-action/upload-sarif` 上传；完整
+示例：[examples/skill-sarif.yml](examples/skill-sarif.yml)。
+本地：`pipefit skill validate ./my-skill --format sarif`
+（或 `--format github` 输出工作流命令注释）。
 
 > 供应链要求严的团队：把 Action 固定到完整 commit SHA
 > （`uses: xiaoyuzhou21/pipefit@<commit-sha>`），Release 资产除

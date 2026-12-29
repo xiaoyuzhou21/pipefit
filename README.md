@@ -24,11 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.40
+      - uses: xiaoyuzhou21/pipefit@v0.2.41
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
 ```
+
+Findings appear as PR inline annotations by default
+(`annotations: "false"` turns them off). For Code Scanning,
+`--format sarif` writes a SARIF 2.1.0 report — upload it with
+`github/codeql-action/upload-sarif`; complete example:
+[examples/skill-sarif.yml](examples/skill-sarif.yml).
+Locally: `pipefit skill validate ./my-skill --format sarif`
+(or `--format github` for workflow-command annotations).
 
 > Strict supply-chain setups: pin the Action to a full commit SHA
 > instead of a tag (`uses: xiaoyuzhou21/pipefit@<commit-sha>`), and
