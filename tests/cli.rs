@@ -2334,3 +2334,46 @@ fn skill_audit_supply_chain_synthetic_samples() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn evidence_out_stores_prompt_hash_only() {
+    let dir = std::env::temp_dir().join(format!("pipefit-evidence-{}", std::process::id()));
+    let skill = dir.join("csv-review");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: csv-review\ndescription: Use when reviewing a CSV file for errors.\n---\nReview the CSV.\n",
+    )
+    .unwrap();
+    let cases = dir.join("cases.yaml");
+    std::fs::write(
+        &cases,
+        "format: pipefit-skill-tests/1\ncases:\n  - id: csv-1\n    prompt: \"secret prompt review CSV\"\n    expect_skill: csv-review\n",
+    )
+    .unwrap();
+    let ev = dir.join("evidence.json");
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--evidence-out",
+            ev.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = std::fs::read_to_string(&ev).unwrap();
+    assert!(text.contains("pipefit-evidence/1"));
+    assert!(text.contains("fingerprint_sha256"));
+    assert!(text.contains("prompt_sha256"));
+    assert!(text.contains("payload_sha256"));
+    assert!(!text.contains("secret prompt"), "prompt text must not leak");
+    let _ = std::fs::remove_dir_all(&dir);
+}

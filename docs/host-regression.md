@@ -66,3 +66,5 @@ reason and attempt number for re-audit. `--host-exec` is opt-in, may spend
 quota, may access the network, may call local tools, and is not a sandbox;
 `--host-enterprise` adds isolated HOME, scrubbed environment and read-only
 permission mode, and refuses custom host commands.
+
+证据：`--evidence-out artifacts/pipefit-evidence.json` 写 pipefit-evidence/1（技能确定性指纹、prompt 只存 SHA-256、payload_sha256 可复核）；`--repeat 1-100` 为 `--host-repeat` 别名。Evidence is a record of what ran, not a safety certification.

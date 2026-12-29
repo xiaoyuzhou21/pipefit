@@ -100,13 +100,14 @@ Options:
   --context <n>       skill test: host context window (200k, 1m, unknown)
   --host-run <file>     skill test: recorded host runs; deviation
   --fail-on-deviation Exit 1 on any sim-vs-host deviation
+  --evidence-out <f>  skill test: evidence/1 JSON
   --record <file.yaml>  skill test: host-run template from --cases
   --host-exec <h>     skill test: AUTOMATIC host regression — run
                         local claude-code|codex per case, isolated
                         temp workspace (opt-in; may spend quota).
                         Plus --host-bin/--host-cmd <tmpl>/--host-model
                         /--host-timeout <s>/--host-out/--host-isolated-home
-                        /--host-repeat <1-50>/--host-min-pass-rate <0-1>
+                        /--repeat <1-100>/--host-min-pass-rate <0-1>
                         /--host-enterprise (isolated HOME, scrubbed env,
                         read-only; still not a sandbox)
   --check             skill lock: verify against existing skill.lock
@@ -190,7 +191,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --host-run <文件>     skill test：真实宿主实测记录
                         （pipefit-host-run/1，YAML/JSON）；偏差
                         报告，实测与模拟分开标注
-  --fail-on-deviation 配合 --host-run：任一模拟预测与实测结果
+  --fail-on-deviation/--evidence-out <文件> 偏差门禁/evidence 证据
                         偏差时以 1 退出
   --record <文件.yaml>  skill test：按 --cases 生成宿主记录骨架
                         （只是模板，不跑宿主）
@@ -200,7 +201,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
                         --host-bin <路径> --host-cmd <模板>
                         --host-model <id> --host-timeout <秒=180>
                         --host-out <文件> --host-isolated-home
-                        --host-repeat <1-50> --host-min-pass-rate <0-1>
+                        --host-repeat/--repeat <1-100> --host-min-pass-rate <0-1>
                         --host-enterprise（隔离 HOME/环境清洗/只读；
                         仍不是安全沙箱）
   --check             skill lock：对照已有 skill.lock 校验
@@ -511,6 +512,7 @@ struct Opts {
     host_repeat: Option<u32>,
     host_min_pass_rate: Option<f64>,
     host_enterprise: bool,
+    evidence_out: Option<PathBuf>,
     fail_on_deviation: bool,
     host: Option<String>,
     context: Option<String>,
@@ -608,6 +610,7 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         host_repeat: None,
         host_min_pass_rate: None,
         host_enterprise: false,
+        evidence_out: None,
         fail_on_deviation: false,
         host: None,
         context: None,
@@ -696,7 +699,8 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--host-timeout" => Some("--host-timeout"),
             "--host-out" => Some("--host-out"),
             "--host-isolated-home" => Some("--host-isolated-home"),
-            "--host-repeat" => Some("--host-repeat"),
+            "--host-repeat" | "--repeat" => Some("--host-repeat"),
+            "--evidence-out" => Some("--evidence-out"),
             "--host-min-pass-rate" => Some("--host-min-pass-rate"),
             "--host-enterprise" => Some("--host-enterprise"),
             "--record" => Some("--record"),
@@ -888,17 +892,21 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
                 no_value("--host-isolated-home")?;
                 opts.host_isolated_home = true;
             }
-            "--host-repeat" => {
+            "--host-repeat" | "--repeat" => {
                 let v = take_value(args, &mut i, inline, "--host-repeat", lang)?;
-                match v.parse::<u32>().ok().filter(|n| (1..=50).contains(n)) {
+                match v.parse::<u32>().ok().filter(|n| (1..=100).contains(n)) {
                     Some(n) => opts.host_repeat = Some(n),
                     None => {
                         return Err(match lang {
-                            Lang::Zh => format!("--host-repeat 必须是 1-50，拿到 `{v}`"),
-                            Lang::En => format!("--host-repeat must be 1-50, got `{v}`"),
+                            Lang::Zh => format!("--host-repeat/--repeat 必须是 1-100，拿到 `{v}`"),
+                            Lang::En => format!("--host-repeat/--repeat must be 1-100, got `{v}`"),
                         })
                     }
                 }
+            }
+            "--evidence-out" => {
+                let v = take_value(args, &mut i, inline, "--evidence-out", lang)?;
+                opts.evidence_out = Some(PathBuf::from(v));
             }
             "--host-min-pass-rate" => {
                 let v = take_value(args, &mut i, inline, "--host-min-pass-rate", lang)?;
@@ -2378,6 +2386,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--host-repeat",
             "--host-min-pass-rate",
             "--host-enterprise",
+            "--evidence-out",
         ],
         "lock" => &[
             "--help",
@@ -3521,6 +3530,64 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         && !host_failed
         && !(opts.fail_on_regression && regressed)
         && !(opts.fail_on_deviation && deviated);
+
+    // pipefit-evidence/1: auditable evidence file. Prompt text is
+    // never stored (SHA-256 only); skill trees are pinned by a
+    // deterministic fingerprint; payload_sha256 covers the payload
+    // object so later edits are detectable. Not a safety verdict.
+    if let Some(ev_path) = &opts.evidence_out {
+        let opt_s = |v: &Option<String>| match v {
+            Some(x) => format!("\"{}\"", json_escape(x)),
+            None => "null".to_string(),
+        };
+        let mut skill_objs = Vec::new();
+        for sk in &skills {
+            let (fp, nfiles, nbytes) = match skilltest::skill_fingerprint(&sk.dir) {
+                Ok(v) => v,
+                Err(e) => return internal_error(&e, lang),
+            };
+            skill_objs.push(format!(
+                "{{\"name\": \"{}\", \"version\": {}, \"fingerprint_sha256\": \"{}\", \"files\": {}, \"bytes\": {}}}",
+                json_escape(&sk.name), opt_s(&sk.version), fp, nfiles, nbytes
+            ));
+        }
+        let case_objs: Vec<String> = results.iter().map(|r| format!(
+            "{{\"id\": \"{}\", \"host\": \"{}\", \"prompt_sha256\": \"{}\", \"expect\": {}, \"predicted\": {}, \"pass\": {}}}",
+            json_escape(&r.id), r.host, sha256::sha256_hex(r.prompt.as_bytes()),
+            opt_s(&r.expect), opt_s(&r.predicted), r.pass
+        )).collect();
+        let run_objs: Vec<String> = deviation_rows.iter().map(|r| format!(
+            "{{\"case\": \"{}\", \"host\": \"{}\", \"host_version\": \"{}\", \"model\": \"{}\", \"date\": \"{}\", \"prompt_sha256\": {}, \"actual\": {}, \"attempt\": {}, \"exit_reason\": {}, \"result_sha256\": {}, \"host_pass\": {}, \"deviation\": \"{}\"}}",
+            json_escape(&r.run.case_id), json_escape(&r.run.host),
+            json_escape(&r.run.host_version), json_escape(&r.run.model),
+            json_escape(&r.run.date),
+            opt_s(&r.run.prompt_sha256.clone().or_else(|| r.run.prompt.as_ref().map(|t| sha256::sha256_hex(t.as_bytes())))),
+            opt_s(&r.run.actual),
+            r.run.attempt.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
+            opt_s(&r.run.exit_reason), opt_s(&r.run.result_sha256),
+            r.host_pass, r.deviation.label()
+        )).collect();
+        let payload = format!(
+            "{{\"format\": \"{}\", \"pipefit_version\": \"{}\", \"skills\": [{}], \"cases\": [{}], \"host_runs\": [{}], \"summary\": {{\"passed\": {}, \"total\": {}, \"ok\": {}}}, \"note\": \"prompt text is stored as SHA-256 only; evidence records what ran, it is not a safety certification\"}}",
+            skilltest::EVIDENCE_FORMAT, env!("CARGO_PKG_VERSION"),
+            skill_objs.join(", "), case_objs.join(", "), run_objs.join(", "),
+            passed, total, ok
+        );
+        let doc = format!(
+            "{{\"payload\": {}, \"payload_sha256\": \"{}\"}}\n",
+            payload,
+            sha256::sha256_hex(payload.as_bytes())
+        );
+        if let Err(e) = std::fs::write(ev_path, &doc) {
+            return internal_error(
+                &match lang {
+                    Lang::Zh => format!("无法写入证据 {}：{e}", ev_path.display()),
+                    Lang::En => format!("cannot write evidence {}: {e}", ev_path.display()),
+                },
+                lang,
+            );
+        }
+    }
 
     if opts.json {
         let results_json: Vec<String> = results

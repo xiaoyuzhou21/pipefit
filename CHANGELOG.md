@@ -9,6 +9,19 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.49] - 2026-12-30
+
+### Added / 新增
+
+- `pipefit-evidence/1`: `skill test --evidence-out <file>` writes
+  auditable evidence JSON — deterministic skill-tree fingerprint
+  (sorted paths + per-file SHA-256, symlinks not followed), prompt
+  SHA-256 only (prompt text never stored), case/host-run results,
+  and a `payload_sha256` covering the payload. `--repeat 1-100`
+  alias for `--host-repeat` (range widened from 50). Evidence
+  records what ran; it is not a safety certification.
+  证据文件：技能指纹、只存 prompt 哈希、可复核 payload 哈希。
+
 ## [0.2.48] - 2026-12-30
 
 ### Added / 新增

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 pub const CASES_FORMAT: &str = "pipefit-skill-tests/1";
 pub const LOCK_FORMAT: &str = "pipefit-skill-lock/1";
 pub const HOST_RUN_FORMAT: &str = "pipefit-host-run/1";
+pub const EVIDENCE_FORMAT: &str = "pipefit-evidence/1";
 pub const LOCK_NAME: &str = "skill.lock";
 pub const SIM_VERSION: &str = "lexical/1";
 /// Minimum prompt-token coverage for a simulated trigger. Advisory
@@ -246,6 +247,56 @@ pub struct SkillInfo {
     /// Frontmatter `disable-model-invocation: true`: the host must
     /// never auto-trigger this skill; only explicit user invocation.
     pub disable_model_invocation: bool,
+}
+
+/// Deterministic fingerprint of a skill directory: SHA-256 over
+/// sorted `relpath\0file-sha256\0bytes\n` lines (`.git/` skipped,
+/// symlinks hashed by target text, never followed). Same tree =>
+/// same fingerprint on any machine; any content change flips it.
+pub fn skill_fingerprint(dir: &Path) -> Result<(String, usize, u64), String> {
+    fn walk(base: &Path, cur: &Path, out: &mut Vec<(String, String, u64)>) -> Result<(), String> {
+        let mut entries: Vec<_> = std::fs::read_dir(cur)
+            .map_err(|e| format!("cannot read {}: {e}", cur.display()))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("cannot read {}: {e}", cur.display()))?;
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let path = e.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == ".git" || rel.starts_with(".git/") {
+                continue;
+            }
+            let ft = e
+                .file_type()
+                .map_err(|err| format!("cannot stat {}: {err}", path.display()))?;
+            if ft.is_symlink() {
+                let target = std::fs::read_link(&path)
+                    .map(|t| t.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                out.push((rel, sha256_hex(format!("symlink:{target}").as_bytes()), 0));
+            } else if ft.is_dir() {
+                walk(base, &path, out)?;
+            } else if ft.is_file() {
+                let data = std::fs::read(&path)
+                    .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+                out.push((rel, sha256_hex(&data), data.len() as u64));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files)?;
+    files.sort();
+    let bytes: u64 = files.iter().map(|f| f.2).sum();
+    let mut acc = String::new();
+    for (rel, hash, n) in &files {
+        acc.push_str(&format!("{rel}\0{hash}\0{n}\n"));
+    }
+    Ok((sha256_hex(acc.as_bytes()), files.len(), bytes))
 }
 
 /// Load one skill folder for testing/locking. Read-only; a missing
