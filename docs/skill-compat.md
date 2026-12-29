@@ -96,7 +96,7 @@ pipefit skill lock --check ./my-skill --cases skill-tests.yaml
 ```yaml
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.35
+pipefit: 0.2.36
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
@@ -117,6 +117,11 @@ files:
   有漂移退出码 1，无漂移 0。
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
+- 路径/name 若含 YAML 会误读的形态（` #` 注释尾、引号开头、
+  首尾空格、控制字符），写 lock 时自动加引号转义，保证新写的
+  lock 能通过自己的 `--check`；普通路径保持裸写，旧 lock 不变。
+  `--check` 对重复路径、畸形 sha256、缺 bytes/name 的 lock
+  直接报错，不静默放行。
 - Locks every file hash (sorted, `.git/` and the lock itself
   excluded), rule versions, platforms, the `allowed-tools`
   permission surface, the cases-file hash, and the last simulated
@@ -125,6 +130,12 @@ files:
   plus a dedicated `allowed-tools` line so permission widening
   cannot hide inside a hash change. Locking records test
   failures in `last-test` instead of hiding or blocking on them.
+  Paths/names YAML would misread (` #` comment tails, leading
+  quotes, surrounding spaces, control characters) are quoted on
+  write so a fresh lock passes its own `--check`; plain paths
+  stay plain and old locks are unchanged. A lock with duplicate
+  paths, a malformed sha256, or missing bytes/name is rejected,
+  never silently passed.
 
 ## 兼容性矩阵 / Compatibility matrix
 

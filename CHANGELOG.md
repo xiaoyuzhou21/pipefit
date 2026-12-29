@@ -9,6 +9,28 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.36] - 2026-12-29
+
+### Fixed
+
+- `skill lock` round-trip: paths/names YAML would misread
+  (`notes #1.md` read back as `notes`, leading quotes, trailing
+  spaces, control characters such as a newline in a filename)
+  are now quoted with escapes on write, so a freshly written
+  lock passes its own `--check` instead of reporting
+  added+missing drift. Plain paths stay plain; existing locks
+  are byte-unchanged. `parse_lock` also rejects crafted locks
+  it previously passed silently: duplicate file entries,
+  malformed sha256 (not 64 hex), missing `bytes:`, missing
+  `name:`; `--check` compares byte counts as well as hashes.
+  修 `skill lock` 往返：YAML 会误读的路径/name（`notes #1.md`
+  被读成 `notes`、引号开头、尾随空格、文件名含换行等控制
+  字符）写 lock 时加引号转义，新写的 lock 能过自己的
+  `--check`，不再报 added+missing 假漂移；普通路径保持裸写、
+  旧 lock 逐字节不变。伪造 lock 不再静默放行：重复文件条目、
+  畸形 sha256、缺 bytes/name 直接报错，`--check` 同时比对
+  字节数。
+
 ## [0.2.35] - 2026-12-29
 
 ### Added

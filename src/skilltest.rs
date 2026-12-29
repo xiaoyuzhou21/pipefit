@@ -540,6 +540,38 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<LockFile>) -> Result<(), String> 
     Ok(())
 }
 
+/// Render one lock scalar so `parse_lock` reads back the exact
+/// string. Plain form is kept when it round-trips unchanged (old
+/// locks stay byte-identical); anything YAML would reinterpret —
+/// ` #` comment tails, leading quotes/`#`, surrounding spaces,
+/// control characters such as a newline in a filename — is
+/// double-quoted with escapes `decode_yaml_scalar` reverses.
+/// Without this, a file named `notes #1.md` locked as path
+/// `notes` and the freshly written lock failed its own `--check`.
+fn lock_scalar(s: &str) -> String {
+    let plain_ok = !s.is_empty()
+        && crate::skill::decode_yaml_scalar(s) == s
+        && !s.chars().any(|c| c.is_control());
+    if plain_ok {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// Render a deterministic skill.lock (no timestamps: same folder +
 /// same options = byte-identical lock, so CI diffs mean drift).
 pub fn render_lock(
@@ -555,7 +587,7 @@ pub fn render_lock(
         "# Hashes pin the shipped files; a diff here means the skill changed after locking.\n",
     );
     s.push_str(&format!("format: {LOCK_FORMAT}\n"));
-    s.push_str(&format!("name: {}\n", info.name));
+    s.push_str(&format!("name: {}\n", lock_scalar(&info.name)));
     s.push_str(&format!("pipefit: {pipefit_version}\n"));
     s.push_str(&format!(
         "rules: skill-lint/1 + listing ({}) + sim {SIM_VERSION}\n",
@@ -576,7 +608,9 @@ pub fn render_lock(
     for f in files {
         s.push_str(&format!(
             "  - path: {}\n    sha256: {}\n    bytes: {}\n",
-            f.path, f.sha256, f.bytes
+            lock_scalar(&f.path),
+            f.sha256,
+            f.bytes
         ));
     }
     s
@@ -586,9 +620,35 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
     let mut name = String::new();
     let mut allowed_tools = Vec::new();
     let mut files: Vec<LockFile> = Vec::new();
-    let mut current: Option<(String, String, u64)> = None;
+    // (path, sha256, bytes); sha/bytes start unset so a truncated
+    // entry is an error, not a silent empty hash / zero size.
+    let mut current: Option<(String, Option<String>, Option<u64>)> = None;
     let mut in_files = false;
     let mut format_ok = false;
+
+    fn finish_entry(
+        current: &mut Option<(String, Option<String>, Option<u64>)>,
+        files: &mut Vec<LockFile>,
+    ) -> Result<(), String> {
+        if let Some((p, h, b)) = current.take() {
+            let sha256 = h.ok_or_else(|| format!("file entry `{p}` is missing its sha256"))?;
+            if sha256.len() != 64 || !sha256.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(format!(
+                    "file entry `{p}` has a malformed sha256 (expected 64 hex chars)"
+                ));
+            }
+            let bytes = b.ok_or_else(|| format!("file entry `{p}` is missing its bytes"))?;
+            if files.iter().any(|f| f.path == p) {
+                return Err(format!("duplicate file entry `{p}` in lock"));
+            }
+            files.push(LockFile {
+                path: p,
+                sha256,
+                bytes,
+            });
+        }
+        Ok(())
+    }
     for (idx, raw) in text.lines().enumerate() {
         let lineno = idx + 1;
         let trimmed = raw.trim();
@@ -599,18 +659,15 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             if !in_files {
                 return Err(format!("line {lineno}: file entry before `files:`"));
             }
-            if let Some((p, h, b)) = current.take() {
-                files.push(LockFile {
-                    path: p,
-                    sha256: h,
-                    bytes: b,
-                });
-            }
+            finish_entry(&mut current, &mut files)?;
             let (k, v) = split_kv(rest, lineno)?;
             if k != "path" {
                 return Err(format!("line {lineno}: file entry must start with `path:`"));
             }
-            current = Some((v, String::new(), 0));
+            if v.is_empty() {
+                return Err(format!("line {lineno}: file entry has an empty `path:`"));
+            }
+            current = Some((v, None, None));
             continue;
         }
         let (key, value) = split_kv(trimmed, lineno)?;
@@ -634,14 +691,26 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             }
             "files" => in_files = true,
             "sha256" => match &mut current {
-                Some(c) => c.1 = value,
+                Some(c) if c.1.is_none() => c.1 = Some(value),
+                Some(_) => {
+                    return Err(format!(
+                        "line {lineno}: duplicate `sha256:` in one file entry"
+                    ))
+                }
                 None => return Err(format!("line {lineno}: `sha256:` outside a file entry")),
             },
             "bytes" => match &mut current {
-                Some(c) => {
-                    c.2 = value
-                        .parse()
-                        .map_err(|_| format!("line {lineno}: bad bytes value `{value}`"))?
+                Some(c) if c.2.is_none() => {
+                    c.2 = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("line {lineno}: bad bytes value `{value}`"))?,
+                    )
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "line {lineno}: duplicate `bytes:` in one file entry"
+                    ))
                 }
                 None => return Err(format!("line {lineno}: `bytes:` outside a file entry")),
             },
@@ -651,18 +720,12 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             other => return Err(format!("line {lineno}: unknown lock key `{other}`")),
         }
     }
-    if let Some((p, h, b)) = current.take() {
-        files.push(LockFile {
-            path: p,
-            sha256: h,
-            bytes: b,
-        });
-    }
+    finish_entry(&mut current, &mut files)?;
     if !format_ok {
         return Err(format!("missing `format: {LOCK_FORMAT}`"));
     }
-    if files.iter().any(|f| f.sha256.is_empty()) {
-        return Err("a file entry is missing its sha256".into());
+    if name.is_empty() {
+        return Err("missing `name:` in lock".into());
     }
     Ok(Lock {
         name,
@@ -679,7 +742,11 @@ pub fn check_lock(lock: &Lock, dir: &Path) -> Result<Vec<String>, String> {
     for locked in &lock.files {
         match now.iter().find(|f| f.path == locked.path) {
             None => drift.push(format!("missing: {}", locked.path)),
-            Some(f) if f.sha256 != locked.sha256 => drift.push(format!("changed: {}", locked.path)),
+            Some(f)
+                if !f.sha256.eq_ignore_ascii_case(&locked.sha256) || f.bytes != locked.bytes =>
+            {
+                drift.push(format!("changed: {}", locked.path))
+            }
             _ => {}
         }
     }
@@ -800,5 +867,61 @@ mod tests {
             vec!["added: references/b.md", "changed: references/a.md"]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_round_trips_yaml_hostile_filenames() {
+        // ` #` would read back as a YAML comment, a leading quote
+        // as a quoted scalar, trailing spaces would trim: the lock
+        // must quote those paths so a fresh lock passes its own
+        // check instead of reporting added+missing drift.
+        let dir = std::env::temp_dir().join(format!("pipefit-lock-hostile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("references")).expect("mkdir");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: demo\ndescription: demo skill, use when testing locks.\n---\nbody\n",
+        )
+        .expect("write");
+        for name in ["notes #1.md", "\"quoted\".md", "trailing .md "] {
+            std::fs::write(dir.join("references").join(name), "hi\n").expect("write");
+        }
+        #[cfg(unix)]
+        std::fs::write(dir.join("references").join("two\nlines.md"), "hi\n").expect("write");
+        let info = load_skill(&dir).expect("load");
+        let files = hash_skill_files(&dir).expect("hash");
+        let text = render_lock(&info, &files, "0.0.0", None, None);
+        let lock = parse_lock(&text).expect("parse lock");
+        assert_eq!(lock.files.len(), files.len());
+        assert!(
+            check_lock(&lock, &dir).expect("check").is_empty(),
+            "fresh lock must pass its own check:\n{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_lock_rejects_crafted_entries() {
+        let sha = "a".repeat(64);
+        let good = format!(
+            "format: {LOCK_FORMAT}\nname: demo\nfiles:\n  - path: SKILL.md\n    sha256: {sha}\n    bytes: 3\n"
+        );
+        assert!(parse_lock(&good).is_ok());
+        // Duplicate path, malformed sha, missing bytes, missing
+        // name: each must be an error, never a silent pass.
+        let dup = format!("{good}  - path: SKILL.md\n    sha256: {sha}\n    bytes: 3\n");
+        assert!(parse_lock(&dup).is_err(), "duplicate path");
+        assert!(
+            parse_lock(&good.replace(&sha, "xyz")).is_err(),
+            "malformed sha"
+        );
+        assert!(
+            parse_lock(&good.replace("    bytes: 3\n", "")).is_err(),
+            "missing bytes"
+        );
+        assert!(
+            parse_lock(&good.replace("name: demo\n", "")).is_err(),
+            "missing name"
+        );
     }
 }
