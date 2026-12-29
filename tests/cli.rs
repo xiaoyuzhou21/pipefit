@@ -1503,3 +1503,274 @@ fn skill_validate_sarif_and_github_formats() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+// ---------- team config (pipefit.toml) ----------
+
+fn team_project(tag: &str, config: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("pipefit-team-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let skill = root.join("skills/legacy");
+    std::fs::create_dir_all(skill.join("references")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: legacy\ndescription: Does legacy things. Use when the user asks for legacy things.\n---\n# Legacy\nStep one.\nStep two.\nStep three.\n",
+    )
+    .unwrap();
+    // Orphan reference: PF-SKILL-W033 warning.
+    std::fs::write(skill.join("references/orphan.md"), "orphan\n").unwrap();
+    std::fs::write(root.join("pipefit.toml"), config).unwrap();
+    (root, skill)
+}
+
+const SUPPRESS_W033: &str = "[skill]\nstrict = true\n\n[[skill.rules]]\ncode = \"PF-SKILL-W033\"\naction = \"off\"\nreason = \"orphan kept for the old host\"\nexpires = \"2027-06-30\"\npaths = [\"skills/legacy\"]\n";
+
+#[test]
+fn team_config_suppression_is_consistent_across_formats() {
+    let (root, skill) = team_project("suppress", SUPPRESS_W033);
+    let skill_s = skill.to_str().unwrap();
+
+    // Human (zh): suppressed stays visible with reason; strict
+    // gate from config passes because the warning is suppressed.
+    let out = pipefit()
+        .args(["skill", "validate", skill_s, "--lang", "zh"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "团队配置",
+        "已抑制 PF-SKILL-W033",
+        "orphan kept for the old host",
+        "1 个已抑制",
+        "通过",
+    ] {
+        assert!(text.contains(needle), "human missing {}: {}", needle, text);
+    }
+
+    // JSON: same story, machine-readable.
+    let out = pipefit()
+        .args(["skill", "validate", skill_s, "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "\"ok\": true",
+        "\"strict\": true",
+        "\"warnings\": 0",
+        "\"suppressed\": 1",
+        "\"suppressed\": true",
+        "\"config_reason\": \"orphan kept for the old host\"",
+        "\"config_expires\": \"2027-06-30\"",
+        "\"path\":",
+    ] {
+        assert!(text.contains(needle), "json missing {}: {}", needle, text);
+    }
+
+    // SARIF: result kept with a suppressions entry.
+    let out = pipefit()
+        .args(["skill", "validate", skill_s, "--format", "sarif"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "\"ruleId\": \"PF-SKILL-W033\"",
+        "\"suppressions\": [{\"kind\": \"external\", \"justification\": \"orphan kept for the old host\"}]",
+    ] {
+        assert!(text.contains(needle), "sarif missing {}: {}", needle, text);
+    }
+
+    // GitHub annotations: notice, not warning.
+    let out = pipefit()
+        .args(["skill", "validate", skill_s, "--format", "github"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("::notice"), "github: {}", text);
+    assert!(
+        text.contains("suppressed by team config"),
+        "github: {}",
+        text
+    );
+    assert!(!text.contains("::warning"), "github: {}", text);
+
+    // --no-config: the warning is back and strict fails it.
+    let out = pipefit()
+        .args(["skill", "validate", skill_s, "--no-config", "--strict"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+
+    // Pack honors the same config (strict + suppressed warning).
+    let zip = root.join("legacy.zip");
+    let out = pipefit()
+        .args([
+            "skill",
+            "pack",
+            skill_s,
+            "--out",
+            zip.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"suppressed\": 1"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn team_config_expired_entry_resurfaces_with_notice() {
+    let (root, skill) = team_project("expired", SUPPRESS_W033);
+    let out = pipefit()
+        .env("PIPEFIT_TODAY", "2027-07-01")
+        .args(["skill", "validate", skill.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    // Strict gate from config + resurfaced warning = failure.
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "\"warnings\": 1",
+        "\"suppressed\": 0",
+        "\"kind\": \"expired\"",
+        "PF-SKILL-W033",
+    ] {
+        assert!(
+            text.contains(needle),
+            "expired json missing {}: {}",
+            needle,
+            text
+        );
+    }
+    // SARIF carries the notice as a tool execution notification.
+    let out = pipefit()
+        .env("PIPEFIT_TODAY", "2027-07-01")
+        .args([
+            "skill",
+            "validate",
+            skill.to_str().unwrap(),
+            "--format",
+            "sarif",
+            "--lang",
+            "zh",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("toolExecutionNotifications"),
+        "sarif: {}",
+        text
+    );
+    assert!(
+        text.contains("已于 2027-06-30 过期"),
+        "sarif zh notice: {}",
+        text
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn team_config_severity_upgrade_and_unused_notice() {
+    let config = "[[skill.rules]]\ncode = \"PF-SKILL-W033\"\naction = \"error\"\nreason = \"orphans bite us\"\n[[skill.rules]]\ncode = \"PF-SKILL-W028\"\naction = \"off\"\nreason = \"stale entry\"\n";
+    let (root, skill) = team_project("upgrade", config);
+    let out = pipefit()
+        .args(["skill", "validate", skill.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "\"errors\": 1",
+        "\"severity\": \"error\"",
+        "\"original_severity\": \"warning\"",
+        "\"kind\": \"unused\"",
+        "PF-SKILL-W028",
+    ] {
+        assert!(
+            text.contains(needle),
+            "upgrade json missing {}: {}",
+            needle,
+            text
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn team_config_errors_are_usage_errors() {
+    // Protected code cannot be suppressed.
+    let (root, skill) = team_project(
+        "protected",
+        "[[skill.rules]]\ncode = \"PF-SKILL-E043\"\naction = \"off\"\nreason = \"x\"\n",
+    );
+    let out = pipefit()
+        .args(["skill", "validate", skill.to_str().unwrap(), "--lang", "zh"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("不能被抑制或降级"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Unknown code (typo) is an error, not a dead suppression.
+    std::fs::write(
+        root.join("pipefit.toml"),
+        "[[skill.rules]]\ncode = \"PF-SKILL-W999\"\naction = \"off\"\nreason = \"x\"\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", skill.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    // Missing reason is an error.
+    std::fs::write(
+        root.join("pipefit.toml"),
+        "[[skill.rules]]\ncode = \"PF-SKILL-W033\"\naction = \"off\"\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args(["skill", "validate", skill.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    // Explicit --config that does not exist; conflicting flags.
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            skill.to_str().unwrap(),
+            "--config",
+            root.join("nope.toml").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = pipefit()
+        .args([
+            "skill",
+            "validate",
+            skill.to_str().unwrap(),
+            "--config",
+            root.join("pipefit.toml").to_str().unwrap(),
+            "--no-config",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&root);
+}

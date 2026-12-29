@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.41
+      - uses: xiaoyuzhou21/pipefit@v0.2.42
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -150,6 +150,14 @@ frontmatter 重排为规范字段顺序，删重复键，`name` 与文件夹名�
 缺失）只报提示，绝不替你编。`SKILL.md` 是符号链接时直接拒绝
 （`PF-SKILL-E013`），不跟随、不替换。
 
+团队审过的诊断写进仓库根目录 `pipefit.toml`：抑制一条规则
+或调整它的严重度，必须带理由，可设过期日——过期后诊断自动
+重现并提醒。被抑制的诊断在人类/JSON/SARIF/GitHub 注释四种
+报告里都还在，只是不计入门禁；关乎加载与安全的编号（秘密、
+符号链接、缺 SKILL.md）根本不能被抑制。`validate`/`pack`
+自动向上发现最近的 `pipefit.toml`（`--config`/`--no-config`
+可覆盖）：[docs/team-config.md](docs/team-config.md)。
+
 规则在真实技能包上表现如何？2026-12-28 基准用 pipefit 0.2.22
 对 18 个 GitHub 仓的 201 个公开技能包跑了 `skill validate`：
 通过率 72.1%、`--strict` 通过率 24.9%，并抓到一个校准误报
@@ -172,6 +180,8 @@ frontmatter 重排为规范字段顺序，删重复键，`name` 与文件夹名�
 - 触发测试用例、skill.lock、兼容性矩阵：[docs/skill-compat.md](docs/skill-compat.md) · 示例：[examples/skill-compat/](examples/skill-compat/)
 - 五个故意写坏的技能包与 pipefit 的报告：[examples/broken-skills/](examples/broken-skills/)
 - 合格样本：[examples/sample-skill/](examples/sample-skill/) · CI 模板：[examples/skill-ci.yml](examples/skill-ci.yml) · pre-commit：[docs/pre-commit.md](docs/pre-commit.md)
+- 团队配置 `pipefit.toml`（规则抑制/严重度带理由与过期日、团队严格门禁）：[docs/team-config.md](docs/team-config.md) · 示例：[examples/team-config/](examples/team-config/)
+- pre-commit 钩子：[examples/pre-commit-config.yaml](examples/pre-commit-config.yaml) · 编辑器（VS Code tasks/problemMatcher、Neovim、JetBrains）：[examples/editor/](examples/editor/)
 - 真实基准（201 个公开技能包）：[docs/benchmark/](docs/benchmark/pipefit-benchmark-2026-12-28.zh-CN.md)
 
 ## 次要能力：Agent Automation Readiness（`probe`）

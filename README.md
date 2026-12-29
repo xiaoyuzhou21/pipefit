@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.41
+      - uses: xiaoyuzhou21/pipefit@v0.2.42
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -161,6 +161,17 @@ inventing content (e.g. a missing description) is reported as a
 note, not fabricated. A symlinked `SKILL.md` is refused outright
 (`PF-SKILL-E013`) rather than followed or replaced.
 
+Teams record reviewed findings in `pipefit.toml` at the repo
+root: suppress a rule or move its severity, always with a
+reason and an optional expiry date after which the finding
+resurfaces with a reminder. Suppressed findings stay visible
+in human/JSON/SARIF/GitHub-annotation reports — they only stop
+counting toward the gate — and loading/safety-critical codes
+(secrets, symlinks, missing SKILL.md) cannot be silenced at
+all. `validate`/`pack` discover the nearest `pipefit.toml`
+upward automatically (`--config`/`--no-config` override):
+[docs/team-config.md](docs/team-config.md).
+
 How do the rules behave on real skills? A 2026-12-28 benchmark ran
 `skill validate` (pipefit 0.2.22) over 201 public skill packages
 from 18 GitHub repos: 72.1% passed, 24.9% passed `--strict` — and
@@ -187,6 +198,8 @@ file not listed in the manifest.
 - Trigger test cases, skill.lock, compatibility matrix: [docs/skill-compat.md](docs/skill-compat.md) · example: [examples/skill-compat/](examples/skill-compat/)
 - Five deliberately broken skills and what pipefit reports: [examples/broken-skills/](examples/broken-skills/)
 - A skill that passes: [examples/sample-skill/](examples/sample-skill/) · CI template: [examples/skill-ci.yml](examples/skill-ci.yml) · pre-commit: [docs/pre-commit.md](docs/pre-commit.md)
+- Team config `pipefit.toml` (rule suppression/severity with reason + expiry, team strict gate): [docs/team-config.md](docs/team-config.md) · sample: [examples/team-config/](examples/team-config/)
+- pre-commit hook: [examples/pre-commit-config.yaml](examples/pre-commit-config.yaml) · Editors (VS Code tasks/problemMatcher, Neovim, JetBrains): [examples/editor/](examples/editor/)
 - Real-world benchmark (201 public skills): [docs/benchmark/](docs/benchmark/pipefit-benchmark-2026-12-28.en.md)
 
 ## Secondary: Agent Automation Readiness (`probe`)

@@ -42,7 +42,7 @@ jobs:
         # Do not fail here yet: upload the SARIF first, then
         # gate on the outcome in the last step.
         continue-on-error: true
-        uses: xiaoyuzhou21/pipefit@v0.2.41
+        uses: xiaoyuzhou21/pipefit@v0.2.42
         with:
           skill-dir: my-skill
           lang: zh

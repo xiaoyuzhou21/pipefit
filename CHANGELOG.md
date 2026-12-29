@@ -9,6 +9,70 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.42] - 2026-12-29
+
+### Added
+
+- Team config `pipefit.toml`: record reviewed skill-lint
+  findings at the repo root — suppress a `PF-SKILL-*` rule or
+  move its severity (both directions), always with a required
+  `reason`, optional `expires` date (after which the finding
+  resurfaces with a reminder; 30-day heads-up included),
+  optional `paths`/`files` scope, and a team `strict` gate.
+  `skill validate`/`pack` discover the nearest `pipefit.toml`
+  upward (`--config`/`--no-config` override; GitHub Action
+  `config`/`no-config` inputs). Suppressed findings stay
+  visible in human/JSON/SARIF/GitHub-annotation reports with
+  the reason (SARIF `suppressions`, kind `external`) and only
+  stop counting toward the gate; stale entries that match
+  nothing are reported. Loading/safety-critical codes
+  (E001/E002/E011/E013/E043/E070) cannot be suppressed or
+  downgraded, unknown codes/keys and broken configs are usage
+  errors (exit 2), never silent fall-backs. Guide:
+  docs/team-config.md; sample: examples/team-config/.
+- pre-commit example config (`examples/pre-commit-config.yaml`)
+  alongside the existing hook and docs/pre-commit.md.
+- Editor integration examples (`examples/editor/`): VS Code
+  tasks + problemMatcher (findings in the Problems panel,
+  parsing `--format github`), Neovim `vim.diagnostic` snippet
+  (`:PipefitLint`, suppressed findings as HINT with reason),
+  JetBrains External Tool setup. All call the local CLI; team
+  config applies automatically.
+
+### Fixed
+
+- Stale suite links now point at the renamed guardvet repo
+  (docs/pre-commit.md, docs/probe.md, docs/skill-lint-rules.md).
+
+### 新增（中文）
+
+- 团队配置 `pipefit.toml`：把审过的技能包诊断决定写进仓库
+  根目录——抑制一条 `PF-SKILL-*` 规则或双向调整严重度，
+  必须带 `reason` 理由，可设 `expires` 过期日（过期后诊断
+  重现并提醒，提前 30 天预警），可按 `paths`/`files` 限定
+  范围，可开团队 `strict` 门禁。`skill validate`/`pack`
+  自动向上发现最近的 `pipefit.toml`（`--config`/`--no-config`
+  覆盖；GitHub Action 新增 `config`/`no-config` 输入）。
+  被抑制的诊断在人类/JSON/SARIF/GitHub 注释四种报告里都
+  还在并标明理由（SARIF `suppressions`，kind 为 `external`），
+  只不再计入门禁；匹配不到任何诊断的失效条目会被提醒。
+  关乎加载与安全的编号（E001/E002/E011/E013/E043/E070）
+  不能抑制或降级；未知编号/键与坏配置一律用法错误退出 2，
+  绝不静默降级。说明：docs/team-config.md；示例：
+  examples/team-config/。
+- pre-commit 示例配置（`examples/pre-commit-config.yaml`），
+  与既有钩子和 docs/pre-commit.md 配套。
+- 编辑器集成示例（`examples/editor/`）：VS Code tasks +
+  problemMatcher（诊断进「问题」面板，解析
+  `--format github`）、Neovim `vim.diagnostic` 片段
+  （`:PipefitLint`，抑制项以 HINT 显示带理由）、JetBrains
+  外部工具配置。都调用本机 CLI，团队配置自动生效。
+
+### 修复（中文）
+
+- 套件旧链接更新到改名后的 guardvet 仓库
+  （docs/pre-commit.md、docs/probe.md、docs/skill-lint-rules.md）。
+
 ## [0.2.41] - 2026-12-29
 
 ### Added

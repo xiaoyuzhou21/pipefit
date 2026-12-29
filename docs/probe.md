@@ -17,7 +17,7 @@
 ## Probe quick start
 
 Download the prebuilt binary for your platform from the
-[v0.2.41 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.41),
+[v0.2.42 release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.42),
 verify it against the release's `SHA256SUMS.txt`
 (`sha256sum -c SHA256SUMS.txt`, or `shasum -a 256 -c SHA256SUMS.txt` on
 macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
@@ -25,11 +25,11 @@ macOS), unpack it, and put `pipefit` (`pipefit.exe` on Windows) on your
 
 | Platform | Asset |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.41-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.41-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon (arm64) | `pipefit-v0.2.41-aarch64-apple-darwin.tar.gz` |
-| macOS Intel (x86_64) | `pipefit-v0.2.41-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.41-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.42-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.42-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon (arm64) | `pipefit-v0.2.42-aarch64-apple-darwin.tar.gz` |
+| macOS Intel (x86_64) | `pipefit-v0.2.42-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.42-x86_64-pc-windows-msvc.zip` |
 
 **From source** (any platform with a Rust toolchain):
 
@@ -185,7 +185,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.41
+- uses: xiaoyuzhou21/pipefit@v0.2.42
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -194,7 +194,7 @@ prebuilt binary, probes, writes a job summary, and gates:
 
 Outputs: `score`, `grade`, `json-path`.
 
-Local pre-commit hook for skill packs: [docs/pre-commit.md](pre-commit.md). GitHub Actions / GitLab CI templates for the whole vet family: [vetkit CI template pack](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci). `command` may list several
+Local pre-commit hook for skill packs: [docs/pre-commit.md](pre-commit.md). GitHub Actions / GitLab CI templates for the whole vet family: [guardvet CI template pack](https://github.com/xiaoyuzhou21/guardvet/tree/main/examples/ci). `command` may list several
 CLIs for a leaderboard. Track regressions against a committed
 baseline report:
 
@@ -250,18 +250,18 @@ and link both.
 
 ## 快速开始
 
-从 [v0.2.41 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.41)
+从 [v0.2.42 Release](https://github.com/xiaoyuzhou21/pipefit/releases/tag/v0.2.42)
 下载对应平台的预构建二进制，先用 Release 里的 `SHA256SUMS.txt` 校验
 （`sha256sum -c SHA256SUMS.txt`，macOS 用 `shasum -a 256 -c SHA256SUMS.txt`），
 解压后把 `pipefit`（Windows 为 `pipefit.exe`）放进 `PATH`：
 
 | 平台 | 资产 |
 |---|---|
-| Linux x86_64 | `pipefit-v0.2.41-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `pipefit-v0.2.41-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple Silicon（arm64） | `pipefit-v0.2.41-aarch64-apple-darwin.tar.gz` |
-| macOS Intel（x86_64） | `pipefit-v0.2.41-x86_64-apple-darwin.tar.gz` |
-| Windows x86_64 | `pipefit-v0.2.41-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `pipefit-v0.2.42-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `pipefit-v0.2.42-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon（arm64） | `pipefit-v0.2.42-aarch64-apple-darwin.tar.gz` |
+| macOS Intel（x86_64） | `pipefit-v0.2.42-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `pipefit-v0.2.42-x86_64-pc-windows-msvc.zip` |
 
 **从源码构建**（任何有 Rust 工具链的平台）：
 
@@ -409,7 +409,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 ```yaml
 # .github/workflows/ci.yml
-- uses: xiaoyuzhou21/pipefit@v0.2.41
+- uses: xiaoyuzhou21/pipefit@v0.2.42
   with:
     command: ./target/release/my-tool
     fail-under: "80"
@@ -418,7 +418,7 @@ pipefit probe ./target/release/my-tool --fail-under 80
 
 输出：`score`、`grade`、`json-path`。
 
-本地 pre-commit 技能包钩子见 [docs/pre-commit.md](pre-commit.md)；GitHub Actions / GitLab CI 全家桶模板见 [vetkit CI 模板包](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci)。`command` 可写多个 CLI 出
+本地 pre-commit 技能包钩子见 [docs/pre-commit.md](pre-commit.md)；GitHub Actions / GitLab CI 全家桶模板见 [guardvet 守验 CI 模板包](https://github.com/xiaoyuzhou21/guardvet/tree/main/examples/ci)。`command` 可写多个 CLI 出
 排行榜。与提交进仓库的基线报告对比防退步：
 
 ```sh

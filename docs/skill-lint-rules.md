@@ -14,13 +14,13 @@
 `pipefit skill validate` 对 Claude Code / Codex 共用的 Agent Skills
 格式（`SKILL.md` + 附带文件）做只读 lint：不执行 skill 内的任何
 脚本或指令。硬性规范上限是**错误**（退出码 1，`pack` 拒绝打包）；
-质量与可移植性问题是**警告**（退出码 0，`--strict` 时也失败）；占位文字等质量提示是 **info**（永不失败）。每条诊断都带修复建议与文档链接。
+质量与可移植性问题是**警告**（退出码 0，`--strict` 时也失败）；占位文字等质量提示是 **info**（永不失败）。每条诊断都带修复建议与文档链接。团队可用 `pipefit.toml` 抑制/调整个别编号的严重度（必须带理由，可设过期日；关乎加载与安全的编号不可抑制），见 [team-config.md](team-config.md)。
 
 `pipefit skill validate` is a read-only lint for the Agent Skills
 format shared by Claude Code and Codex (`SKILL.md` plus supporting
 files). It never executes anything inside the skill. Hard spec limits
 are **errors** (exit 1, `pack` refuses); quality/portability issues
-are **warnings** (exit 0, failing only under `--strict`).
+are **warnings** (exit 0, failing only under `--strict`). Teams may suppress or re-level individual codes via `pipefit.toml` (reason required, expiry optional; loading/safety-critical codes cannot be silenced) — see [team-config.md](team-config.md).
 
 ```sh
 pipefit skill validate ./my-skill            # 中文界面；--lang en for English
@@ -293,5 +293,5 @@ still a snapshot you generated. Honest setup: gate in CI with
 | unpackvet archive-check/1 | 解压前体检 finding 编号与退出码 | https://github.com/xiaoyuzhou21/unpackvet/blob/main/docs/archive-check-1.md |
 | ctxscrub/1 | 上下文条目 provenance schema 与写入闸门 | https://github.com/xiaoyuzhou21/ctxscrub/blob/main/docs/ctxscrub-1.md |
 | receipt/1 + taint/1 | 确定性回执账本与来源授权 | https://github.com/xiaoyuzhou21/receiptvet/blob/main/docs/receipt-1.md |
-| vetkit manifest/1 | 统一入口工具清单与路由契约 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/vetkit-manifest-1.md |
-| 套件总览 Suite index | 全部规范的版本与状态 | https://github.com/xiaoyuzhou21/vetkit/blob/main/docs/specs.md |
+| guardvet manifest/1 | 统一入口工具清单与路由契约 | https://github.com/xiaoyuzhou21/guardvet/blob/main/docs/guardvet-manifest-1.md |
+| 套件总览 Suite index | 全部规范的版本与状态 | https://github.com/xiaoyuzhou21/guardvet/blob/main/docs/specs.md |

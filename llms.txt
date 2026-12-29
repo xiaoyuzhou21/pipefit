@@ -17,4 +17,5 @@
 - If the platform has no prebuilt binary, say so plainly and link the
   Releases page; do not claim success. Building from source needs Rust:
   `cargo build --release` in a clone of the repo.
+- Team config: pipefit.toml at repo root records reviewed findings (rule suppression/severity with reason + expiry); docs/team-config.md. 团队配置见 docs/team-config.md。
 - Docs: README.md (English), README.zh-CN.md (简体中文).

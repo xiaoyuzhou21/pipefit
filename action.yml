@@ -38,6 +38,14 @@ inputs:
     description: "Skill mode only: also write a SARIF 2.1.0 report to this path (for upload-sarif / Code Scanning). Empty = runner temp only."
     required: false
     default: ""
+  config:
+    description: "Skill mode only: path to a team config (pipefit.toml) for rule suppression/severity. Empty = nearest pipefit.toml upward from skill-dir."
+    required: false
+    default: ""
+  no-config:
+    description: "Skill mode only: ignore any pipefit.toml (true/false)."
+    required: false
+    default: "false"
   lang:
     description: "Report language: en or zh."
     required: false
@@ -80,7 +88,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.41" ;;
+            *) ver="v0.2.42" ;;
           esac
         fi
         ver="${ver#v}"
@@ -134,6 +142,8 @@ runs:
         PIPEFIT_LANG: ${{ inputs.lang }}
         PIPEFIT_ANNOTATIONS: ${{ inputs.annotations }}
         PIPEFIT_SARIF_PATH: ${{ inputs.sarif-path }}
+        PIPEFIT_CONFIG: ${{ inputs.config }}
+        PIPEFIT_NO_CONFIG: ${{ inputs.no-config }}
       run: |
         set -uo pipefail
         json_path="${RUNNER_TEMP}/pipefit-report.json"
@@ -146,14 +156,21 @@ runs:
           exit 2
         fi
         if [ -n "${PIPEFIT_SKILL_DIR}" ]; then
+          # Team config: explicit path, opt-out, or discovery.
+          config_args=()
+          if [ -n "${PIPEFIT_CONFIG}" ]; then
+            config_args=(--config "${PIPEFIT_CONFIG}")
+          elif [ "${PIPEFIT_NO_CONFIG}" = "true" ]; then
+            config_args=(--no-config)
+          fi
           # Skill lint mode: human report to log + summary, JSON to file.
-          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --lang "${PIPEFIT_LANG}" | tee "${RUNNER_TEMP}/pipefit-report.txt"
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --lang "${PIPEFIT_LANG}" "${config_args[@]}" | tee "${RUNNER_TEMP}/pipefit-report.txt"
           validate_status=${PIPESTATUS[0]}
-          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --json > "${json_path}" || true
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --json "${config_args[@]}" > "${json_path}" || true
           sarif_path="${PIPEFIT_SARIF_PATH:-${RUNNER_TEMP}/pipefit.sarif}"
-          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format sarif --lang "${PIPEFIT_LANG}" > "${sarif_path}" || true
+          "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format sarif --lang "${PIPEFIT_LANG}" "${config_args[@]}" > "${sarif_path}" || true
           if [ "${PIPEFIT_ANNOTATIONS}" = "true" ]; then
-            "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format github --lang "${PIPEFIT_LANG}" || true
+            "${PIPEFIT_BIN}" skill validate "${PIPEFIT_SKILL_DIR}" --format github --lang "${PIPEFIT_LANG}" "${config_args[@]}" || true
           fi
           errors="$(grep -m1 '"errors":' "${json_path}" | sed -E 's/[^0-9]//g')"
           warnings="$(grep -m1 '"warnings":' "${json_path}" | sed -E 's/[^0-9]//g')"

@@ -13,6 +13,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+mod config;
 #[allow(dead_code)] // merged descfit API surface; some helpers only used by tests
 mod describe;
 #[cfg(test)]
@@ -72,12 +73,11 @@ Commands:
   skill pack <dir>      Pack a skill deterministically (SHA-256 manifest)
   skill verify <zip>    Verify a packed skill against its manifest
   skill test <dir>... --cases <file.yaml>
-                        Simulated trigger regression test (offline
-                        lexical sim over the host listing; not a
-                        measured host trigger rate)
+                        Simulated trigger regression (offline lexical
+                        sim; not a measured host trigger rate)
   skill lock <dir>      Write skill.lock (file hashes, rules,
                         allowed tools); --check verifies drift
-  describe [check|scan|simulate|mcp|stress]  Skill/MCP listing visibility bill (merged descfit)
+  describe [check|scan|simulate|mcp|stress]  Skill/MCP listing bill
 
 Options:
   --json              Machine JSON report
@@ -88,18 +88,18 @@ Options:
   --fail-on-regression  With --baseline: exit 1 if the score dropped
   --fix               Print copy-pasteable fix snippets for lost points
   --apply             skill fix only: write the previewed repairs
-                        (without it, skill fix is a dry-run diff, exit 1
-                        when repairs are pending)
+                        (default dry-run diff; exit 1 while pending)
   --strict            Skill validate/pack: warnings also fail (CI gate)
+  --config <file>     Skill validate/pack: team config pipefit.toml
+                        (default: nearest upward; docs/team-config.md)
+  --no-config         Skill validate/pack: ignore any pipefit.toml
   --cases <file.yaml> skill test/lock: trigger test cases file
   --host <h>          skill test: claude-code | codex | both (default both)
   --context <n>       skill test: host context window (200k, 1m, unknown)
-  --host-run <file>     skill test: recorded real host runs
-                        (pipefit-host-run/1, YAML or JSON); deviation
-                        report, measured rows separate from sim
+  --host-run <file>     skill test: recorded host runs (YAML/JSON);
+                        deviation report, measured separate from sim
   --fail-on-deviation With --host-run: exit 1 on any deviation
-  --record <file.yaml>  skill test: host-run skeleton from --cases
-                        (template only, runs no host)
+  --record <file.yaml>  skill test: host-run template from --cases
   --check             skill lock: verify against existing skill.lock
   --lang <en|zh>      Report language (default: follow locale)
   --ruleset <v1|v2>   Scoring rubric version (default v2)
@@ -176,6 +176,9 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --apply             仅 skill fix：把预览的修复写盘（不加则只出 diff
                         预览，有待修复项时退出码 1）
   --strict            skill validate/pack：警告也算失败（CI 门禁）
+  --config <文件>     skill validate/pack：团队配置 pipefit.toml
+                        （默认向上找最近的；见 docs/team-config.md）
+  --no-config         skill validate/pack：忽略任何 pipefit.toml
   --cases <文件.yaml> skill test/lock：触发测试用例文件
   --host <h>          skill test：claude-code | codex | both（默认 both）
   --context <n>       skill test：宿主上下文窗口（200k、1m、unknown）
@@ -485,6 +488,8 @@ struct Opts {
     host: Option<String>,
     context: Option<String>,
     check: bool,
+    config: Option<PathBuf>,
+    no_config: bool,
     lang: Lang,
     ruleset_v1: bool,
     quiet: bool,
@@ -559,6 +564,8 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
         host: None,
         context: None,
         check: false,
+        config: None,
+        no_config: false,
         lang,
         ruleset_v1: false,
         quiet: false,
@@ -628,6 +635,8 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--host" => Some("--host"),
             "--context" => Some("--context"),
             "--check" => Some("--check"),
+            "--config" => Some("--config"),
+            "--no-config" => Some("--no-config"),
             _ => None,
         };
         if let Some(c) = canonical {
@@ -767,6 +776,14 @@ fn parse_opts(args: &[String], initial_lang: Lang) -> Result<Opts, String> {
             "--check" => {
                 no_value("--check")?;
                 opts.check = true;
+            }
+            "--config" => {
+                let v = take_value(args, &mut i, inline, "--config", lang)?;
+                opts.config = Some(PathBuf::from(v));
+            }
+            "--no-config" => {
+                no_value("--no-config")?;
+                opts.no_config = true;
             }
             other if other.starts_with("--") => {
                 return Err(match lang {
@@ -1408,27 +1425,89 @@ fn cmd_probe(args: &[String], badge_only: bool, initial_lang: Lang) -> ExitCode 
     ExitCode::SUCCESS
 }
 
-fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
+/// One skill folder after validation + team-config application.
+/// `strict` is the effective gate (CLI flag or config), and
+/// `config_path` names the pipefit.toml that applied, if any.
+struct SkillRun {
+    dir: PathBuf,
+    validation: skill::Validation,
+    strict: bool,
+    config_path: Option<String>,
+}
+
+impl SkillRun {
+    fn gate_ok(&self) -> bool {
+        self.validation.ok() && (!self.strict || self.validation.warnings() == 0)
+    }
+}
+
+fn notices_json(notices: &[config::ConfigNotice]) -> String {
+    let items: Vec<String> = notices
+        .iter()
+        .map(|n| {
+            format!(
+                "{{\"kind\": \"{}\", \"code\": \"{}\", \"config\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\"}}",
+                n.kind,
+                json_escape(&n.code),
+                json_escape(&n.config_path),
+                json_escape(&n.message),
+                json_escape(&n.message_zh)
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
+fn validation_json(run: &SkillRun, notices: &[config::ConfigNotice]) -> String {
+    let dir = &run.dir;
+    let v = &run.validation;
+    let strict = run.strict;
     let mut s = String::new();
     s.push_str("{\n");
     s.push_str(&format!(
-            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"infos\": {},\n  \"files\": {},\n  \"findings\": [\n",
+            "  \"tool\": \"pipefit\",\n  \"skill_dir\": \"{}\",\n  \"name\": {},\n  \"ok\": {},\n  \"strict\": {},\n  \"errors\": {},\n  \"warnings\": {},\n  \"infos\": {},\n  \"suppressed\": {},\n  \"files\": {},\n  \"config\": {},\n  \"findings\": [\n",
             json_escape(&dir.display().to_string()),
             v.name
                 .as_ref()
                 .map(|n| format!("\"{}\"", json_escape(n)))
                 .unwrap_or_else(|| "null".to_string()),
-            // Under --strict, ok is the gate result: warnings fail.
-            v.ok() && (!strict || v.warnings() == 0),
+            // ok is the gate result: errors fail, and under
+            // --strict (flag or team config) warnings fail too.
+            // Suppressed findings never count.
+            run.gate_ok(),
             strict,
             v.errors(),
             v.warnings(),
             v.infos(),
-            v.files.len()
+            v.suppressed(),
+            v.files.len(),
+            match &run.config_path {
+                Some(path) => format!(
+                    "{{\"path\": \"{}\", \"notices\": {}}}",
+                    json_escape(path),
+                    notices_json(notices)
+                ),
+                None => "null".to_string(),
+            }
         ));
     for (i, f) in v.findings.iter().enumerate() {
+        let (suppressed, reason, expires, original) = match &f.config {
+            Some(mark) => (
+                mark.suppressed,
+                format!("\"{}\"", json_escape(&mark.reason)),
+                mark.expires
+                    .as_ref()
+                    .map(|e| format!("\"{}\"", json_escape(e)))
+                    .unwrap_or_else(|| "null".into()),
+                mark.original_severity
+                    .as_ref()
+                    .map(|sev| format!("\"{}\"", sev.as_str()))
+                    .unwrap_or_else(|| "null".into()),
+            ),
+            None => (false, "null".into(), "null".into(), "null".into()),
+        };
         s.push_str(&format!(
-                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\", \"source\": {{\"kind\": \"{}\", \"url\": {}, \"host\": {}, \"checked\": \"{}\", \"affects_loading\": {}}}}}{}\n",
+                "    {{\"severity\": \"{}\", \"code\": \"{}\", \"file\": \"{}\", \"message\": \"{}\", \"message_zh\": \"{}\", \"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\", \"suppressed\": {}, \"config_reason\": {}, \"config_expires\": {}, \"original_severity\": {}, \"source\": {{\"kind\": \"{}\", \"url\": {}, \"host\": {}, \"checked\": \"{}\", \"affects_loading\": {}}}}}{}\n",
                 f.severity.as_str(),
                 f.code,
                 json_escape(&f.file),
@@ -1437,6 +1516,10 @@ fn validation_json(dir: &Path, v: &skill::Validation, strict: bool) -> String {
                 json_escape(f.fix),
                 json_escape(f.fix_zh),
                 f.docs,
+                suppressed,
+                reason,
+                expires,
+                original,
                 f.source.kind,
                 f.source
                     .url
@@ -1533,11 +1616,16 @@ fn sarif_level(sev: &Severity) -> &'static str {
 /// SARIF 2.1.0 log for `skill validate --format sarif`, ready
 /// for GitHub Code Scanning via upload-sarif. Rules are
 /// deduplicated by diagnostic code; every result carries the
-/// rule source provenance in properties.
-fn sarif_report(results: &[(PathBuf, skill::Validation)], lang: Lang) -> String {
+/// rule source provenance in properties. Team-config-suppressed
+/// findings stay as results with a SARIF `suppressions` entry
+/// (kind "external", justification = the team's reason), and
+/// config-health notices ride in the run invocation's
+/// toolExecutionNotifications, so SARIF tells the same story as
+/// the human and JSON reports.
+fn sarif_report(runs: &[SkillRun], notices: &[config::ConfigNotice], lang: Lang) -> String {
     let mut rules: Vec<&skill::Finding> = Vec::new();
-    for (_, v) in results {
-        for f in &v.findings {
+    for run in runs {
+        for f in &run.validation.findings {
             if !rules.iter().any(|r| r.code == f.code) {
                 rules.push(f);
             }
@@ -1573,32 +1661,96 @@ fn sarif_report(results: &[(PathBuf, skill::Validation)], lang: Lang) -> String 
             if i + 1 == rules.len() { "" } else { "," }
         ));
     }
-    s.push_str("]}},\n    \"results\": [");
+    s.push(']');
+    if !notices.is_empty() {
+        s.push_str(&format!(
+            ", \"notifications\": [{{\"id\": \"PF-CONFIG\", \"name\": \"TeamConfigNotice\", \"shortDescription\": {{\"text\": \"{}\"}}}}]",
+            json_escape(lang.pick(
+                "Team config (pipefit.toml) health notice: expired, expiring or unused rule entry",
+                "团队配置（pipefit.toml）健康提醒：条目已过期、即将过期或未被使用"
+            ))
+        ));
+    }
+    s.push_str("}},\n    \"results\": [");
     let mut first = true;
-    for (dir, v) in results {
-        for f in &v.findings {
+    for run in runs {
+        for f in &run.validation.findings {
             if !first {
                 s.push(',');
             }
             first = false;
-            let path = artifact_path(dir, &f.file);
+            let path = artifact_path(&run.dir, &f.file);
             let fingerprint =
                 sha256::sha256_hex(format!("{}|{}|{}", f.code, path, f.message).as_bytes());
+            let (suppressions, config_props) = match &f.config {
+                Some(mark) if mark.suppressed => (
+                    format!(
+                        ", \"suppressions\": [{{\"kind\": \"external\", \"justification\": \"{}\"}}]",
+                        json_escape(&mark.reason)
+                    ),
+                    format!(
+                        ", \"suppressed\": true, \"config_reason\": \"{}\", \"config_expires\": {}",
+                        json_escape(&mark.reason),
+                        mark.expires
+                            .as_ref()
+                            .map(|e| format!("\"{}\"", json_escape(e)))
+                            .unwrap_or_else(|| "null".into())
+                    ),
+                ),
+                Some(mark) => (
+                    String::new(),
+                    format!(
+                        ", \"suppressed\": false, \"config_reason\": \"{}\", \"config_expires\": {}, \"original_severity\": {}",
+                        json_escape(&mark.reason),
+                        mark.expires
+                            .as_ref()
+                            .map(|e| format!("\"{}\"", json_escape(e)))
+                            .unwrap_or_else(|| "null".into()),
+                        mark.original_severity
+                            .as_ref()
+                            .map(|sev| format!("\"{}\"", sev.as_str()))
+                            .unwrap_or_else(|| "null".into())
+                    ),
+                ),
+                None => (String::new(), ", \"suppressed\": false".to_string()),
+            };
             s.push_str(&format!(
-                "{{\"ruleId\": \"{}\", \"level\": \"{}\", \"message\": {{\"text\": \"{}\"}}, \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": \"{}\"}}, \"region\": {{\"startLine\": {}}}}}}}], \"partialFingerprints\": {{\"pipefit/v1\": \"{}\"}}, \"properties\": {{\"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\"}}}}",
+                "{{\"ruleId\": \"{}\", \"level\": \"{}\", \"message\": {{\"text\": \"{}\"}}, \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": \"{}\"}}, \"region\": {{\"startLine\": {}}}}}}}], \"partialFingerprints\": {{\"pipefit/v1\": \"{}\"}}{}, \"properties\": {{\"fix\": \"{}\", \"fix_zh\": \"{}\", \"docs\": \"{}\"{}}}}}",
                 f.code,
                 sarif_level(&f.severity),
                 json_escape(lang.pick(&f.message, &f.message_zh)),
                 json_escape(&path),
                 finding_line(f),
                 fingerprint,
+                suppressions,
                 json_escape(f.fix),
                 json_escape(f.fix_zh),
-                f.docs
+                f.docs,
+                config_props
             ));
         }
     }
-    s.push_str("]\n  }]\n}");
+    s.push(']');
+    if !notices.is_empty() {
+        let items: Vec<String> = notices
+            .iter()
+            .map(|n| {
+                format!(
+                    "{{\"level\": \"warning\", \"message\": {{\"text\": \"{}\"}}, \"descriptor\": {{\"id\": \"PF-CONFIG\"}}, \"properties\": {{\"kind\": \"{}\", \"code\": \"{}\", \"config\": \"{}\", \"message_zh\": \"{}\"}}}}",
+                    json_escape(lang.pick(&n.message, &n.message_zh)),
+                    n.kind,
+                    json_escape(&n.code),
+                    json_escape(&n.config_path),
+                    json_escape(&n.message_zh)
+                )
+            })
+            .collect();
+        s.push_str(&format!(
+            ",\n    \"invocations\": [{{\"executionSuccessful\": true, \"toolExecutionNotifications\": [{}]}}]",
+            items.join(", ")
+        ));
+    }
+    s.push_str("\n  }]\n}");
     s
 }
 
@@ -1620,32 +1772,72 @@ fn gh_escape_data(s: &str) -> String {
 
 /// `skill validate --format github`: one workflow command per
 /// finding, so GitHub renders PR inline annotations on the
-/// changed files. A clean run prints a single notice.
-fn print_github_annotations(results: &[(PathBuf, skill::Validation)], lang: Lang) {
+/// changed files. Team-config-suppressed findings annotate as
+/// notices carrying the reason; config-health notices annotate
+/// as warnings. A clean run prints a single notice.
+fn print_github_annotations(runs: &[SkillRun], notices: &[config::ConfigNotice], lang: Lang) {
     let mut any = false;
-    for (dir, v) in results {
-        for f in &v.findings {
+    for run in runs {
+        for f in &run.validation.findings {
             any = true;
-            let cmd = match f.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-                Severity::Info => "notice",
+            let suppressed = f.config.as_ref().map(|c| c.suppressed).unwrap_or(false);
+            let cmd = if suppressed {
+                "notice"
+            } else {
+                match f.severity {
+                    Severity::Error => "error",
+                    Severity::Warning => "warning",
+                    Severity::Info => "notice",
+                }
             };
-            outln!(
-                "::{} file={},line={},title={}::{} {}",
-                cmd,
-                gh_escape_prop(&artifact_path(dir, &f.file)),
-                finding_line(f),
-                gh_escape_prop(f.code),
-                gh_escape_data(lang.pick(&f.message, &f.message_zh)),
-                gh_escape_data(&format!(
+            let tail = match &f.config {
+                Some(mark) if mark.suppressed => format!(
+                    "({}: {})",
+                    lang.pick("suppressed by team config", "团队配置已抑制"),
+                    mark.reason
+                ),
+                Some(mark) => {
+                    format!(
+                        "({}: {} {})",
+                        lang.pick("fix", "修复建议"),
+                        lang.pick(f.fix, f.fix_zh),
+                        f.docs
+                    ) + &match &mark.original_severity {
+                        Some(original) => format!(
+                            " ({}: {} -> {}; {})",
+                            lang.pick("team config", "团队配置"),
+                            original.as_str(),
+                            f.severity.as_str(),
+                            mark.reason
+                        ),
+                        None => String::new(),
+                    }
+                }
+                None => format!(
                     "({}: {} {})",
                     lang.pick("fix", "修复建议"),
                     lang.pick(f.fix, f.fix_zh),
                     f.docs
-                ))
+                ),
+            };
+            outln!(
+                "::{} file={},line={},title={}::{} {}",
+                cmd,
+                gh_escape_prop(&artifact_path(&run.dir, &f.file)),
+                finding_line(f),
+                gh_escape_prop(f.code),
+                gh_escape_data(lang.pick(&f.message, &f.message_zh)),
+                gh_escape_data(&tail)
             );
         }
+    }
+    for n in notices {
+        any = true;
+        outln!(
+            "::warning title={}::{}",
+            gh_escape_prop(lang.pick("pipefit team config", "pipefit 团队配置")),
+            gh_escape_data(lang.pick(&n.message, &n.message_zh))
+        );
     }
     if !any {
         outln!(
@@ -1655,11 +1847,25 @@ fn print_github_annotations(results: &[(PathBuf, skill::Validation)], lang: Lang
     }
 }
 
-fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, strict: bool) {
+fn severity_label(lang: Lang, severity: &Severity) -> &'static str {
+    match (lang, severity) {
+        (Lang::Zh, Severity::Error) => "严重",
+        (Lang::Zh, Severity::Warning) => "警告",
+        (Lang::Zh, Severity::Info) => "提示",
+        (_, Severity::Error) => "ERROR",
+        (_, Severity::Warning) => "WARN ",
+        (_, Severity::Info) => "INFO ",
+    }
+}
+
+fn print_validation(run: &SkillRun, json: bool, lang: Lang, notices: &[config::ConfigNotice]) {
     if json {
-        outln!("{}", validation_json(dir, v, strict));
+        outln!("{}", validation_json(run, notices));
         return;
     }
+    let dir = &run.dir;
+    let v = &run.validation;
+    let strict = run.strict;
     match lang {
         Lang::Zh => outln!(
             "pipefit skill 体检: {} (name: {})",
@@ -1672,24 +1878,58 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             v.name.as_deref().unwrap_or("<missing>")
         ),
     }
+    if let Some(path) = &run.config_path {
+        outln!(
+            "  {}: {}{}",
+            lang.pick("team config", "团队配置"),
+            path,
+            if strict {
+                lang.pick(" (strict gate on)", "（严格门禁已开）")
+            } else {
+                ""
+            }
+        );
+    }
     if let Some(d) = &v.description {
         outln!("{}: {}", lang.pick("description", "描述"), sanitize(d));
     }
     for f in &v.findings {
+        let suppressed = f.config.as_ref().map(|c| c.suppressed).unwrap_or(false);
         outln!(
             "[{} {}] {}: {}",
-            match (lang, &f.severity) {
-                (Lang::Zh, Severity::Error) => "严重",
-                (Lang::Zh, Severity::Warning) => "警告",
-                (Lang::Zh, Severity::Info) => "提示",
-                (_, Severity::Error) => "ERROR",
-                (_, Severity::Warning) => "WARN ",
-                (_, Severity::Info) => "INFO ",
+            if suppressed {
+                lang.pick("SUPPRESSED", "已抑制")
+            } else {
+                severity_label(lang, &f.severity)
             },
             f.code,
             f.file,
             lang.pick(&f.message, &f.message_zh)
         );
+        if let Some(mark) = &f.config {
+            if mark.suppressed {
+                outln!(
+                    "  {}: {}{}",
+                    lang.pick("suppressed by team config", "团队配置抑制"),
+                    mark.reason,
+                    match &mark.expires {
+                        Some(expires) =>
+                            format!(" ({} {})", lang.pick("expires", "过期日"), expires),
+                        None => String::new(),
+                    }
+                );
+                continue;
+            }
+            if let Some(original) = &mark.original_severity {
+                outln!(
+                    "  {}: {} -> {} ({})",
+                    lang.pick("team config severity", "团队配置严重度"),
+                    severity_label(lang, original).trim(),
+                    severity_label(lang, &f.severity).trim(),
+                    mark.reason
+                );
+            }
+        }
         outln!(
             "  {}: {}",
             lang.pick("fix", "修复建议"),
@@ -1723,14 +1963,23 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             ),
         }
     }
+    let suppressed_note = if v.suppressed() > 0 {
+        match lang {
+            Lang::Zh => format!("，{} 个已抑制", v.suppressed()),
+            Lang::En => format!(", {} suppressed", v.suppressed()),
+        }
+    } else {
+        String::new()
+    };
     match lang {
         Lang::Zh => outln!(
-            "{} 个文件，{} 个严重，{} 个警告，{} 个提示 -> {}",
+            "{} 个文件，{} 个严重，{} 个警告，{} 个提示{} -> {}",
             v.files.len(),
             v.errors(),
             v.warnings(),
             v.infos(),
-            if v.ok() && (!strict || v.warnings() == 0) {
+            suppressed_note,
+            if run.gate_ok() {
                 "通过"
             } else if strict && v.ok() {
                 "未通过（--strict：警告也算失败）"
@@ -1739,12 +1988,13 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             }
         ),
         Lang::En => outln!(
-            "{} files, {} errors, {} warnings, {} infos -> {}",
+            "{} files, {} errors, {} warnings, {} infos{} -> {}",
             v.files.len(),
             v.errors(),
             v.warnings(),
             v.infos(),
-            if v.ok() && (!strict || v.warnings() == 0) {
+            suppressed_note,
+            if run.gate_ok() {
                 "OK"
             } else if strict && v.ok() {
                 "FAILED (--strict: warnings fail)"
@@ -1753,6 +2003,64 @@ fn print_validation(dir: &Path, v: &skill::Validation, json: bool, lang: Lang, s
             }
         ),
     }
+}
+
+/// Config-health notices as plain lines (human format and pack).
+fn print_config_notices(notices: &[config::ConfigNotice], lang: Lang) {
+    for n in notices {
+        outln!(
+            "[{}] {}",
+            lang.pick("CONFIG", "配置提醒"),
+            lang.pick(&n.message, &n.message_zh)
+        );
+    }
+}
+
+/// Resolve the team config for one skill folder: explicit
+/// `--config` wins, `--no-config` disables, otherwise the
+/// nearest `pipefit.toml` upward from the folder. Loaded configs
+/// are cached by path so matched-entry tracking spans every
+/// folder in the run. A config that cannot be read or parsed is
+/// a usage error (exit 2) — never a silent fall-back to no
+/// config, which would quietly un-suppress or un-gate findings.
+fn load_config_for(
+    opts: &Opts,
+    dir: &Path,
+    cache: &mut Vec<config::TeamConfig>,
+    lang: Lang,
+) -> Result<Option<usize>, String> {
+    if opts.config.is_some() && opts.no_config {
+        return Err(lang
+            .pick(
+                "--config and --no-config conflict (give one)",
+                "--config 与 --no-config 冲突（只能给一个）",
+            )
+            .to_string());
+    }
+    if opts.no_config {
+        return Ok(None);
+    }
+    let path = match &opts.config {
+        Some(path) => Some(path.clone()),
+        None => config::discover(dir),
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if let Some(idx) = cache.iter().position(|c| c.path == path) {
+        return Ok(Some(idx));
+    }
+    match config::load(&path) {
+        Ok(cfg) => {
+            cache.push(cfg);
+            Ok(Some(cache.len() - 1))
+        }
+        Err(e) => Err(lang.pick(&e.en, &e.zh).to_string()),
+    }
+}
+
+fn config_today(lang: Lang) -> Result<String, String> {
+    config::today().map_err(|e| lang.pick(&e.en, &e.zh).to_string())
 }
 
 fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
@@ -1826,6 +2134,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--no-color",
             "--lang",
             "--strict",
+            "--config",
+            "--no-config",
         ],
         "validate" => &[
             "--help",
@@ -1834,6 +2144,8 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             "--no-color",
             "--lang",
             "--strict",
+            "--config",
+            "--no-config",
         ],
         "fix" => &["--help", "--json", "--no-color", "--lang", "--apply"],
         "test" => &[
@@ -1898,18 +2210,43 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             // whole skills repo in one CI step. Single-dir output is
             // unchanged; many dirs wrap the same per-dir objects in
             // a results[] envelope (JSON) or per-dir blocks plus a
-            // summary line (human).
-            let results: Vec<(PathBuf, skill::Validation)> = opts
-                .positional
-                .iter()
-                .map(|t| {
-                    let dir = PathBuf::from(t);
-                    let v = validate_skill(&dir);
-                    (dir, v)
-                })
-                .collect();
-            let gate_ok = |v: &skill::Validation| v.ok() && (!opts.strict || v.warnings() == 0);
-            let all_ok = results.iter().all(|(_, v)| gate_ok(v));
+            // summary line (human). Team config (pipefit.toml) is
+            // resolved per folder and applied before any rendering,
+            // so human/JSON/SARIF/GitHub all report the same
+            // effective severities and suppressions.
+            let today = match config_today(lang) {
+                Ok(t) => t,
+                Err(e) => return usage_error(&e, lang),
+            };
+            let mut cache: Vec<config::TeamConfig> = Vec::new();
+            let mut runs: Vec<SkillRun> = Vec::new();
+            for t in &opts.positional {
+                let dir = PathBuf::from(t);
+                let cfg_idx = match load_config_for(&opts, &dir, &mut cache, lang) {
+                    Ok(idx) => idx,
+                    Err(e) => return usage_error(&e, lang),
+                };
+                let mut validation = validate_skill(&dir);
+                let (strict, config_path) = match cfg_idx {
+                    Some(idx) => {
+                        cache[idx].apply(&dir, &mut validation, &today);
+                        (
+                            opts.strict || cache[idx].strict,
+                            Some(cache[idx].path.display().to_string()),
+                        )
+                    }
+                    None => (opts.strict, None),
+                };
+                runs.push(SkillRun {
+                    dir,
+                    validation,
+                    strict,
+                    config_path,
+                });
+            }
+            let notices: Vec<config::ConfigNotice> =
+                cache.iter().flat_map(|c| c.notices(&today)).collect();
+            let all_ok = runs.iter().all(|r| r.gate_ok());
             // --format picks the report shape; --json is the
             // long-standing spelling of --format json. Giving
             // both with different shapes is a usage error, never
@@ -1929,42 +2266,43 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 (false, None) => "human",
             };
             if format == "sarif" {
-                outln!("{}", sarif_report(&results, lang));
+                outln!("{}", sarif_report(&runs, &notices, lang));
             } else if format == "github" {
-                print_github_annotations(&results, lang);
-            } else if format == "json" && results.len() > 1 {
-                let inner: Vec<String> = results
-                    .iter()
-                    .map(|(dir, v)| validation_json(dir, v, opts.strict))
-                    .collect();
+                print_github_annotations(&runs, &notices, lang);
+            } else if format == "json" && runs.len() > 1 {
+                let inner: Vec<String> = runs.iter().map(|r| validation_json(r, &[])).collect();
                 outln!(
-                    "{{\n  \"tool\": \"pipefit\",\n  \"ok\": {},\n  \"strict\": {},\n  \"results\": [{}\n  ]\n}}",
+                    "{{\n  \"tool\": \"pipefit\",\n  \"ok\": {},\n  \"strict\": {},\n  \"notices\": {},\n  \"results\": [{}\n  ]\n}}",
                     all_ok,
-                    opts.strict,
+                    runs.iter().any(|r| r.strict),
+                    notices_json(&notices),
                     inner.join(",")
                 );
             } else {
-                for (i, (dir, v)) in results.iter().enumerate() {
+                for (i, run) in runs.iter().enumerate() {
                     if i > 0 {
                         outln!("");
                     }
-                    print_validation(dir, v, format == "json", lang, opts.strict);
+                    print_validation(run, format == "json", lang, &notices);
                 }
-                if format == "human" && results.len() > 1 {
-                    let passed = results.iter().filter(|(_, v)| gate_ok(v)).count();
-                    match lang {
-                        Lang::Zh => outln!(
-                            "汇总：{} 个 skill，{} 个通过，{} 个未通过",
-                            results.len(),
-                            passed,
-                            results.len() - passed
-                        ),
-                        Lang::En => outln!(
-                            "summary: {} skills, {} passed, {} failed",
-                            results.len(),
-                            passed,
-                            results.len() - passed
-                        ),
+                if format == "human" {
+                    print_config_notices(&notices, lang);
+                    if runs.len() > 1 {
+                        let passed = runs.iter().filter(|r| r.gate_ok()).count();
+                        match lang {
+                            Lang::Zh => outln!(
+                                "汇总：{} 个 skill，{} 个通过，{} 个未通过",
+                                runs.len(),
+                                passed,
+                                runs.len() - passed
+                            ),
+                            Lang::En => outln!(
+                                "summary: {} skills, {} passed, {} failed",
+                                runs.len(),
+                                passed,
+                                runs.len() - passed
+                            ),
+                        }
                     }
                 }
             }
@@ -2144,9 +2482,44 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
         }
         "pack" => {
             let dir = Path::new(target);
-            let v = validate_skill(dir);
-            if !v.ok() || (opts.strict && v.warnings() > 0) {
-                print_validation(dir, &v, opts.json, lang, opts.strict);
+            // Same team-config resolution as validate: a
+            // suppression the team recorded gates pack the same
+            // way (protected codes can never be suppressed, so a
+            // secret or symlink still refuses the pack).
+            let today = match config_today(lang) {
+                Ok(t) => t,
+                Err(e) => return usage_error(&e, lang),
+            };
+            let mut cache: Vec<config::TeamConfig> = Vec::new();
+            let cfg_idx = match load_config_for(&opts, dir, &mut cache, lang) {
+                Ok(idx) => idx,
+                Err(e) => return usage_error(&e, lang),
+            };
+            let mut validation = validate_skill(dir);
+            let (strict, config_path) = match cfg_idx {
+                Some(idx) => {
+                    cache[idx].apply(dir, &mut validation, &today);
+                    (
+                        opts.strict || cache[idx].strict,
+                        Some(cache[idx].path.display().to_string()),
+                    )
+                }
+                None => (opts.strict, None),
+            };
+            let notices: Vec<config::ConfigNotice> =
+                cache.iter().flat_map(|c| c.notices(&today)).collect();
+            let run = SkillRun {
+                dir: dir.to_path_buf(),
+                validation,
+                strict,
+                config_path,
+            };
+            let v = &run.validation;
+            if !v.ok() || (strict && v.warnings() > 0) {
+                print_validation(&run, opts.json, lang, &notices);
+                if !opts.json {
+                    print_config_notices(&notices, lang);
+                }
                 eprintln!(
                     "{}: {}",
                     lang.pick("error", "错误"),
@@ -2164,7 +2537,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                 );
                 return ExitCode::from(1);
             }
-            let (zip, _manifest) = match pack_skill(dir, &v) {
+            let (zip, _manifest) = match pack_skill(dir, v) {
                 Ok(z) => z,
                 Err(e) => {
                     eprintln!(
@@ -2201,13 +2574,19 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
             let hash = sha256::sha256_hex(&zip);
             if opts.json {
                 outln!(
-                    "{{\"tool\": \"pipefit\", \"packed\": \"{}\", \"bytes\": {}, \"sha256\": \"{}\", \"files\": {}, \"warnings\": {}, \"infos\": {}}}",
+                    "{{\"tool\": \"pipefit\", \"packed\": \"{}\", \"bytes\": {}, \"sha256\": \"{}\", \"files\": {}, \"warnings\": {}, \"infos\": {}, \"suppressed\": {}, \"config\": {}, \"notices\": {}}}",
                     json_escape(&out.display().to_string()),
                     zip.len(),
                     hash,
                     v.files.len(),
                     v.warnings(),
-                    v.infos()
+                    v.infos(),
+                    v.suppressed(),
+                    match &run.config_path {
+                        Some(path) => format!("\"{}\"", json_escape(path)),
+                        None => "null".to_string(),
+                    },
+                    notices_json(&notices)
                 );
             } else {
                 match lang {
@@ -2227,6 +2606,7 @@ fn cmd_skill(args: &[String], initial_lang: Lang) -> ExitCode {
                     ),
                 }
                 outln!("sha256: {}", hash);
+                print_config_notices(&notices, lang);
             }
             ExitCode::SUCCESS
         }

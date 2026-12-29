@@ -18,7 +18,7 @@ pipefit 不在 PATH 时它会明确报错（退出码 2），不会假装通过�
 ```yaml
 repos:
   - repo: https://github.com/xiaoyuzhou21/pipefit
-    rev: v0.2.41
+    rev: v0.2.42
     hooks:
       - id: pipefit-skill-lint
         # args: [--strict, --lang, zh]  # 可选：警告也失败 / 中文报告
@@ -34,7 +34,7 @@ repos:
 
 CI 里同款门禁见 [`examples/skill-ci.yml`](../examples/skill-ci.yml)
 （GitHub Action 的 `skill-dir` 模式）；GitLab 等模板在
-[vetkit 的 CI 模板包](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci)。
+[guardvet 守验的 CI 模板包](https://github.com/xiaoyuzhou21/guardvet/tree/main/examples/ci)。
 
 ## English
 
@@ -54,7 +54,7 @@ Add this to your `.pre-commit-config.yaml` (use the latest tag for `rev`):
 ```yaml
 repos:
   - repo: https://github.com/xiaoyuzhou21/pipefit
-    rev: v0.2.41
+    rev: v0.2.42
     hooks:
       - id: pipefit-skill-lint
         # args: [--strict, --lang, en]  # optional: warnings fail too
@@ -71,4 +71,4 @@ Note: only `SKILL.md` changes trigger the hook; editing only
 
 Same gate in CI: [`examples/skill-ci.yml`](../examples/skill-ci.yml)
 (GitHub Action `skill-dir` mode); GitLab and combined templates live
-in [vetkit's CI template pack](https://github.com/xiaoyuzhou21/vetkit/tree/main/examples/ci).
+in [guardvet's CI template pack](https://github.com/xiaoyuzhou21/guardvet/tree/main/examples/ci).

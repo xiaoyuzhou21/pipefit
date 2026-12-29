@@ -1,0 +1,95 @@
+{
+  // pipefit 技能包 lint：复制到你的仓库 .vscode/tasks.json
+  // （已有 tasks.json 时把 tasks/inputs 两段合并进去）。
+  // 用法：Ctrl/Cmd+Shift+B 或「终端 → 运行任务」选 pipefit 任务；
+  // 诊断会进「问题」面板，点一条跳到对应文件行。
+  // Copy into your repo as .vscode/tasks.json (merge the
+  // tasks/inputs sections if you already have one). Run via
+  // Ctrl/Cmd+Shift+B or Terminal -> Run Task; findings land in
+  // the Problems panel and jump to the file/line on click.
+  // 前提：pipefit 在 PATH 上。Requires pipefit on PATH.
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "pipefitSkillDir",
+      "type": "promptString",
+      "description": "技能目录（可多个，空格分隔）/ skill folder(s), space-separated",
+      "default": "skills/my-skill"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "pipefit: lint skill（技能包体检）",
+      "type": "shell",
+      "command": "pipefit skill validate ${input:pipefitSkillDir} --format github",
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared" },
+      "problemMatcher": [
+        {
+          "owner": "pipefit",
+          "source": "pipefit",
+          "fileLocation": ["relative", "${workspaceFolder}"],
+          "pattern": {
+            "regexp": "^::(error|warning) file=(.+),line=(\\d+),title=([A-Z0-9-]+)::(.*)$",
+            "severity": 1,
+            "file": 2,
+            "line": 3,
+            "code": 4,
+            "message": 5
+          }
+        },
+        {
+          // info 与被团队配置抑制的诊断走 ::notice，映射为 info。
+          // Info and team-config-suppressed findings arrive as
+          // ::notice and map to info severity.
+          "owner": "pipefit",
+          "source": "pipefit",
+          "severity": "info",
+          "fileLocation": ["relative", "${workspaceFolder}"],
+          "pattern": {
+            "regexp": "^::notice file=(.+),line=(\\d+),title=([A-Z0-9-]+)::(.*)$",
+            "file": 1,
+            "line": 2,
+            "code": 3,
+            "message": 4
+          }
+        }
+      ]
+    },
+    {
+      "label": "pipefit: lint skill（中文报告）",
+      "type": "shell",
+      "command": "pipefit skill validate ${input:pipefitSkillDir} --format github --lang zh",
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared" },
+      "problemMatcher": [
+        {
+          "owner": "pipefit",
+          "source": "pipefit",
+          "fileLocation": ["relative", "${workspaceFolder}"],
+          "pattern": {
+            "regexp": "^::(error|warning) file=(.+),line=(\\d+),title=([A-Z0-9-]+)::(.*)$",
+            "severity": 1,
+            "file": 2,
+            "line": 3,
+            "code": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "pipefit",
+          "source": "pipefit",
+          "severity": "info",
+          "fileLocation": ["relative", "${workspaceFolder}"],
+          "pattern": {
+            "regexp": "^::notice file=(.+),line=(\\d+),title=([A-Z0-9-]+)::(.*)$",
+            "file": 1,
+            "line": 2,
+            "code": 3,
+            "message": 4
+          }
+        }
+      ]
+    }
+  ]
+}

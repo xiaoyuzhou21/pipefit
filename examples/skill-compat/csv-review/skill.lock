@@ -2,12 +2,16 @@
 # Hashes pin the shipped files; a diff here means the skill changed after locking.
 format: pipefit-skill-lock/1
 name: csv-review
-pipefit: 0.2.41
+pipefit: 0.2.42
 rules: skill-lint/1 + listing (2026-12 public docs) + sim lexical/1
 platforms: [claude-code, codex]
 allowed-tools: [Read]
 cases-sha256: 1c7613910f43968d086b53c7f3433fe5eb873fac8d350802b77e5776557dd0af
 last-test: "cases=6 passed=6 hosts=claude-code,codex sim=lexical/1"
+source-repository: https://github.com/xiaoyuzhou21/pipefit.git
+source-commit: 67c855af810b2788702e6cb2095d2e1150f9f996
+source-skill-path: examples/skill-compat/csv-review
+source-version: 0.1.0
 files:
   - path: SKILL.md
     sha256: 35c9b1bd8e2ab26e4945f702619589661ea850c71a1660895c5eebca0b476192

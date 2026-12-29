@@ -90,6 +90,92 @@ pub struct Finding {
     /// so author guidance is never mistaken for an official
     /// standard. See `rule_source` and docs/compatibility.md.
     pub source: RuleSource,
+    /// Team-config (`pipefit.toml`) adjustment applied to this
+    /// finding, when one matched: suppression or a severity
+    /// override, always with the team's stated reason. `None`
+    /// means the finding stands exactly as the rule emitted it.
+    /// See src/config.rs and docs/team-config.md.
+    pub config: Option<ConfigMark>,
+}
+
+/// How a team-config rule entry changed one finding. Suppressed
+/// findings stay in the report (marked, with the reason) instead
+/// of vanishing, so every output format tells the same story;
+/// they just stop counting toward the gate. For a severity
+/// override, `severity` on the finding is already the effective
+/// level and `original_severity` keeps what the rule emitted.
+#[derive(Debug, Clone)]
+pub struct ConfigMark {
+    pub suppressed: bool,
+    pub original_severity: Option<Severity>,
+    pub reason: String,
+    pub expires: Option<String>,
+}
+
+/// Every shipped `PF-SKILL-*` code (docs/skill-lint-rules.md
+/// registry). Team config may only name codes from this list; a
+/// typo is a config error, never a silently dead suppression.
+pub const ALL_CODES: &[&str] = &[
+    "PF-SKILL-E001",
+    "PF-SKILL-E002",
+    "PF-SKILL-W010",
+    "PF-SKILL-E011",
+    "PF-SKILL-W011",
+    "PF-SKILL-E012",
+    "PF-SKILL-E013",
+    "PF-SKILL-E014",
+    "PF-SKILL-W014",
+    "PF-SKILL-W015",
+    "PF-SKILL-W016",
+    "PF-SKILL-W017",
+    "PF-SKILL-E018",
+    "PF-SKILL-E070",
+    "PF-SKILL-E020",
+    "PF-SKILL-W020",
+    "PF-SKILL-E021",
+    "PF-SKILL-W022",
+    "PF-SKILL-E023",
+    "PF-SKILL-W023",
+    "PF-SKILL-W024",
+    "PF-SKILL-E025",
+    "PF-SKILL-W025",
+    "PF-SKILL-E026",
+    "PF-SKILL-W027",
+    "PF-SKILL-W028",
+    "PF-SKILL-E029",
+    "PF-SKILL-W029",
+    "PF-SKILL-W034",
+    "PF-SKILL-W035",
+    "PF-SKILL-E030",
+    "PF-SKILL-E031",
+    "PF-SKILL-W032",
+    "PF-SKILL-W033",
+    "PF-SKILL-E040",
+    "PF-SKILL-W041",
+    "PF-SKILL-I042",
+    "PF-SKILL-E043",
+];
+
+pub fn is_known_code(code: &str) -> bool {
+    ALL_CODES.contains(&code)
+}
+
+/// Codes team config may not suppress or downgrade: nothing to
+/// load (E001/E002), secrets and VCS/build entries that must
+/// never ship (E011/E043), symlinks that can escape the folder
+/// (E013), and filenames that break packs on other platforms
+/// (E070). A config entry trying is a config error, so a
+/// suppression can never quietly wave a secret into a pack.
+pub fn is_protected_code(code: &str) -> bool {
+    matches!(
+        code,
+        "PF-SKILL-E001"
+            | "PF-SKILL-E002"
+            | "PF-SKILL-E011"
+            | "PF-SKILL-E013"
+            | "PF-SKILL-E043"
+            | "PF-SKILL-E070"
+    )
 }
 
 /// Provenance of one `PF-SKILL-*` rule. `kind` is `spec` (Agent
@@ -245,6 +331,7 @@ fn finding(
         fix_zh,
         docs,
         source: rule_source(code),
+        config: None,
     }
 }
 
@@ -339,22 +426,29 @@ pub struct Validation {
 }
 
 impl Validation {
-    pub fn errors(&self) -> usize {
+    /// Gate counts: team-config-suppressed findings are reported
+    /// but never counted, in every output format alike.
+    fn count(&self, severity: Severity) -> usize {
         self.findings
             .iter()
-            .filter(|f| f.severity == Severity::Error)
+            .filter(|f| {
+                f.severity == severity && !f.config.as_ref().map(|c| c.suppressed).unwrap_or(false)
+            })
             .count()
+    }
+    pub fn errors(&self) -> usize {
+        self.count(Severity::Error)
     }
     pub fn infos(&self) -> usize {
-        self.findings
-            .iter()
-            .filter(|f| f.severity == Severity::Info)
-            .count()
+        self.count(Severity::Info)
     }
     pub fn warnings(&self) -> usize {
+        self.count(Severity::Warning)
+    }
+    pub fn suppressed(&self) -> usize {
         self.findings
             .iter()
-            .filter(|f| f.severity == Severity::Warning)
+            .filter(|f| f.config.as_ref().map(|c| c.suppressed).unwrap_or(false))
             .count()
     }
     pub fn ok(&self) -> bool {

@@ -14,7 +14,7 @@ fi
 opts=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --lang) opts="$opts --lang $2"; shift 2 ;;
+    --lang|--config) opts="$opts $1 $2"; shift 2 ;;
     -*) opts="$opts $1"; shift ;;
     *) break ;;
   esac

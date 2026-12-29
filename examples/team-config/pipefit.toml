@@ -1,0 +1,24 @@
+# pipefit 团队配置示例 / sample team config
+# 放到仓库根目录改名 pipefit.toml 即可；完整说明见 docs/team-config.md。
+# Copy to your repo root as pipefit.toml; full guide: docs/team-config.md.
+
+[skill]
+# 团队门禁：警告也算失败 / team gate: warnings fail too
+strict = true
+
+# 老技能正文超预算：已排期拆分，抑制到过期日为止，过期自动重现提醒。
+# Legacy skill over the context budget: split is scheduled, so
+# suppress until the expiry date; afterwards it resurfaces.
+[[skill.rules]]
+code = "PF-SKILL-W028"
+action = "off"
+reason = "老技能正文超长，拆分排在下季度 / legacy skill, split next quarter"
+expires = "2027-09-30"
+paths = ["skills/legacy"]
+
+# 孤儿引用文件在我们仓库里出过事故：升为错误，全仓生效。
+# Orphan reference files bit us once: promote to error repo-wide.
+[[skill.rules]]
+code = "PF-SKILL-W033"
+action = "error"
+reason = "孤儿文件曾导致技能静默失效 / orphan files once broke a skill silently"

@@ -82,3 +82,42 @@ Five skills each planting one common mistake (weak trigger, missing
 reference, name mismatch, dangerous instruction, misspelled field),
 one finding each; see its README for expected codes. Do not install
 them.
+
+## 团队配置 Team config
+
+[`team-config/pipefit.toml`](team-config/pipefit.toml) 是可抄的
+团队配置：规则抑制/严重度调整必须带理由、可设过期日，过期
+自动重现提醒；`strict = true` 是团队门禁。复制到仓库根目录
+改名 `pipefit.toml` 即被 `skill validate`/`pack` 自动发现。
+完整说明见 [../docs/team-config.md](../docs/team-config.md)。
+
+[`team-config/pipefit.toml`](team-config/pipefit.toml) is a
+copy-ready team config: rule suppression / severity overrides
+require a reason, may carry an expiry date (after which the
+finding resurfaces with a notice), and `strict = true` is the
+team gate. Copy it to your repo root as `pipefit.toml` and
+`skill validate`/`pack` discover it automatically. Full guide:
+[../docs/team-config.md](../docs/team-config.md).
+
+## pre-commit 钩子 Pre-commit hook
+
+[`pre-commit-config.yaml`](pre-commit-config.yaml) 加进你仓库的
+`.pre-commit-config.yaml` 后 `pre-commit install`，提交时改了
+`SKILL.md` 就自动 lint 对应技能目录。说明见
+[../docs/pre-commit.md](../docs/pre-commit.md)。
+
+Add [`pre-commit-config.yaml`](pre-commit-config.yaml) to your
+repo's `.pre-commit-config.yaml`, run `pre-commit install`, and
+commits touching a `SKILL.md` lint the matching skill folder
+automatically. Guide: [../docs/pre-commit.md](../docs/pre-commit.md).
+
+## 编辑器 Editor
+
+[`editor/`](editor/)：VS Code tasks + problemMatcher（诊断进
+「问题」面板）、Neovim `vim.diagnostic` 片段、JetBrains 外部
+工具配置。都只是调用本机 pipefit，团队配置自动生效。
+
+[`editor/`](editor/): VS Code tasks + problemMatcher (findings
+in the Problems panel), a Neovim `vim.diagnostic` snippet, and
+JetBrains External Tool setup. All call the local pipefit;
+team config applies automatically.

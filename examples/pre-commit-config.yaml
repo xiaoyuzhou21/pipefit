@@ -1,0 +1,17 @@
+# 把这段加进你仓库的 .pre-commit-config.yaml（rev 换成最新 tag），
+# 然后 pre-commit install。说明见 docs/pre-commit.md。
+# Add this to your repo's .pre-commit-config.yaml (use the latest
+# tag for rev), then run pre-commit install. See docs/pre-commit.md.
+repos:
+  - repo: https://github.com/xiaoyuzhou21/pipefit
+    rev: v0.2.42
+    hooks:
+      - id: pipefit-skill-lint
+        # 可选参数原样转发给 pipefit skill validate：
+        # Optional args are forwarded to pipefit skill validate:
+        # args: [--strict, --lang, zh]
+        # 团队配置 pipefit.toml 会自动发现（docs/team-config.md）；
+        # 想指定另一份：args: [--config, ci/pipefit.toml]
+        # Team config pipefit.toml is auto-discovered
+        # (docs/team-config.md); or pin one:
+        # args: [--config, ci/pipefit.toml]
