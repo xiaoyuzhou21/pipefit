@@ -606,6 +606,38 @@ pub fn parse_host_runs(text: &str) -> Result<Vec<HostRun>, String> {
     Ok(runs)
 }
 
+/// Strict `YYYY-MM-DD` shape *and* a date that exists: a record
+/// dated 2026-13-45 or 2026-02-30 was not observed on any day,
+/// so it must not enter the deviation data as measured.
+fn valid_calendar_date(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    {
+        return false;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<u32> { value[range].parse().ok() };
+    let (Some(year), Some(month), Some(day)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || day == 0 {
+        return false;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        _ => 28,
+    };
+    day <= days_in_month
+}
+
 fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<HostRun, String> {
     let mut case_id = None;
     let mut host = None;
@@ -634,16 +666,9 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
             "host_version" => host_version = Some(value),
             "model" => model = Some(value),
             "date" => {
-                let ok = value.len() == 10
-                    && value.as_bytes()[4] == b'-'
-                    && value.as_bytes()[7] == b'-'
-                    && value
-                        .bytes()
-                        .enumerate()
-                        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
-                if !ok {
+                if !valid_calendar_date(&value) {
                     return Err(format!(
-                        "line {lineno}: date must be YYYY-MM-DD, got `{value}`"
+                        "line {lineno}: date must be a real YYYY-MM-DD calendar date, got `{value}`"
                     ));
                 }
                 date = Some(value);
@@ -1269,6 +1294,14 @@ mod tests {
         assert!(parse_host_runs(&base.replace("  model: m\n", "")).is_err());
         assert!(parse_host_runs(&base.replace("  host_version: \"1.0\"\n", "")).is_err());
         assert!(parse_host_runs(&base.replace("2026-01-01", "Jan 1")).is_err());
+        // Shape alone is not enough: impossible calendar dates
+        // (month 13, Feb 30, Feb 29 in a non-leap year) are not
+        // observation days and must not parse as measured data.
+        assert!(parse_host_runs(&base.replace("2026-01-01", "2026-13-01")).is_err());
+        assert!(parse_host_runs(&base.replace("2026-01-01", "2026-02-30")).is_err());
+        assert!(parse_host_runs(&base.replace("2026-01-01", "2026-02-29")).is_err());
+        assert!(parse_host_runs(&base.replace("2026-01-01", "2026-04-31")).is_err());
+        assert!(parse_host_runs(&base.replace("2026-01-01", "2024-02-29")).is_ok());
         assert!(parse_host_runs(&base.replace("claude-code", "both")).is_err());
         assert!(parse_host_runs(&base.replace("actual_skill: none", "bogus: none")).is_err());
         assert!(parse_host_runs("format: pipefit-host-run/1\nruns:\n").is_err());

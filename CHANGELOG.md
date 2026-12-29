@@ -48,6 +48,18 @@ version.
   `examples/skill-compat/host-run.template.yaml`，格式与
   偏差分类见 `docs/compatibility.md`。
 
+### Fixed
+
+- Host-run `date` validation checked the `YYYY-MM-DD` shape
+  only, so impossible calendar dates (`2026-13-01`,
+  `2026-02-30`, Feb 29 in a non-leap year) parsed as measured
+  observations. Dates must now exist on the calendar (leap
+  years honoured).
+  host-run 的 `date` 此前只验 `YYYY-MM-DD` 形状，不存在的
+  日历日期（如 `2026-13-01`、`2026-02-30`、非闰年 2 月
+  29 日）也能当实测记录解析。现要求日期在日历上真实存在
+  （含闰年规则）。
+
 ## [0.2.37] - 2026-12-29
 
 ### Fixed
