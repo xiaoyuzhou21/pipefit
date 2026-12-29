@@ -638,6 +638,9 @@ struct RawRule {
 }
 
 pub fn parse(text: &str, path: &Path) -> Result<TeamConfig, ConfigError> {
+    // Windows editors often save a UTF-8 BOM; it is not content
+    // (same rule as every other user file pipefit reads).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut strict = false;
     let mut strict_seen = false;
     let mut raw_rules: Vec<RawRule> = Vec::new();
@@ -1021,6 +1024,17 @@ mod tests {
         assert_eq!(c.rules[0].reason, "legacy # not a comment");
         assert_eq!(c.rules[0].paths, vec!["skills/legacy", "skills/old"]);
         assert_eq!(c.rules[0].line, 5);
+    }
+
+    #[test]
+    fn utf8_bom_is_not_content() {
+        // Windows Notepad/PowerShell save pipefit.toml with a BOM;
+        // it must parse exactly like the same file without one.
+        let c = cfg("\u{feff}[skill]\nstrict = true\n").unwrap();
+        assert!(c.strict);
+        let c = cfg("\u{feff}[[skill.rules]]\ncode = \"PF-SKILL-W028\"\naction = \"off\"\nreason = \"legacy\"\n")
+            .unwrap();
+        assert_eq!(c.rules.len(), 1);
     }
 
     #[test]

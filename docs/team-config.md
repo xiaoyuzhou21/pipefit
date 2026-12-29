@@ -46,6 +46,8 @@ files = ["references/"]    # 可选：只对这些文件前缀的诊断生效
   前缀匹配。同一诊断多条命中时，第一条决定。
 - **门禁**：`strict = true` 与 `--strict` 任一开启，警告即
   失败；JSON 的 `strict` 字段报告的是实际生效的门禁。
+- **UTF-8 BOM 可接受**：Windows 记事本/PowerShell 存出的带 BOM
+  文件照常解析，BOM 不算内容。
 
 ### 护栏（配置错误，退出码 2，绝不静默降级）
 
@@ -126,6 +128,8 @@ files = ["references/"]    # optional finding-file scope
   the config folder, as spelled on the command line, or
   absolute); `files` matches finding-file prefixes. When
   several entries match one finding, the first decides.
+- **UTF-8 BOM is fine**: a BOM saved by Windows Notepad /
+  PowerShell is stripped before parsing; it is not content.
 - **Gate**: `strict = true` or `--strict` (either) makes
   warnings fail; the JSON `strict` field reports the effective
   gate.

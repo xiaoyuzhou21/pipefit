@@ -9,6 +9,16 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.43] - 2026-12-29
+
+### Fixed
+
+- A `pipefit.toml` saved with a UTF-8 BOM (Windows Notepad /
+  PowerShell default) no longer fails as a broken config
+  (exit 2 with an invisible character in the error); the BOM
+  is stripped before parsing, same as every other user file
+  pipefit reads (cases, host-run records, baselines, locks).
+
 ## [0.2.42] - 2026-12-29
 
 ### Added
