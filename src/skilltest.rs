@@ -883,11 +883,14 @@ mod tests {
             "---\nname: demo\ndescription: demo skill, use when testing locks.\n---\nbody\n",
         )
         .expect("write");
-        for name in ["notes #1.md", "\"quoted\".md", "trailing .md "] {
+        // `notes #1.md` is legal everywhere; quotes, trailing
+        // spaces, and newlines in filenames are Unix-only (Windows
+        // rejects/strips them — E070 territory for validate).
+        std::fs::write(dir.join("references").join("notes #1.md"), "hi\n").expect("write");
+        #[cfg(unix)]
+        for name in ["\"quoted\".md", "trailing .md ", "two\nlines.md"] {
             std::fs::write(dir.join("references").join(name), "hi\n").expect("write");
         }
-        #[cfg(unix)]
-        std::fs::write(dir.join("references").join("two\nlines.md"), "hi\n").expect("write");
         let info = load_skill(&dir).expect("load");
         let files = hash_skill_files(&dir).expect("hash");
         let text = render_lock(&info, &files, "0.0.0", None, None);
