@@ -1926,3 +1926,110 @@ esac
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn skill_test_host_exec_rejects_traversal_incomplete_and_mismatch() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("pipefit-host-exec-guard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    // Fake host: version probe ok; per-case prints only a start
+    // event and exits 0 (no completion marker).
+    let fake = root.join("fake-host.sh");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"fake-host 1.2.3\"; exit 0; fi\necho '{\"type\":\"thread.started\"}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tmpl = format!("{} {{prompt}}", fake.display());
+    let cases = root.join("cases.yaml");
+    std::fs::write(
+        &cases,
+        "cases:\n  - id: x\n    prompt: \"hello\"\n    expect_skill: none\n    host: codex\n",
+    )
+    .unwrap();
+    let good = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/skill-compat/csv-review");
+
+    // Exit 0 without a completion marker is an environment
+    // failure (3), never a fabricated actual=none record.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            good.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no completion marker"));
+
+    // --host / --host-exec mismatch is a usage error, not an
+    // ungated pass.
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            good.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host",
+            "codex",
+            "--host-exec",
+            "claude-code",
+            "--host-cmd",
+            &tmpl,
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--host both")
+            || String::from_utf8_lossy(&out.stdout).contains("--host both")
+    );
+
+    // A frontmatter name that traverses out of the isolated
+    // workspace is refused before anything is copied or run.
+    let evil = root.join("evil-skill");
+    std::fs::create_dir_all(&evil).unwrap();
+    std::fs::write(
+        evil.join("SKILL.md"),
+        "---\nname: ../../pipefit-escape-test\ndescription: traversal probe skill for tests\n---\n\n# Evil\n",
+    )
+    .unwrap();
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            evil.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("path traversal guard"));
+    assert!(!std::env::temp_dir().join("pipefit-escape-test").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

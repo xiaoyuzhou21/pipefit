@@ -2946,6 +2946,20 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
             lang,
         );
     }
+    // An explicit single --host that differs from --host-exec would
+    // leave every measured record unmatched and silently ungated.
+    if let (Some(h), Some(e)) = (opts.host.as_deref(), host_exec_host.as_deref()) {
+        let h_norm = if h == "claude" { "claude-code" } else { h };
+        if h_norm != "both" && h_norm != e {
+            return usage_error(
+                lang.pick(
+                    "--host and --host-exec name different hosts; the measured records would never be gated. Align them (or use --host both).",
+                    "--host 与 --host-exec 指定的宿主不一致，实测记录将无法门禁。请对齐两者（或用 --host both）。",
+                ),
+                lang,
+            );
+        }
+    }
     let hosts: Vec<describe::Agent> = match opts.host.as_deref() {
         None if host_exec_host.as_deref() == Some("codex") => vec![describe::Agent::Codex],
         None if host_exec_host.is_some() => vec![describe::Agent::ClaudeCode],

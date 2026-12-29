@@ -683,6 +683,36 @@ pub fn run_host_cases(
     } else {
         workspace.join(".claude/skills")
     };
+    // Skill names come from SKILL.md frontmatter (untrusted when
+    // testing a third-party skill): a name like `../../x` or an
+    // absolute path would make `skills_root.join(name)` escape the
+    // isolated workspace and overwrite files outside it. Only a
+    // single plain path component may be installed, and duplicate
+    // names must not silently merge into one directory.
+    {
+        let mut seen: Vec<&str> = Vec::new();
+        for skill in skills {
+            let n = skill.name.as_str();
+            let safe = !n.is_empty()
+                && n != "."
+                && n != ".."
+                && !n.contains(['/', '\\', '\0'])
+                && Path::new(n).components().count() == 1;
+            if !safe {
+                return Err(err3(
+                    format!("skill name `{n}` is not a single plain directory name; refusing to install it into the isolated workspace (path traversal guard). No host was run and no record was fabricated."),
+                    format!("skill 名 `{n}` 不是单个普通目录名；拒绝装入隔离工作区（路径穿越防护）。未运行宿主，未生成任何记录。"),
+                ));
+            }
+            if seen.contains(&n) {
+                return Err(err3(
+                    format!("two skills under test share the name `{n}`; they would merge into one installed directory. Rename one and re-run. No host was run."),
+                    format!("两个被测 skill 同名 `{n}`，会合并进同一个安装目录。请改名后重跑。未运行宿主。"),
+                ));
+            }
+            seen.push(n);
+        }
+    }
     let setup = (|| -> Result<(), String> {
         std::fs::create_dir_all(&skills_root)
             .map_err(|e| format!("cannot create {}: {e}", skills_root.display()))?;
@@ -894,6 +924,30 @@ pub fn run_host_cases(
                         ""
                     }
                 ),
+            ));
+        }
+        // Exit 0 alone is not evidence: without a completion
+        // marker (Claude `result` / Codex `turn.completed` /
+        // template `actual_skill:` line) the stream may be empty,
+        // garbled or cut off, and truncated output may hide the
+        // skill event. Either way `actual=none` would be a
+        // fabricated observation, so this is an environment
+        // failure (exit 3), never a record.
+        if !obs.completed || out.stdout_truncated {
+            let why_en = if out.stdout_truncated {
+                "host output was truncated/incomplete, so skill evidence may be missing"
+            } else {
+                "host exited 0 but produced no completion marker (result / turn.completed / actual_skill: line)"
+            };
+            let why_zh = if out.stdout_truncated {
+                "宿主输出被截断/不完整，skill 证据可能缺失"
+            } else {
+                "宿主退出码为 0 但没有完成标记（result / turn.completed / actual_skill: 行）"
+            };
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(err3(
+                format!("host `{}` on case `{}`: {why_en}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.", cfg.host, case.id),
+                format!("宿主 `{}` 在用例 `{}`：{why_zh}。回归已中止；这是环境失败、不是触发结果，未生成任何记录。", cfg.host, case.id),
             ));
         }
         let model = obs

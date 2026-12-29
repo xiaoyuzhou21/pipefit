@@ -9,6 +9,31 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.45] - 2026-12-29
+
+### Fixed / 修复
+
+- 宿主回归隔离加固（审计 v0.2.44 新代码发现）：skill 名来自
+  frontmatter，`../../x` 或绝对路径可让安装拷贝逃出隔离工作区
+  并覆盖外部文件——现只接受单个普通目录名、同名 skill 直接
+  报错，均在拷贝/运行宿主前拒绝（退出 3 中英报错）。宿主
+  退出 0 但无完成标记（result / turn.completed /
+  actual_skill: 行）或输出被截断时，不再伪造 actual=none
+  记录，改判环境失败退出 3。`--host` 与 `--host-exec` 指定
+  不同宿主改为用法错误，不再让实测记录静默失去门禁。
+- Host-regression isolation hardening (from auditing the new
+  v0.2.44 code): a frontmatter skill name like `../../x` or an
+  absolute path could make the install copy escape the isolated
+  workspace and overwrite files outside it — only a single plain
+  directory name is accepted now, duplicate skill names error
+  out, both refused before copying or running the host (exit 3,
+  bilingual). A host exiting 0 without a completion marker
+  (result / turn.completed / actual_skill: line), or with
+  truncated output, no longer fabricates an actual=none record;
+  it is an environment failure (exit 3). Naming different hosts
+  in `--host` and `--host-exec` is now a usage error instead of
+  silently leaving measured records ungated.
+
 ## [0.2.44] - 2026-12-29
 
 ### Added / 新增
