@@ -455,33 +455,52 @@ jobs:
           if gh release view "${tag}" > /dev/null 2>&1; then
             gh release upload "${tag}" dist/* --clobber
           else
-            # Bilingual notes, Chinese first, with a download table.
+            # Release notes format (fixed): Chinese first, concrete.
+            # 这版改了什么 (from CHANGELOG section for this version:
+            # added commands / what it blocks / fixes) -> 怎么用
+            # (one-line example) -> 下载哪个 table -> English summary.
+            # No generic product boilerplate.
+            version="${tag#v}"
+            changes="$(awk -v ver="${version}" '
+              $0 ~ "^## \\[" ver "\\]" {flag=1; next}
+              flag && /^## \[/ {exit}
+              flag {print}
+            ' CHANGELOG.md)"
+            if [ -z "${changes}" ]; then
+              echo "::error::CHANGELOG.md has no section for ${version}; write concrete Added/Fixed entries before releasing"
+              exit 1
+            fi
             {
-              echo "## pipefit ${tag}"
+              echo "## pipefit ${tag} — 本版具体变化见下"
               echo ""
-              echo "Claude Code / Codex Skill 的 CI 检查工具：SKILL.md lint（触发描述/引用/危险指令/上下文预算）+ 确定性打包/验包；次要能力 probe 检查 CLI 自动化就绪度。界面默认跟随语言环境（含 zh 即中文），也可用 --lang zh|en 切换。"
+              echo "### 这版改了什么"
               echo ""
-              echo "### 下载（普通用户下安装包，开发者下命令行包）"
+              echo "${changes}"
+              echo "### 怎么用"
               echo ""
-              echo "| 你是 | 文件 | 说明 |"
-              echo "|---|---|---|"
-              echo "| macOS 用户 | \`pipefit_*_aarch64.dmg\` | 双击挂载，拖进「应用程序」（未签名，首次右键→打开） |"
-              echo "| Windows 用户 | \`pipefit_*_x64-setup.exe\` | 双击安装（未签名，SmartScreen→更多信息→仍要运行） |"
-              echo "| Linux 用户 | \`pipefit_*_amd64.deb\` 或 \`.AppImage\` | deb 双击/apt 安装；AppImage 免安装 |"
-              echo "| 开发者 | \`pipefit-${tag}-*.tar.gz\` / \`.zip\` | 命令行版，放进 PATH 用 |"
-              echo "| 所有人 | \`SHA256SUMS.txt\` / \`sbom.spdx.json\` | 校验和覆盖本页全部文件；SBOM 为 CLI 范围（零依赖）；资产另有 GitHub 构建证明，验法见 docs/security.md |"
+              echo '```bash'
+              echo "pipefit skill audit ./my-skill        # 装之前查投毒/换芯，有问题退出码非 0"
+              echo "pipefit skill validate ./my-skill     # 静态体检 SKILL.md"
+              echo "pipefit init --mode sim               # 在技能仓库一键生成 CI 接入"
+              echo '```'
               echo ""
-              echo "下载对应平台的包，校验 SHA256SUMS.txt 后把 pipefit 放进 PATH，运行 pipefit --version 验证，pipefit probe <命令> 开始体检。"
+              echo "### 下载哪个"
+              echo ""
+              echo "| 你是 | 下这个 |"
+              echo "|---|---|"
+              echo "| macOS（Apple 芯片） | \`pipefit_${version}_aarch64.dmg\`，未签名，首次右键→打开 |"
+              echo "| Windows | \`pipefit_${version}_x64-setup.exe\`，未签名，SmartScreen→更多信息→仍要运行 |"
+              echo "| Linux | \`pipefit_${version}_amd64.deb\` 或 \`.AppImage\` |"
+              echo "| 开发者/CI | \`pipefit-${tag}-<平台>.tar.gz\`（Windows 为 \`.zip\`），解压放进 PATH |"
+              echo "| 校验 | \`SHA256SUMS.txt\` 覆盖本页全部文件；\`sbom.spdx.json\` 为零依赖 CLI 的 SBOM |"
+              echo ""
+              echo "装完验一下：\`pipefit --version\` 应输出 \`pipefit ${version}\`。"
               echo ""
               echo "---"
               echo ""
               echo "## pipefit ${tag} (English)"
               echo ""
-              echo "CI checker for Claude Code / Codex skills: SKILL.md lint plus deterministic pack/verify; secondary probe checks CLI Agent Automation Readiness. The interface follows your locale by default; --lang zh|en overrides it."
-              echo ""
-              echo "Download the package for your platform, verify it against SHA256SUMS.txt, put pipefit on your PATH, check pipefit --version, then run pipefit probe <command>."
-              echo ""
-              echo "**Full Changelog**: https://github.com/${GH_REPO}/releases"
+              echo "Concrete changes are listed above (Chinese first, from CHANGELOG). Quick start: \`pipefit skill audit ./my-skill\` before installing a skill, \`pipefit skill validate ./my-skill\` for static checks, \`pipefit init --mode sim\` for CI onboarding. Download table above; verify with \`pipefit --version\`."
             } > release-notes.md
             gh release create "${tag}" dist/* \
               --title "${tag} · pipefit Skill CI 检查 / skill CI checker" \
