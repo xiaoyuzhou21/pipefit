@@ -270,10 +270,13 @@ fn run_capped(
     })
 }
 
-/// Split a command template honoring single/double quotes and
-/// backslash escapes inside double quotes. No shell is involved:
-/// the result is an argv array, so prompts cannot inject flags
-/// through quoting tricks.
+/// Split a command template honoring single/double quotes. A
+/// backslash escapes only whitespace, a quote, or another
+/// backslash; before any other character it stays literal, so a
+/// Windows path like `C:\Users\me\claude.cmd` (quoted or not)
+/// keeps its separators instead of collapsing to `C:Usersme…`.
+/// No shell is involved: the result is an argv array, so prompts
+/// cannot inject flags through quoting tricks.
 pub fn split_template(template: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -287,7 +290,14 @@ pub fn split_template(template: &str) -> Result<Vec<String>, String> {
                     quote = None;
                 } else if c == '\\' && q == '"' {
                     match chars.next() {
-                        Some(n) => cur.push(n),
+                        // Only \" and \\ are escapes in double
+                        // quotes; \U in "C:\Users" is a literal
+                        // path separator, not an escape.
+                        Some(n @ ('"' | '\\')) => cur.push(n),
+                        Some(n) => {
+                            cur.push('\\');
+                            cur.push(n);
+                        }
                         None => return Err("trailing backslash in --host-cmd".into()),
                     }
                 } else {
@@ -306,7 +316,16 @@ pub fn split_template(template: &str) -> Result<Vec<String>, String> {
                     }
                 }
                 '\\' => match chars.next() {
+                    // Escape only what needs escaping (space,
+                    // quotes, backslash); a backslash before
+                    // anything else is literal, so unquoted
+                    // Windows paths keep their separators.
+                    Some(n) if n.is_whitespace() || matches!(n, '\'' | '"' | '\\') => {
+                        cur.push(n);
+                        started = true;
+                    }
                     Some(n) => {
+                        cur.push('\\');
                         cur.push(n);
                         started = true;
                     }
@@ -1518,6 +1537,39 @@ mod tests {
         );
         assert!(split_template("\"unterminated").is_err());
         assert!(split_template("   ").is_err());
+    }
+
+    #[test]
+    fn split_template_keeps_windows_path_separators() {
+        // A backslash before an ordinary character is a literal
+        // path separator, not an escape: unquoted and
+        // double-quoted Windows paths must survive intact
+        // (previously C:\Users\me\claude.cmd collapsed to
+        // C:Usersmeclaude.cmd and the host was never found).
+        assert_eq!(
+            split_template(r"C:\Users\me\claude.cmd run {prompt}").unwrap(),
+            vec![r"C:\Users\me\claude.cmd", "run", "{prompt}"]
+        );
+        assert_eq!(
+            split_template(r#""C:\Program Files\host\run.exe" {prompt}"#).unwrap(),
+            vec![r"C:\Program Files\host\run.exe", "{prompt}"]
+        );
+        // Escapes that mean something still work: escaped space
+        // joins one argument, \" inside double quotes is a quote,
+        // \\ collapses to one backslash.
+        assert_eq!(
+            split_template(r"/opt/my\ host/run {prompt}").unwrap(),
+            vec!["/opt/my host/run", "{prompt}"]
+        );
+        assert_eq!(
+            split_template(r#"run "say \"hi\" \\ done""#).unwrap(),
+            vec!["run", "say \"hi\" \\ done"]
+        );
+        // Single quotes were already literal; pin that too.
+        assert_eq!(
+            split_template(r"'C:\Users\me\claude.cmd' {prompt}").unwrap(),
+            vec![r"C:\Users\me\claude.cmd", "{prompt}"]
+        );
     }
 
     #[test]

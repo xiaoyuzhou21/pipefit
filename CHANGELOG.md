@@ -9,6 +9,29 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.56] - 2026-12-30
+
+### Fixed / 修复
+
+- `--host-cmd` templates no longer eat Windows path separators
+  (issue #14): a backslash escaped whatever followed it, so
+  `C:\Users\me\claude.cmd` collapsed to `C:Usersmeclaude.cmd`
+  (same inside double quotes) and the host was never found. A
+  backslash now escapes only whitespace, a quote, or another
+  backslash; before any other character it stays literal, so
+  quoted and unquoted Windows paths survive intact while
+  `my\ host` and `\"` keep working. How to use: write the path
+  as-is, e.g. `--host-cmd 'C:\Users\me\claude.cmd run {prompt}'`
+  or double-quote it when it contains spaces.
+  `--host-cmd` 模板不再吃掉 Windows 路径分隔符：以前反斜杠
+  转义其后任意字符，`C:\Users\me\claude.cmd` 会塌成
+  `C:Usersmeclaude.cmd`（双引号内同样），宿主根本找不到。
+  现在反斜杠只转义空白、引号与反斜杠本身，其余情况原样
+  保留，带引号或不带引号的 Windows 路径都完整保留，
+  `my\ host`、`\"` 等真转义照旧可用。用法：路径照写即可，
+  如 `--host-cmd 'C:\Users\me\claude.cmd run {prompt}'`，
+  路径含空格时用双引号包住。
+
 ## [0.2.55] - 2026-12-30
 
 ### Fixed / 修复

@@ -316,7 +316,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   模板不能同用，模板已定义整条命令，同用直接退出 2 而非静默
   忽略；`--host-model` 与模板同用时模板须含 `{model}`，否则
   模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
-  prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写）。
+  prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写；
+  模板里反斜杠只转义空白/引号/反斜杠本身，`C:\Users\me\claude.cmd`
+  这类 Windows 路径的分隔符原样保留，不会被吃掉）。
 - 判定：`actual_skill` 只认宿主事件流证据——Skill 工具调用、
   显式 skill 字段、或宿主真正打开/读出 `skills/<名>/SKILL.md` 内容（命令里只是 `ls`/`grep`/`echo` 提到该路径不算触发，只有 `cat`/`head` 等读文件命令才算）；无证据
   记 `none`，判定依据写进记录 note。工具调用、宿主版本、模型
@@ -359,7 +361,10 @@ no evidence records `none` with the basis in the note. A custom
 `--host-cmd` template (placeholders `{prompt}` `{cwd}`
 `{case_id}` `{model}`, no shell; expansion is single-pass, so
 placeholder-looking text inside the prompt reaches the host
-verbatim. `--host-bin` cannot combine with `--host-cmd`, and
+verbatim; a backslash in the template escapes only whitespace,
+quotes, or itself, so Windows paths like
+`C:\Users\me\claude.cmd` keep their separators.
+`--host-bin` cannot combine with `--host-cmd`, and
 `--host-model` with a template requires a `{model}` placeholder
 -- both are usage errors (exit 2), never silently ignored) must
 print Claude stream-json,
