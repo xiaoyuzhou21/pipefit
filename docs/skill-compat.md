@@ -318,7 +318,7 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
   prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写）。
 - 判定：`actual_skill` 只认宿主事件流证据——Skill 工具调用、
-  显式 skill 字段、或宿主打开 `skills/<名>/SKILL.md`；无证据
+  显式 skill 字段、或宿主真正打开/读出 `skills/<名>/SKILL.md` 内容（命令里只是 `ls`/`grep`/`echo` 提到该路径不算触发，只有 `cat`/`head` 等读文件命令才算）；无证据
   记 `none`，判定依据写进记录 note。工具调用、宿主版本、模型
   （宿主未报告且未给 `--host-model` 时如实记 unknown）一并入账。
   自定义模板宿主须输出 Claude stream-json、Codex `--json`
@@ -351,7 +351,7 @@ in a temp HOME (auth via environment API keys). This is the
 only path that runs a real host, it is explicit opt-in, and it
 may spend host model quota. `actual_skill` is claimed only
 from host event evidence (Skill tool invocation, explicit
-skill field, or the host opening `skills/<name>/SKILL.md`);
+skill field, or the host actually reading `skills/<name>/SKILL.md` — a command that merely lists, searches, or echoes that path (`ls`/`grep`/`echo`) is not a trigger, only a file-reading command such as `cat`/`head` counts);
 no evidence records `none` with the basis in the note. A custom
 `--host-cmd` template (placeholders `{prompt}` `{cwd}`
 `{case_id}` `{model}`, no shell; expansion is single-pass, so

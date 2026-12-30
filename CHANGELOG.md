@@ -9,6 +9,27 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.54] - 2026-12-30
+
+### Fixed / 修复
+
+- Host-exec evidence no longer claims a trigger when a command
+  merely names a skill's path (issue #14): `ls`, `grep`, `echo`,
+  `test -f`, or `stat` on `skills/<name>/SKILL.md` used to record
+  that skill as `actual_skill` even though the host never loaded
+  it, which could turn a never-trigger into a false pass. A
+  command now counts only when it actually reads the file
+  (`cat`, `head`, `tail`, `sed -n …p`, `Get-Content`, …,
+  including inside a `bash -lc '…'` wrapper; `sed -i` edits do
+  not count), and when one command reads two skills the first
+  one read is claimed, in command order. How to use: nothing
+  changes in invocation — records simply stop crediting skills
+  the host only looked at. 宿主回归证据不再把「命令里提到
+  SKILL.md 路径」当触发：`ls`/`grep`/`echo` 等只是看一眼路径
+  不再记为已触发，只有真正读出文件内容（`cat`/`head` 等，
+  含 `bash -lc` 包裹）才算；一条命令读两个 skill 时按命令
+  顺序记第一个读到的。用法不变。
+
 ## [0.2.53] - 2026-12-30
 
 ### Fixed / 修复

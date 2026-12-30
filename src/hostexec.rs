@@ -644,6 +644,119 @@ fn claim_skill(obs: &mut Observed, name: &str, basis: &'static str, known: &[Str
     }
 }
 
+/// Earliest `skills/<name>/SKILL.md` (either separator) in `s`,
+/// by position in the text — not by the order of `known`, so a
+/// command reading two skills claims the one it read first.
+fn skill_md_at(s: &str, known: &[String]) -> Option<(usize, String)> {
+    let mut best: Option<(usize, String)> = None;
+    for name in known {
+        for pat in [
+            format!("skills/{name}/SKILL.md"),
+            format!("skills\\{name}\\SKILL.md"),
+        ] {
+            if let Some(pos) = s.find(&pat) {
+                if best.as_ref().is_none_or(|(p, _)| pos < *p) {
+                    best = Some((pos, name.clone()));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The skill whose SKILL.md a shell command actually *reads*, if
+/// any. Merely naming the path is not loading the skill: `ls`,
+/// `grep`, `echo`, `test -f`, `stat` on `skills/<name>/SKILL.md`
+/// used to claim a trigger for a skill the host only looked at
+/// (issue #14). Only a segment whose verb prints file content
+/// (`cat`, `head`, `sed -n …p`, PowerShell `Get-Content`, …)
+/// counts, in segment order; `bash -lc 'cat …'` wrappers are
+/// unwrapped one level. Conservative by design: an unrecognised
+/// reader records no claim rather than a fabricated trigger.
+fn skill_read_in_command(cmd: &str, known: &[String]) -> Option<String> {
+    const READERS: &[&str] = &[
+        "cat",
+        "head",
+        "tail",
+        "less",
+        "more",
+        "most",
+        "bat",
+        "batcat",
+        "sed",
+        "awk",
+        "gawk",
+        "mawk",
+        "nawk",
+        "type",
+        "get-content",
+        "gc",
+    ];
+    let normalized = cmd.replace("&&", ";").replace("||", ";");
+    for segment in normalized.split([';', '|', '\n']) {
+        let segment = segment.trim().trim_matches(['(', ')']);
+        let mut tokens = segment
+            .split_whitespace()
+            .map(|t| t.trim_matches(['\'', '"', '`']))
+            .filter(|t| !t.is_empty())
+            .peekable();
+        // Skip `FOO=bar`, `sudo`, `env`, `command` prefixes.
+        while let Some(t) = tokens.peek() {
+            let bare = t.rsplit(['/', '\\']).next().unwrap_or(t);
+            if bare.contains('=') && !bare.starts_with('-')
+                || matches!(bare, "sudo" | "env" | "command" | "time")
+            {
+                tokens.next();
+            } else {
+                break;
+            }
+        }
+        let Some(verb_token) = tokens.next() else {
+            continue;
+        };
+        let verb = verb_token
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(verb_token)
+            .trim_end_matches(".exe")
+            .to_ascii_lowercase();
+        if matches!(
+            verb.as_str(),
+            "bash" | "sh" | "zsh" | "dash" | "pwsh" | "powershell"
+        ) {
+            // `bash -lc 'cat …'` / `pwsh -Command "…"`: judge the
+            // inner command, not the wrapper.
+            if let Some(inner) = segment
+                .split_once(" -c ")
+                .or_else(|| segment.split_once(" -lc "))
+                .or_else(|| segment.split_once(" -Command "))
+                .or_else(|| segment.split_once(" -command "))
+                .map(|(_, rest)| rest.trim_matches(['\'', '"', ' ']))
+            {
+                if let Some(name) = skill_read_in_command(inner, known) {
+                    return Some(name);
+                }
+            }
+            continue;
+        }
+        if !READERS.contains(&verb.as_str()) {
+            continue;
+        }
+        // `sed -i` edits in place; it is not loading the skill.
+        if verb == "sed"
+            && segment.split_whitespace().any(|t| {
+                t == "-i" || t.starts_with("-i") && t.len() <= 4 || t.starts_with("--in-place")
+            })
+        {
+            continue;
+        }
+        if let Some((_, name)) = skill_md_at(segment, known) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 /// Scan one JSON value recursively for host evidence. Prompt echoes
 /// are excluded by the caller (user-role messages / thread items
 /// that merely repeat the prompt are not scanned for skill paths).
@@ -712,20 +825,23 @@ fn scan_json(v: &Json, obs: &mut Observed, known: &[String], depth: usize) {
                 }
             }
             // The host opening skills/<name>/SKILL.md is how Codex
-            // loads a triggered skill; that path in a command or
-            // file event is evidence. Agent prose is not scanned
-            // (mentioning a skill is not triggering it).
-            for key in ["command", "path", "file_path", "cmd"] {
+            // loads a triggered skill. A file event naming that
+            // path is evidence; a command is evidence only when
+            // it actually reads the file (`cat`/`head`/…), never
+            // when it merely lists, searches, or echoes the path
+            // (issue #14). Agent prose is not scanned (mentioning
+            // a skill is not triggering it).
+            for key in ["path", "file_path"] {
                 if let Some(s) = get(key).and_then(|x| x.as_str()) {
-                    for name in known {
-                        for pat in [
-                            format!("skills/{name}/SKILL.md"),
-                            format!("skills\\{name}\\SKILL.md"),
-                        ] {
-                            if s.contains(&pat) {
-                                claim_skill(obs, name, "host opened SKILL.md", known);
-                            }
-                        }
+                    if let Some((_, name)) = skill_md_at(s, known) {
+                        claim_skill(obs, &name, "host opened SKILL.md", known);
+                    }
+                }
+            }
+            for key in ["command", "cmd"] {
+                if let Some(s) = get(key).and_then(|x| x.as_str()) {
+                    if let Some(name) = skill_read_in_command(s, known) {
+                        claim_skill(obs, &name, "host opened SKILL.md", known);
                     }
                 }
             }
@@ -1548,6 +1664,65 @@ mod tests {
         assert_eq!(obs.actual, None);
         assert_eq!(obs.tool_calls, vec!["Read"]);
         assert!(obs.completed);
+    }
+
+    #[test]
+    fn naming_skill_md_in_a_command_is_not_a_trigger() {
+        // Issue #14: listing/searching/echoing the path used to
+        // claim a trigger for a skill the host never loaded.
+        for cmd in [
+            "ls .agents/skills/csv-review/SKILL.md",
+            "grep -n trigger .agents/skills/csv-review/SKILL.md",
+            "echo .agents/skills/csv-review/SKILL.md",
+            "test -f .agents/skills/csv-review/SKILL.md && echo yes",
+            "stat .claude/skills/csv-review/SKILL.md",
+            "sed -i s/a/b/ .agents/skills/csv-review/SKILL.md",
+            "dir .agents\\skills\\csv-review\\SKILL.md",
+        ] {
+            let stdout = format!(
+                "{{\"type\":\"item.completed\",\"item\":{{\"type\":\"command_execution\",\"command\":{cmd:?}}}}}\n{{\"type\":\"turn.completed\"}}\n"
+            );
+            let obs = parse_host_output(&stdout, &known());
+            assert_eq!(obs.actual, None, "command must not claim: {cmd}");
+            assert_eq!(obs.tool_calls, vec!["command_execution"]);
+        }
+
+        // Actually reading the file still claims, including via a
+        // shell wrapper, a pipeline head, and Windows `type`.
+        for cmd in [
+            "cat .agents/skills/csv-review/SKILL.md",
+            "bash -lc 'cat .agents/skills/csv-review/SKILL.md'",
+            "head -n 50 .agents/skills/csv-review/SKILL.md | wc -l",
+            "sed -n '1,200p' .agents/skills/csv-review/SKILL.md",
+            "type .agents\\skills\\csv-review\\SKILL.md",
+            "Get-Content .agents\\skills\\csv-review\\SKILL.md",
+        ] {
+            let stdout = format!(
+                "{{\"type\":\"item.completed\",\"item\":{{\"type\":\"command_execution\",\"command\":{cmd:?}}}}}\n{{\"type\":\"turn.completed\"}}\n"
+            );
+            let obs = parse_host_output(&stdout, &known());
+            assert_eq!(obs.actual.as_deref(), Some("csv-review"), "cmd: {cmd}");
+        }
+
+        // Order is the command's, not the known-list's: a mere
+        // listing of one skill before reading another claims the
+        // one read; reading two claims the first one read.
+        let stdout = concat!(
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"ls .agents/skills/image-fix/SKILL.md && cat .agents/skills/csv-review/SKILL.md\"}}\n",
+            "{\"type\":\"turn.completed\"}\n"
+        );
+        assert_eq!(
+            parse_host_output(stdout, &known()).actual.as_deref(),
+            Some("csv-review")
+        );
+        let stdout = concat!(
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"cat .agents/skills/image-fix/SKILL.md .agents/skills/csv-review/SKILL.md\"}}\n",
+            "{\"type\":\"turn.completed\"}\n"
+        );
+        assert_eq!(
+            parse_host_output(stdout, &known()).actual.as_deref(),
+            Some("image-fix")
+        );
     }
 
     #[test]
