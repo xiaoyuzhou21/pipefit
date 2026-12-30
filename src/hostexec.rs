@@ -465,29 +465,123 @@ fn build_command(
     }
 }
 
+/// Copy limits for installing a skill into the isolated host
+/// workspace. These mirror the pack limits in `skill.rs`
+/// (PF-SKILL-E014: 1000 files / 50 MiB total / 10 MiB per file)
+/// so host-exec never measures a skill that could not ship, plus
+/// a depth/entry cap so a hostile or accidental tree (deep
+/// nesting, tens of thousands of empty dirs) cannot fill the
+/// temp disk or blow the stack before any host runs.
+const MAX_COPY_FILES: usize = 1000;
+const MAX_COPY_ENTRIES: usize = 4096;
+const MAX_COPY_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_COPY_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_COPY_DEPTH: usize = 32;
+
+#[derive(Default)]
+struct CopyBudget {
+    files: usize,
+    entries: usize,
+    total_bytes: u64,
+}
+
+/// Copy one skill into the isolated workspace, failing closed:
+/// a symlink or special file (fifo/socket/device) is an error,
+/// never a silent skip — silently dropping entries would install
+/// an incomplete skill and the host record would measure
+/// something other than the skill under test. Only the root
+/// `.git/` and root `skill.lock` are excluded (VCS internals and
+/// pipefit's own pin file, matching validate/pack); a nested
+/// entry with either name is skill content and is copied.
 fn copy_skill_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    let mut budget = CopyBudget::default();
+    copy_skill_dir(src, dst, 0, &mut budget)
+}
+
+fn copy_skill_dir(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    budget: &mut CopyBudget,
+) -> Result<(), String> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(format!(
+            "skill tree nested deeper than {MAX_COPY_DEPTH} levels at {}; refusing to install it for host-exec / skill 目录嵌套超过 {MAX_COPY_DEPTH} 层（{}），拒绝装入宿主回归工作区",
+            src.display(),
+            src.display()
+        ));
+    }
     std::fs::create_dir_all(dst).map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
-    let entries =
-        std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {e}", src.display()))?;
+    let mut entries: Vec<_> = std::fs::read_dir(src)
+        .map_err(|e| format!("cannot read {}: {e}", src.display()))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    // Deterministic order: the same tree fails (or copies) the
+    // same way on every filesystem.
+    entries.sort_by_key(|e| e.file_name());
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let name = entry.file_name();
-        if name == ".git" || name == "skill.lock" {
+        if depth == 0 && (name == ".git" || name == "skill.lock") {
             continue;
         }
-        let ft = entry
-            .file_type()
+        budget.entries += 1;
+        if budget.entries > MAX_COPY_ENTRIES {
+            return Err(format!(
+                "skill tree has more than {MAX_COPY_ENTRIES} entries; refusing to install it for host-exec / skill 目录条目超过 {MAX_COPY_ENTRIES} 个，拒绝装入宿主回归工作区"
+            ));
+        }
+        let meta = std::fs::symlink_metadata(&path)
             .map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+        let ft = meta.file_type();
         if ft.is_symlink() {
-            // Never follow symlinks out of the skill folder.
-            continue;
+            // Never follow symlinks out of the skill folder, and
+            // never silently drop one either: the installed copy
+            // would differ from the skill under test.
+            return Err(format!(
+                "{} is a symlink; host-exec will not follow it or silently skip it (the installed copy would differ from the skill under test) — replace it with a real file inside the skill folder (PF-SKILL-E013) / {} 是符号链接；宿主回归不会跟随也不会静默跳过（装入的副本会与被测 skill 不一致），请换成 skill 文件夹内的真实文件",
+                path.display(),
+                path.display()
+            ));
         }
         if ft.is_dir() {
-            copy_skill_tree(&path, &dst.join(&name))?;
+            copy_skill_dir(&path, &dst.join(&name), depth + 1, budget)?;
         } else if ft.is_file() {
-            std::fs::copy(&path, dst.join(&name))
+            budget.files += 1;
+            if budget.files > MAX_COPY_FILES {
+                return Err(format!(
+                    "skill has more than {MAX_COPY_FILES} files (pack limit PF-SKILL-E014); refusing to install it for host-exec / skill 文件超过 {MAX_COPY_FILES} 个（打包上限），拒绝装入宿主回归工作区"
+                ));
+            }
+            let size = meta.len();
+            if size > MAX_COPY_FILE_BYTES {
+                return Err(format!(
+                    "{} is {size} bytes (max {MAX_COPY_FILE_BYTES} per file, pack limit PF-SKILL-E014); refusing to install it for host-exec / {} 有 {size} 字节，超过单文件上限 {MAX_COPY_FILE_BYTES}，拒绝装入宿主回归工作区",
+                    path.display(),
+                    path.display()
+                ));
+            }
+            budget.total_bytes = budget.total_bytes.saturating_add(size);
+            if budget.total_bytes > MAX_COPY_TOTAL_BYTES {
+                return Err(format!(
+                    "skill totals more than {MAX_COPY_TOTAL_BYTES} bytes (pack limit PF-SKILL-E014); refusing to install it for host-exec / skill 总大小超过 {MAX_COPY_TOTAL_BYTES} 字节（打包上限），拒绝装入宿主回归工作区"
+                ));
+            }
+            let copied = std::fs::copy(&path, dst.join(&name))
                 .map_err(|e| format!("cannot copy {}: {e}", path.display()))?;
+            if copied != size {
+                return Err(format!(
+                    "{} changed while copying ({size} bytes before, {copied} copied); refusing to measure a moving target / {} 在拷贝中发生变化，拒绝测量不稳定的目标",
+                    path.display(),
+                    path.display()
+                ));
+            }
+        } else {
+            return Err(format!(
+                "{} is not a regular file or directory; host-exec will not silently skip it (the installed copy would differ from the skill under test) / {} 不是普通文件或目录；宿主回归不会静默跳过（装入的副本会与被测 skill 不一致）",
+                path.display(),
+                path.display()
+            ));
         }
     }
     Ok(())
@@ -1531,6 +1625,70 @@ mod tests {
         assert!(err.2.contains("未生成任何记录"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+    fn copy_fixture(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pipefit-hostexec-copy-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/SKILL.md"), "body\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_skill_tree_copies_nested_lock_and_git_names() {
+        // Only root .git/ and root skill.lock are excluded; a
+        // nested entry with either name is skill content.
+        let dir = copy_fixture("nested");
+        std::fs::create_dir_all(dir.join("src/.git")).unwrap();
+        std::fs::write(dir.join("src/.git/config"), "vcs\n").unwrap();
+        std::fs::write(dir.join("src/skill.lock"), "pin\n").unwrap();
+        std::fs::create_dir_all(dir.join("src/references")).unwrap();
+        std::fs::write(dir.join("src/references/skill.lock"), "data\n").unwrap();
+        copy_skill_tree(&dir.join("src"), &dir.join("dst")).unwrap();
+        assert!(dir.join("dst/SKILL.md").is_file());
+        assert!(!dir.join("dst/.git").exists());
+        assert!(!dir.join("dst/skill.lock").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("dst/references/skill.lock")).unwrap(),
+            "data\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_skill_tree_refuses_symlink_instead_of_skipping() {
+        let dir = copy_fixture("symlink");
+        std::os::unix::fs::symlink("/etc/hosts", dir.join("src/refs.md")).unwrap();
+        let err = copy_skill_tree(&dir.join("src"), &dir.join("dst")).unwrap_err();
+        assert!(err.contains("symlink") && err.contains("符号链接"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_skill_tree_refuses_oversize_file_and_deep_tree() {
+        let dir = copy_fixture("oversize");
+        let big = std::fs::File::create(dir.join("src/big.bin")).unwrap();
+        big.set_len(MAX_COPY_FILE_BYTES + 1).unwrap();
+        drop(big);
+        let err = copy_skill_tree(&dir.join("src"), &dir.join("dst")).unwrap_err();
+        assert!(err.contains("per file"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let dir = copy_fixture("deep");
+        let mut deep = dir.join("src");
+        for _ in 0..=MAX_COPY_DEPTH {
+            deep = deep.join("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("leaf.md"), "x\n").unwrap();
+        let err = copy_skill_tree(&dir.join("src"), &dir.join("dst")).unwrap_err();
+        assert!(err.contains("nested deeper"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn repeat_runs_produce_attempt_records_with_provenance() {

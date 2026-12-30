@@ -302,7 +302,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
 
 - 隔离：每轮在临时工作区运行，skill 复制进项目本地发现目录
   （Codex `.agents/skills/`、Claude Code `.claude/skills/`），
-  原件不动；stdin 关闭；单条超时（默认 180 秒）杀进程组；
+  原件不动（拷贝与打包同上限：1000 文件 / 50 MiB 总计 /
+  10 MiB 单文件，另有深度上限；符号链接与特殊文件直接报错
+  退出 3，绝不静默跳过装出残缺 skill）；stdin 关闭；单条超时（默认 180 秒）杀进程组；
   输出每流上限 1 MiB 并在记录 note 标注截断；Codex 固定
   `exec --json --ephemeral --ignore-user-config --ignore-rules
   -s read-only`，Claude Code 用 `-p --output-format stream-json
@@ -330,7 +332,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
 `--host-exec claude-code|codex` makes pipefit drive your locally
 installed, logged-in host CLI itself: one fresh session per
 case in an isolated temp workspace (skills copied into the
-project-local discovery dir, originals untouched, stdin closed,
+project-local discovery dir under the same limits as packing —
+1000 files / 50 MiB total / 10 MiB per file, plus a depth cap;
+a symlink or special file is an exit-3 error, never a silent
+skip that would install an incomplete skill — originals
+untouched, stdin closed,
 per-case timeout with process-group kill, 1 MiB/stream output
 cap noted in the record). Codex is pinned to `exec --json
 --ephemeral --ignore-user-config --ignore-rules -s read-only`;

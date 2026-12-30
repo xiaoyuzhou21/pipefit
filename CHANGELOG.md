@@ -9,6 +9,29 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.52] - 2026-12-30
+
+### Fixed / 修复
+
+- Host-exec skill install is fail-closed (issue #14): copying a
+  skill into the isolated workspace no longer silently skips
+  symlinks or special files (fifo/socket/device), which used to
+  install an incomplete skill and measure something other than
+  the skill under test. The copy now enforces the same limits
+  as packing (1000 files / 50 MiB total / 10 MiB per file,
+  PF-SKILL-E014) plus depth/entry caps, and a file that changes
+  size mid-copy aborts setup. Violations exit 3 before any host
+  runs, with a bilingual message; no quota is spent and no
+  record is fabricated. Only the root `.git/` and root
+  `skill.lock` are excluded — a nested entry with either name
+  is skill content and is copied. How to use: nothing changes
+  in invocation; replace symlinks with real files inside the
+  skill folder (PF-SKILL-E013) if setup now refuses.
+  宿主回归装入 skill 改为 fail-closed：符号链接/特殊文件不再
+  静默跳过装出残缺 skill，拷贝执行与打包相同的上限
+  （1000 文件 / 50 MiB / 单文件 10 MiB）加深度上限，违规在
+  跑宿主前退出 3、不烧额度、不生成记录。
+
 ## [0.2.51] - 2026-12-30
 
 ### Fixed / 修复
