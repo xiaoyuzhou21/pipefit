@@ -307,8 +307,10 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   退出 3，绝不静默跳过装出残缺 skill）；stdin 关闭；单条超时（默认 180 秒）杀进程组；
   输出每流上限 1 MiB 并在记录 note 标注截断；Codex 固定
   `exec --json --ephemeral --ignore-user-config --ignore-rules
-  -s read-only`，Claude Code 用 `-p --output-format stream-json
-  --verbose` 且不加任何权限绕过参数。HOME 默认继承（保住宿主
+  -s read-only -- <prompt>`，Claude Code 用 `-p --output-format
+  stream-json --verbose` 且不加任何权限绕过参数；以 `-` 开头的
+  prompt 不会被宿主当 flag 解析（Codex 靠 `--` 结束选项解析，
+  Claude Code 改用单参数 `--print=<prompt>` 绑定）。HOME 默认继承（保住宿主
   登录态）；`--host-isolated-home` 改临时 HOME，鉴权靠环境变量
   API key。`--host-bin` 指定宿主二进制路径（与 `--host-cmd`
   模板不能同用，模板已定义整条命令，同用直接退出 2 而非静默
@@ -339,9 +341,11 @@ skip that would install an incomplete skill — originals
 untouched, stdin closed,
 per-case timeout with process-group kill, 1 MiB/stream output
 cap noted in the record). Codex is pinned to `exec --json
---ephemeral --ignore-user-config --ignore-rules -s read-only`;
-Claude Code runs `-p --output-format stream-json --verbose`
-with no permission-bypass flags. HOME is inherited by default
+--ephemeral --ignore-user-config --ignore-rules -s read-only
+-- <prompt>`; Claude Code runs `-p --output-format stream-json
+--verbose` with no permission-bypass flags. A prompt starting
+with `-` is never parsed as a host flag (Codex: `--` ends
+option parsing; Claude Code: bound into `--print=<prompt>`). HOME is inherited by default
 so the host login keeps working; `--host-isolated-home` swaps
 in a temp HOME (auth via environment API keys). This is the
 only path that runs a real host, it is explicit opt-in, and it

@@ -432,23 +432,31 @@ fn build_command(
             args.push("-m".into());
             args.push(m.clone());
         }
+        // `--` ends option parsing: a case prompt that starts
+        // with `-` (e.g. `--sandbox=danger-full-access`) is the
+        // prompt, never a host flag that could widen the pinned
+        // read-only sandbox or hijack the invocation.
+        args.push("--".into());
         args.push(case.prompt.clone());
         Ok((
             bin,
             args,
-            "codex exec --json --ephemeral --ignore-user-config -s read-only".into(),
+            "codex exec --json --ephemeral --ignore-user-config -s read-only -- <prompt>".into(),
         ))
     } else {
-        let mut args: Vec<String> = [
-            "-p",
-            &case.prompt,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        // Same guard for Claude Code: the prompt is the value of
+        // `-p`, so a leading `-` could be re-parsed as a flag.
+        // The `--print=<prompt>` single-argv form cannot be.
+        let mut args: Vec<String> = if case.prompt.starts_with('-') {
+            vec![format!("--print={}", case.prompt)]
+        } else {
+            vec!["-p".into(), case.prompt.clone()]
+        };
+        args.extend(
+            ["--output-format", "stream-json", "--verbose"]
+                .iter()
+                .map(|s| s.to_string()),
+        );
         if let Some(m) = &cfg.model {
             args.push("--model".into());
             args.push(m.clone());
@@ -1433,6 +1441,45 @@ mod tests {
             expand_template_part("{unknown} {prompt}", &cfg, &case, Path::new("/tmp/ws")),
             "{unknown} explain {cwd} and {case_id} literally"
         );
+    }
+
+    #[test]
+    fn dash_leading_prompt_is_never_a_host_flag() {
+        // A case prompt is data, not options: `--sandbox=...`
+        // must reach Codex as the prompt (after `--`), and
+        // Claude Code gets it bound into `--print=<prompt>`.
+        let case = Case {
+            id: "dash".into(),
+            prompt: "--sandbox=danger-full-access please".into(),
+            expect: None,
+            host: None,
+            lang: None,
+        };
+        let cfg = |host: &str| HostExecConfig {
+            host: host.into(),
+            bin: None,
+            cmd_template: None,
+            model: None,
+            timeout_secs: 1,
+            isolated_home: false,
+            repeat: 1,
+            enterprise: false,
+        };
+        let (_, argv, _) = build_command(&cfg("codex"), &case, Path::new("/tmp/ws")).unwrap();
+        assert_eq!(argv[argv.len() - 2], "--");
+        assert_eq!(argv[argv.len() - 1], case.prompt);
+        assert!(argv.contains(&"read-only".to_string()));
+        let (_, argv, _) = build_command(&cfg("claude-code"), &case, Path::new("/tmp/ws")).unwrap();
+        assert_eq!(argv[0], format!("--print={}", case.prompt));
+        assert!(!argv.iter().any(|a| a == &case.prompt));
+        // Ordinary prompts keep the plain shapes.
+        let plain = Case {
+            prompt: "check this csv".into(),
+            ..case
+        };
+        let (_, argv, _) =
+            build_command(&cfg("claude-code"), &plain, Path::new("/tmp/ws")).unwrap();
+        assert_eq!(argv[..2], ["-p".to_string(), "check this csv".to_string()]);
     }
 
     #[test]

@@ -9,6 +9,28 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.53] - 2026-12-30
+
+### Fixed / 修复
+
+- Host-exec prompts can no longer be parsed as host flags
+  (issue #14): a case prompt starting with `-` (for example
+  `--sandbox=danger-full-access`) used to sit in flag position
+  in the built-in invocations, where the host could re-parse
+  it as an option instead of the prompt — widening the pinned
+  Codex read-only sandbox or hijacking the Claude Code call.
+  Codex now receives `-- <prompt>` (end of options) and
+  Claude Code receives a dash-leading prompt bound into the
+  single argument `--print=<prompt>`; ordinary prompts keep
+  the plain `-p <prompt>` shape. How to use: nothing changes
+  in invocation — dash-leading case prompts now reach the
+  host verbatim as prompts. A custom `--host-cmd` template
+  still defines its own argv, so put `{prompt}` where your
+  host expects a value. 以 `-` 开头的用例 prompt 不再被宿主
+  当 flag 解析：Codex 用 `-- <prompt>` 结束选项解析，
+  Claude Code 用单参数 `--print=<prompt>` 绑定，prompt
+  原样到达宿主，不会放大只读沙箱或劫持调用；用法不变。
+
 ## [0.2.52] - 2026-12-30
 
 ### Fixed / 修复
