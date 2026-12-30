@@ -50,7 +50,8 @@ outside the set under test fails with exit 2 before any host runs.
 ## 安全默认值 / Safety defaults
 
 `--host-exec` 是显式 opt-in，运行前打印警告：**可能消耗模型额度、可能访问网络、
-可能调用本机工具、不是安全沙箱。** 默认隔离临时工作区、skill 项目本地安装、
+可能调用本机工具、不是安全沙箱。** 默认每条用例/每次重复全新隔离临时工作区
+（隔离 HOME 同样每条全新，上一条的写入不污染下一条）、skill 项目本地安装、
 stdin 关闭、超时杀进程组、输出上限；Codex 只读 sandbox + ephemeral +
 ignore-user-config；Claude Code 默认权限（永不 bypass）。
 
@@ -68,7 +69,9 @@ local Codex); `--host-repeat N --host-min-pass-rate R` gates on measured
 trigger rate with never/sometimes/always classification; every generated
 record carries host/model/OS/pipefit/skill versions, skill git commit,
 prompt and result SHA-256, tool calls, permission/network modes, exit
-reason and attempt number for re-audit. `--host-exec` is opt-in, may spend
+reason and attempt number for re-audit. Each case/attempt runs in a
+fresh isolated workspace (and fresh isolated HOME when requested).
+`--host-exec` is opt-in, may spend
 quota, may access the network, may call local tools, and is not a sandbox;
 `--host-enterprise` adds isolated HOME, scrubbed environment and read-only
 permission mode, and refuses custom host commands.

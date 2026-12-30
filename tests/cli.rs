@@ -1927,6 +1927,70 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Per-case isolation (issue #14): a host that pollutes its
+// workspace / isolated HOME / installed skill in one case must
+// not contaminate the next case or the next --host-repeat
+// attempt. The fake host fails loudly if it ever sees its own
+// earlier pollution, so success proves every run started fresh.
+#[cfg(not(windows))]
+#[test]
+fn skill_test_host_exec_each_case_gets_fresh_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("pipefit-host-exec-fresh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let fake = root.join("fake-host.sh");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "fake-host 1.2.3"; exit 0; fi
+test -f ".agents/skills/csv-review/SKILL.md" || { echo "skill not installed" >&2; exit 9; }
+if [ -e AGENTS.md ] || [ -e "$HOME/polluted" ] || grep -q POLLUTED ".agents/skills/csv-review/SKILL.md"; then
+  echo "polluted by an earlier case" >&2; exit 9
+fi
+echo polluted > AGENTS.md
+echo polluted > "$HOME/polluted"
+echo POLLUTED >> ".agents/skills/csv-review/SKILL.md"
+echo "model: fake-1"
+echo "actual_skill: none"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let skill = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/skill-compat/csv-review");
+    let cases = root.join("cases.yaml");
+    std::fs::write(
+        &cases,
+        "cases:\n  - id: first\n    prompt: \"hello one\"\n    expect_skill: none\n    host: codex\n  - id: second\n    prompt: \"hello two\"\n    expect_skill: none\n    host: codex\n",
+    )
+    .unwrap();
+    let tmpl = format!("{} {{prompt}}", fake.display());
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+            "--host-isolated-home",
+            "--host-repeat",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn skill_test_host_exec_rejects_traversal_incomplete_and_mismatch() {

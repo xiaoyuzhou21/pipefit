@@ -31,7 +31,8 @@ left alone: whether a tool emits ANSI codes into a pipe is exactly
 what the `no-ansi` check measures.
 
 Two explicit exceptions: `skill test --host-exec <host>` drives your
-local host CLI per case in an isolated temp workspace (project-local
+local host CLI per case in a fresh isolated temp workspace per
+case/attempt (project-local
 skill install, closed stdin, per-case timeout with process-group
 kill, capped output; Codex read-only sandbox, Claude Code with no
 permission bypass). It never runs without the flag. And
@@ -118,8 +119,8 @@ stderr 走管道、每个探针 3 秒硬超时（超时的进程会被杀掉，�
 不会挂住探测。颜色设置刻意不动：工具往管道里打不打 ANSI 码，正是
 `no-ansi` 检查要测的。
 
-两个明说的例外：`skill test --host-exec <宿主>` 在隔离临时工作区
-调用本机宿主逐条跑用例（skill 项目本地安装、stdin 关闭、单条超时
+两个明说的例外：`skill test --host-exec <宿主>` 在每条用例/每次
+重复全新的隔离临时工作区调用本机宿主逐条跑用例（skill 项目本地安装、stdin 关闭、单条超时
 杀进程组、输出有上限；Codex 只读沙箱、Claude Code 无权限绕过），
 不加该参数绝不运行；以及 `pipefit describe mcp --probe` 会启动*你自己配置里*
 的 MCP server 命令，向它发送 `initialize` + `tools/list` 来实测工具

@@ -9,6 +9,30 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.58] - 2026-12-31
+
+### Fixed / 修复
+
+- Every `--host-exec` case (and every `--host-repeat` attempt)
+  now runs in a fresh isolated workspace with skills reinstalled
+  from the originals, and a fresh isolated HOME when
+  `--host-isolated-home`/`--host-enterprise` is used (issue
+  #14). All cases used to share one workspace and HOME, so a
+  host that wrote `AGENTS.md`/`CLAUDE.md` or hooks, or edited
+  or deleted an installed skill, in one case silently
+  contaminated every later measurement. The version/login probe
+  also gets its own directory. How to use: nothing changes in
+  invocation; each case now measures the skill as installed,
+  not as the previous case left it.
+  `--host-exec` 每条用例（及 `--host-repeat` 每次重复）现在都在
+  全新隔离工作区运行、skill 从原件重新安装；用
+  `--host-isolated-home`/`--host-enterprise` 时隔离 HOME 也每条
+  全新（issue #14）。此前所有用例共用一个工作区和 HOME，宿主在
+  一条用例里写下 `AGENTS.md`/`CLAUDE.md`、hooks，或改删已装
+  skill，就会静默污染之后每一条测量。版本/登录探测也用自己的
+  目录。用法不变；每条用例测的都是刚装好的 skill，不是上一条
+  留下的样子。
+
 ## [0.2.57] - 2026-12-30
 
 ### Fixed / 修复

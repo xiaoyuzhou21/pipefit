@@ -33,7 +33,7 @@ use crate::json::{self, Json};
 use crate::sha256::sha256_hex;
 use crate::skilltest::{detect_source, Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -997,6 +997,51 @@ fn looks_like_auth_failure(text: &str) -> bool {
     .any(|p| t.contains(p))
 }
 
+/// Prepare one fresh isolated workspace under `base` (which the
+/// caller creates exclusively inside the guarded root): skills
+/// installed project-locally from the originals, plus fresh
+/// isolated-home config dirs when requested. Every case/attempt
+/// gets its own base, so a host that writes `AGENTS.md`/`CLAUDE.md`,
+/// hooks, or edits/deletes an installed skill in one case cannot
+/// contaminate the next case's measurement (issue #14).
+fn prepare_workspace(
+    cfg: &HostExecConfig,
+    skills: &[SkillInfo],
+    base: &Path,
+) -> Result<(PathBuf, Vec<(String, String)>), String> {
+    let workspace = base.join("workspace");
+    let skills_root = if cfg.host == "codex" {
+        workspace.join(".agents/skills")
+    } else {
+        workspace.join(".claude/skills")
+    };
+    std::fs::create_dir_all(&skills_root)
+        .map_err(|e| format!("cannot create {}: {e}", skills_root.display()))?;
+    for skill in skills {
+        copy_skill_tree(&skill.dir, &skills_root.join(&skill.name))?;
+    }
+    let mut envs: Vec<(String, String)> = Vec::new();
+    if cfg.isolated_home || cfg.enterprise {
+        // Create the isolated config dirs up front and fail loudly:
+        // pointing HOME at a directory that does not exist would
+        // silently change what the measurement means.
+        for (var, dir) in [
+            ("HOME", base.join("home")),
+            ("CODEX_HOME", base.join("codex-home")),
+            ("CLAUDE_CONFIG_DIR", base.join("claude-config")),
+        ] {
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                format!(
+                    "cannot create isolated {var} directory {}: {e}",
+                    dir.display()
+                )
+            })?;
+            envs.push((var.into(), dir.display().to_string()));
+        }
+    }
+    Ok((workspace, envs))
+}
+
 /// Run every case that targets `cfg.host` in a fresh isolated
 /// workspace. Any environment failure aborts the whole regression
 /// with exit 3 — partial records from a broken host would read as
@@ -1091,52 +1136,25 @@ pub fn run_host_cases(
         )
     })?;
     let root = root_guard.path().to_path_buf();
-    let workspace = root.join("workspace");
-    let skills_root = if cfg.host == "codex" {
-        workspace.join(".agents/skills")
-    } else {
-        workspace.join(".claude/skills")
-    };
-    let setup = (|| -> Result<(), String> {
-        std::fs::create_dir_all(&skills_root)
-            .map_err(|e| format!("cannot create {}: {e}", skills_root.display()))?;
-        for skill in skills {
-            copy_skill_tree(&skill.dir, &skills_root.join(&skill.name))?;
-        }
-        Ok(())
-    })();
-    if let Err(e) = setup {
-        return Err(err3(
+    // The version/login probe gets its own base too, so nothing
+    // it writes can reach a case. Each case/attempt below then
+    // gets a fresh base of its own (issue #14: cases used to
+    // share one workspace and isolated HOME, so one case could
+    // plant AGENTS.md/hooks or edit an installed skill and
+    // contaminate every later measurement).
+    let probe_base = root.join("probe");
+    std::fs::create_dir(&probe_base).map_err(|e| {
+        err3(
+            format!("cannot create isolated host-exec workspace: {e}. No host was run."),
+            format!("无法创建隔离的宿主回归工作区：{e}。未运行宿主。"),
+        )
+    })?;
+    let (workspace, envs) = prepare_workspace(cfg, skills, &probe_base).map_err(|e| {
+        err3(
             format!("host-exec workspace setup failed: {e}"),
             format!("宿主回归隔离工作区准备失败：{e}"),
-        ));
-    }
-
-    let mut envs: Vec<(String, String)> = Vec::new();
-    if cfg.isolated_home || cfg.enterprise {
-        // Create the isolated config dirs up front and fail loudly:
-        // pointing HOME at a directory that does not exist would
-        // silently change what the measurement means.
-        for (var, dir) in [
-            ("HOME", root.join("home")),
-            ("CODEX_HOME", root.join("codex-home")),
-            ("CLAUDE_CONFIG_DIR", root.join("claude-config")),
-        ] {
-            std::fs::create_dir_all(&dir).map_err(|e| {
-                err3(
-                    format!(
-                        "cannot create isolated {var} directory {}: {e}. No host was run.",
-                        dir.display()
-                    ),
-                    format!(
-                        "无法创建隔离的 {var} 目录 {}：{e}。未运行宿主。",
-                        dir.display()
-                    ),
-                )
-            })?;
-            envs.push((var.into(), dir.display().to_string()));
-        }
-    }
+        )
+    })?;
 
     // Availability + version first: a missing host must fail
     // before any case runs, with a clear bilingual message.
@@ -1246,8 +1264,29 @@ pub fn run_host_cases(
     let mut runs: Vec<HostRun> = Vec::new();
     let mut event_digests: Vec<HostEventDigest> = Vec::new();
     let mut command_label = String::new();
-    for case in &selected {
+    for (case_idx, case) in selected.iter().enumerate() {
         for attempt in 1..=cfg.repeat.max(1) {
+            // Fresh workspace + isolated HOME per case/attempt,
+            // created exclusively inside the guarded root: the
+            // previous case's writes (AGENTS.md/CLAUDE.md, hooks,
+            // edited or deleted installed skills, config) are
+            // never visible to this measurement.
+            let base = root.join(format!("case-{case_idx}-{attempt}"));
+            std::fs::create_dir(&base).map_err(|e| {
+                err3(
+                    format!("cannot create isolated workspace for case `{}`: {e}. Regression aborted; no record fabricated for this case.", case.id),
+                    format!("无法为用例 `{}` 创建隔离工作区：{e}。回归已中止，未为该用例生成记录。", case.id),
+                )
+            })?;
+            let (workspace, envs) = prepare_workspace(cfg, skills, &base).map_err(|e| {
+                err3(
+                    format!(
+                        "host-exec workspace setup failed for case `{}`: {e}",
+                        case.id
+                    ),
+                    format!("用例 `{}` 的宿主回归隔离工作区准备失败：{e}", case.id),
+                )
+            })?;
             let (program, args, label) = build_command(cfg, case, &workspace)?;
             command_label = label;
             let out = run_capped(
@@ -1349,7 +1388,7 @@ pub fn run_host_cases(
                 .or_else(|| cfg.model.clone())
                 .unwrap_or_else(|| "unknown (host did not report)".to_string());
             let mut note = format!(
-            "pipefit --host-exec automatic run; isolated temp workspace, skills installed project-locally; actual_skill basis: {}; host exit 0 in {}ms",
+            "pipefit --host-exec automatic run; fresh isolated temp workspace per case/attempt, skills installed project-locally; actual_skill basis: {}; host exit 0 in {}ms",
             obs.basis, out.elapsed_ms
         );
             if out.stdout_truncated || out.stderr_truncated {

@@ -103,13 +103,13 @@ Options:
   --evidence-out <f>  skill test: evidence/1 JSON
   --record <file.yaml>  skill test: host-run template from --cases
   --host-exec <h>     skill test: AUTOMATIC host regression — run
-                        local claude-code|codex per case, isolated
-                        temp workspace (opt-in; may spend quota).
+                        local claude-code|codex, fresh isolated
+                        temp workspace per case (opt-in, quota).
                         Plus --host-bin/--host-cmd <tmpl>/--host-model
                         /--host-timeout <s>/--host-out/--host-isolated-home
                         /--repeat <1-100>/--host-min-pass-rate <0-1>
-                        /--host-enterprise (isolated HOME, scrubbed env,
-                        read-only; still not a sandbox)
+                        /--host-enterprise (isolated HOME, scrubbed
+                        env, read-only; not a sandbox)
   --check             skill lock: verify against existing skill.lock
   --agent/--model <v> lock audit pin (+versions/permission/network/
                         --regression/--max-regression-age-days)
@@ -127,7 +127,8 @@ Options:
 
 Default probes only: --help/-h, --version/-V, one invalid flag (3s
 timeout, closed stdin, capped output). Sole exception: explicit
-`skill test --host-exec` runs your local host per case, isolated.
+`skill test --host-exec` runs your local host, fresh workspace
+per case.
 
 Examples:
   pipefit probe git
@@ -196,7 +197,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
   --record <文件.yaml>  skill test：按 --cases 生成宿主记录骨架
                         （只是模板，不跑宿主）
   --host-exec <h>     skill test：自动宿主回归——pipefit 亲自调用本机
-                        claude-code|codex，在隔离临时工作区逐条跑用例
+                        claude-code|codex，每条用例全新隔离工作区逐条跑
                         （显式 opt-in；可能消耗宿主模型额度）。配套：
                         --host-bin <路径> --host-cmd <模板>
                         --host-model <id> --host-timeout <秒=180>
@@ -220,7 +221,7 @@ const HELP_ZH: &str = "pipefit — 你的 CLI 对 Agent 友好吗？10 秒见分
 
 默认只运行安全探测（--help/-h、--version/-V、一个无效参数），
 每次 3 秒超时、stdin 关闭、输出有上限。唯一例外是显式
-`skill test --host-exec`：在隔离临时工作区调用本机宿主逐条跑用例。
+`skill test --host-exec`：每条用例全新隔离工作区逐条跑。
 
 示例 Examples:
   pipefit probe git curl ls --json

@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.57
+      - uses: xiaoyuzhou21/pipefit@v0.2.58
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -126,7 +126,8 @@ pipefit skill test ./my-skill --cases skill-tests.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --record host-run.yaml
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-run host-run.yaml
 # 自动宿主回归：pipefit 亲自调用本机已登录的 codex/claude 逐条真跑
-# （显式 opt-in，隔离临时工作区，可能消耗宿主额度；宿主缺失/未登录退出 3）
+# （显式 opt-in，每条用例/每次重复全新隔离临时工作区，可能消耗
+# 宿主额度；宿主缺失/未登录退出 3）
 pipefit skill test ./my-skill --cases skill-tests.yaml --host-exec codex --host-out host-run.yaml
 pipefit skill lock ./my-skill --cases skill-tests.yaml
 # 一键接入：Action（static|sim|host）+ 用例 + lock + pre-commit
@@ -215,7 +216,7 @@ agent 与脚本调用，16 项检查 0–100 分，只用安全探测。这是
 
 不上传、无遥测。`skill validate` 只读、从不执行技能内容；
 probe 只跑白名单 `--help`/`--version`/一个无效参数并带超时。
-唯一例外是显式 `skill test --host-exec`：在独占创建、任何退出路径都清理的隔离临时工作区调用
+唯一例外是显式 `skill test --host-exec`：在独占创建、任何退出路径都清理、每条用例/每次重复全新的隔离临时工作区调用
 你本机已登录的 Claude Code/Codex 逐条真跑用例（可能消耗宿主
 额度、宿主可能联网/调用工具）——是测量工具，不是沙箱。Release 完整性：
 `SHA256SUMS.txt` + 构建证明 + SBOM；构建未做代码签名（如实

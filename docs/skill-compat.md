@@ -300,7 +300,10 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   --host-exec codex --host-cmd '/opt/my-host run {prompt}'
 ```
 
-- 隔离：每轮在临时工作区运行（独占创建、Unix 0700，预埋的
+- 隔离：每条用例/每次重复（`--host-repeat`）都在全新的临时
+  工作区运行，隔离 HOME（`--host-isolated-home`）也每条全新，
+  上一条用例写下的 `AGENTS.md`/`CLAUDE.md`、hooks 或对已装
+  skill 的改删绝不污染下一条测量（独占创建、Unix 0700，预埋的
   symlink/目录绝不跟随复用；任何退出路径——含模板无效、宿主
   启动失败——都清理，宿主留下的只读文件也不挡清理），skill 复制进项目本地发现目录
   （Codex `.agents/skills/`、Claude Code `.claude/skills/`），
@@ -340,7 +343,10 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
 
 `--host-exec claude-code|codex` makes pipefit drive your locally
 installed, logged-in host CLI itself: one fresh session per
-case in an isolated temp workspace (created exclusively,
+case in a fresh isolated temp workspace per case/attempt
+(and a fresh isolated HOME per case when requested, so one
+case's `AGENTS.md`/hooks or edits to an installed skill can
+never contaminate the next measurement; created exclusively,
 0700 on Unix — a pre-planted symlink/directory is never
 followed or reused — and removed on every exit path,
 including a bad template or a host that fails to start;
