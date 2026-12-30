@@ -300,7 +300,9 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   --host-exec codex --host-cmd '/opt/my-host run {prompt}'
 ```
 
-- 隔离：每轮在临时工作区运行，skill 复制进项目本地发现目录
+- 隔离：每轮在临时工作区运行（独占创建、Unix 0700，预埋的
+  symlink/目录绝不跟随复用；任何退出路径——含模板无效、宿主
+  启动失败——都清理，宿主留下的只读文件也不挡清理），skill 复制进项目本地发现目录
   （Codex `.agents/skills/`、Claude Code `.claude/skills/`），
   原件不动（拷贝与打包同上限：1000 文件 / 50 MiB 总计 /
   10 MiB 单文件，另有深度上限；符号链接与特殊文件直接报错
@@ -338,7 +340,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
 
 `--host-exec claude-code|codex` makes pipefit drive your locally
 installed, logged-in host CLI itself: one fresh session per
-case in an isolated temp workspace (skills copied into the
+case in an isolated temp workspace (created exclusively,
+0700 on Unix — a pre-planted symlink/directory is never
+followed or reused — and removed on every exit path,
+including a bad template or a host that fails to start;
+read-only leftovers do not block cleanup; skills copied into the
 project-local discovery dir under the same limits as packing —
 1000 files / 50 MiB total / 10 MiB per file, plus a depth cap;
 a symlink or special file is an exit-3 error, never a silent

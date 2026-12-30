@@ -36,6 +36,127 @@ impl ProbeRun {
     }
 }
 
+/// RAII temp directory: created exclusively (never following a
+/// pre-planted symlink or reusing an existing directory) and
+/// removed on drop, so early `?` returns cannot leak it. Removal
+/// is best-effort but retries after restoring write permission on
+/// read-only entries a probed tool / host may have left behind;
+/// symlinks inside are never followed while doing so.
+pub(crate) struct TempDirGuard {
+    path: std::path::PathBuf,
+}
+
+impl TempDirGuard {
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        remove_temp_tree(&self.path);
+    }
+}
+
+pub(crate) fn create_exclusive_temp_dir(prefix: &str) -> std::io::Result<TempDirGuard> {
+    create_exclusive_temp_dir_in(&std::env::temp_dir(), prefix)
+}
+
+fn create_exclusive_temp_dir_in(
+    base: &std::path::Path,
+    prefix: &str,
+) -> std::io::Result<TempDirGuard> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..100 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = base.join(format!("{prefix}-{}-{nanos}-{seq}", std::process::id()));
+        // create_dir (not create_dir_all) fails if anything —
+        // directory, file or symlink — already sits at the path,
+        // so a pre-planted entry is never followed or reused.
+        match std::fs::create_dir(&path) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Err(e) =
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                    {
+                        let _ = std::fs::remove_dir(&path);
+                        return Err(e);
+                    }
+                }
+                return Ok(TempDirGuard { path });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create a fresh exclusive temp directory",
+    ))
+}
+
+fn remove_temp_tree(path: &std::path::Path) {
+    if std::fs::remove_dir_all(path).is_ok() {
+        return;
+    }
+    // Something inside is read-only (or otherwise blocks removal):
+    // restore owner write access without following symlinks, then
+    // retry once. Iterative with an entry cap so a hostile tree
+    // cannot blow the stack or loop forever.
+    let mut stack = vec![path.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        seen += 1;
+        if seen > 100_000 {
+            break;
+        }
+        make_writable(&dir, true);
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => stack.push(p),
+                    Ok(t) if t.is_file() => make_writable(&p, false),
+                    _ => {} // symlink / special: remove_dir_all unlinks it, never follow
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+fn make_writable(path: &std::path::Path, is_dir: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            let mode = meta.permissions().mode();
+            let want = if is_dir { 0o700 } else { 0o600 };
+            if mode & want != want {
+                let _ =
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | want));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = is_dir;
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = std::fs::set_permissions(path, perms);
+            }
+        }
+    }
+}
+
 type SharedBuf = std::sync::Arc<std::sync::Mutex<(Vec<u8>, bool, bool)>>; // data, truncated, done
 
 fn read_capped(mut pipe: impl Read + Send + 'static) -> SharedBuf {
@@ -96,18 +217,29 @@ fn kill_tree(child: &mut Child) {
 pub fn run_probe_timeout(program: &str, args: &[&str], timeout: Duration) -> ProbeRun {
     let start = Instant::now();
     // Isolated scratch cwd: a probed tool must not read/write the caller's
-    // working directory just because we asked for --help. The name mixes
-    // pid + time so it is not trivially pre-plantable, and we remove it.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let scratch =
-        std::env::temp_dir().join(format!("pipefit-probe-{}-{}", std::process::id(), nanos));
-    let _ = std::fs::create_dir_all(&scratch);
+    // working directory just because we asked for --help. Created
+    // exclusively (a pre-planted symlink/dir is never followed) and
+    // removed by the guard on every exit path.
+    let scratch_guard = match create_exclusive_temp_dir("pipefit-probe") {
+        Ok(g) => g,
+        Err(e) => {
+            return ProbeRun {
+                args: args.iter().map(|s| s.to_string()).collect(),
+                exit_code: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                timed_out: false,
+                spawn_error: Some(format!("cannot create isolated probe directory: {e}")),
+                elapsed_ms: start.elapsed().as_millis(),
+            };
+        }
+    };
+    let scratch = scratch_guard.path();
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .current_dir(&scratch)
+        .current_dir(scratch)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,7 +261,7 @@ pub fn run_probe_timeout(program: &str, args: &[&str], timeout: Duration) -> Pro
     let mut child: Child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&scratch);
+            drop(scratch_guard);
             return ProbeRun {
                 args: args.iter().map(|s| s.to_string()).collect(),
                 exit_code: None,
@@ -190,7 +322,7 @@ pub fn run_probe_timeout(program: &str, args: &[&str], timeout: Duration) -> Pro
     };
     let (stdout, stdout_truncated) = take(out_buf);
     let (stderr, stderr_truncated) = take(err_buf);
-    let _ = std::fs::remove_dir_all(&scratch);
+    drop(scratch_guard);
     ProbeRun {
         args: args.iter().map(|s| s.to_string()).collect(),
         exit_code: status.and_then(|s| s.code()),
@@ -1584,6 +1716,50 @@ Docs: https://example.com/my-tool"#,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exclusive_temp_dir_is_fresh_private_and_removed_on_drop() {
+        let a = create_exclusive_temp_dir("pipefit-test-excl").unwrap();
+        let b = create_exclusive_temp_dir("pipefit-test-excl").unwrap();
+        assert_ne!(a.path(), b.path());
+        assert!(a.path().is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(a.path()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let a_path = a.path().to_path_buf();
+        std::fs::write(a_path.join("leftover.txt"), "x").unwrap();
+        drop(a);
+        assert!(!a_path.exists(), "guard must remove the tree on drop");
+    }
+    #[test]
+    fn temp_cleanup_removes_readonly_tree_without_following_symlinks() {
+        let guard = create_exclusive_temp_dir("pipefit-test-ro").unwrap();
+        let root = guard.path().to_path_buf();
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("f.txt"), "x").unwrap();
+        // A symlink inside must be unlinked, never followed: the
+        // outside target survives cleanup untouched.
+        let outside = create_exclusive_temp_dir("pipefit-test-outside").unwrap();
+        let target = outside.path().join("keep.txt");
+        std::fs::write(&target, "keep").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, root.join("link")).unwrap();
+        // Read-only file + directory (a host may leave these).
+        let mut perms = std::fs::metadata(sub.join("f.txt")).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(sub.join("f.txt"), perms).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        drop(guard);
+        assert!(!root.exists(), "read-only tree must still be removed");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
     #[test]
     fn sanitize_strips_ansi_and_controls() {
         assert_eq!(sanitize("\u{1b}[31mred\u{1b}[0m\x07"), "red");

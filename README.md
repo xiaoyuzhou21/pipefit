@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.56
+      - uses: xiaoyuzhou21/pipefit@v0.2.57
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too
@@ -240,7 +240,8 @@ executes skill content; probing runs only allowlisted
 `--help`/`--version`/one invalid flag with timeouts. The sole
 exception is explicit `skill test --host-exec`, which drives your
 logged-in local Claude Code/Codex per case in an isolated temp
-workspace (may spend host quota; the host may use the network or
+workspace, created exclusively and removed on every exit path
+(may spend host quota; the host may use the network or
 call tools) — a measuring tool, not a sandbox. Release integrity: `SHA256SUMS.txt`, build
 attestations and an SBOM per release; builds are not code-signed
 (stated plainly). Full threat model, known limitations and

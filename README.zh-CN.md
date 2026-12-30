@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.56
+      - uses: xiaoyuzhou21/pipefit@v0.2.57
         with:
           skill-dir: ./my-skill
           lang: zh
@@ -215,7 +215,7 @@ agent 与脚本调用，16 项检查 0–100 分，只用安全探测。这是
 
 不上传、无遥测。`skill validate` 只读、从不执行技能内容；
 probe 只跑白名单 `--help`/`--version`/一个无效参数并带超时。
-唯一例外是显式 `skill test --host-exec`：在隔离临时工作区调用
+唯一例外是显式 `skill test --host-exec`：在独占创建、任何退出路径都清理的隔离临时工作区调用
 你本机已登录的 Claude Code/Codex 逐条真跑用例（可能消耗宿主
 额度、宿主可能联网/调用工具）——是测量工具，不是沙箱。Release 完整性：
 `SHA256SUMS.txt` + 构建证明 + SBOM；构建未做代码签名（如实

@@ -9,6 +9,34 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.57] - 2026-12-30
+
+### Fixed / 修复
+
+- Temp workspaces are now created exclusively and always
+  cleaned up (issue #14): the `--host-exec` root and the probe
+  scratch cwd used a predictable pid+time name with
+  `create_dir_all`, so a pre-planted symlink/directory at that
+  path would be followed and reused, and early exits (bad
+  `--host-cmd` template, host spawn failure) leaked the whole
+  tree. Both now use exclusive `create_dir` with retry (0700 on
+  Unix) plus an RAII guard that removes the tree on every exit
+  path, restoring write permission on read-only leftovers
+  without following symlinks inside. `--host-isolated-home`
+  config dirs are also created up front and fail loudly instead
+  of pointing HOME at a nonexistent directory. How to use:
+  nothing changes in invocation; no temp tree is left behind
+  after a failed run.
+  临时工作区改为独占创建且必清理：`--host-exec` 根目录与
+  probe 草稿目录此前用可预测的 pid+时间命名加 `create_dir_all`，
+  预埋在该路径的 symlink/目录会被跟随复用，模板无效、宿主
+  启动失败等早退路径还会整树漏删。现在两者都用独占
+  `create_dir` 重试（Unix 0700）加 RAII guard，任何退出路径
+  都清理，宿主留下的只读文件会先恢复写权限再删、且不跟随
+  内部 symlink。`--host-isolated-home` 的配置目录也改为预先
+  创建、失败大声报错，不再把 HOME 指向不存在的目录。用法
+  不变；失败运行后不再残留临时目录。
+
 ## [0.2.56] - 2026-12-30
 
 ### Fixed / 修复

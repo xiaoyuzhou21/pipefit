@@ -1048,23 +1048,6 @@ pub fn run_host_cases(
         }
     }
 
-    // Isolated workspace: skills installed project-locally where
-    // the host discovers them; originals never touched.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let root = std::env::temp_dir().join(format!(
-        "pipefit-host-exec-{}-{}",
-        std::process::id(),
-        nanos
-    ));
-    let workspace = root.join("workspace");
-    let skills_root = if cfg.host == "codex" {
-        workspace.join(".agents/skills")
-    } else {
-        workspace.join(".claude/skills")
-    };
     // Skill names come from SKILL.md frontmatter (untrusted when
     // testing a third-party skill): a name like `../../x` or an
     // absolute path would make `skills_root.join(name)` escape the
@@ -1095,6 +1078,25 @@ pub fn run_host_cases(
             seen.push(n);
         }
     }
+    // Isolated workspace: skills installed project-locally where
+    // the host discovers them; originals never touched. The root
+    // is created exclusively (a pre-planted symlink/dir at a
+    // guessed path is never followed or reused) and the guard
+    // removes it on every exit path, including `?` early returns
+    // (bad template, host spawn failure) that used to leak it.
+    let root_guard = crate::probe::create_exclusive_temp_dir("pipefit-host-exec").map_err(|e| {
+        err3(
+            format!("cannot create isolated host-exec workspace: {e}. No host was run."),
+            format!("无法创建隔离的宿主回归工作区：{e}。未运行宿主。"),
+        )
+    })?;
+    let root = root_guard.path().to_path_buf();
+    let workspace = root.join("workspace");
+    let skills_root = if cfg.host == "codex" {
+        workspace.join(".agents/skills")
+    } else {
+        workspace.join(".claude/skills")
+    };
     let setup = (|| -> Result<(), String> {
         std::fs::create_dir_all(&skills_root)
             .map_err(|e| format!("cannot create {}: {e}", skills_root.display()))?;
@@ -1104,7 +1106,6 @@ pub fn run_host_cases(
         Ok(())
     })();
     if let Err(e) = setup {
-        let _ = std::fs::remove_dir_all(&root);
         return Err(err3(
             format!("host-exec workspace setup failed: {e}"),
             format!("宿主回归隔离工作区准备失败：{e}"),
@@ -1113,17 +1114,28 @@ pub fn run_host_cases(
 
     let mut envs: Vec<(String, String)> = Vec::new();
     if cfg.isolated_home || cfg.enterprise {
-        let home = root.join("home");
-        let _ = std::fs::create_dir_all(&home);
-        envs.push(("HOME".into(), home.display().to_string()));
-        envs.push((
-            "CODEX_HOME".into(),
-            root.join("codex-home").display().to_string(),
-        ));
-        envs.push((
-            "CLAUDE_CONFIG_DIR".into(),
-            root.join("claude-config").display().to_string(),
-        ));
+        // Create the isolated config dirs up front and fail loudly:
+        // pointing HOME at a directory that does not exist would
+        // silently change what the measurement means.
+        for (var, dir) in [
+            ("HOME", root.join("home")),
+            ("CODEX_HOME", root.join("codex-home")),
+            ("CLAUDE_CONFIG_DIR", root.join("claude-config")),
+        ] {
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                err3(
+                    format!(
+                        "cannot create isolated {var} directory {}: {e}. No host was run.",
+                        dir.display()
+                    ),
+                    format!(
+                        "无法创建隔离的 {var} 目录 {}：{e}。未运行宿主。",
+                        dir.display()
+                    ),
+                )
+            })?;
+            envs.push((var.into(), dir.display().to_string()));
+        }
     }
 
     // Availability + version first: a missing host must fail
@@ -1159,7 +1171,6 @@ pub fn run_host_cases(
         }
         Ok(out) => {
             let detail = first_line(&out.stderr);
-            let _ = std::fs::remove_dir_all(&root);
             return Err(err3(
                 format!(
                     "host `{}` is not usable: `{} --version` exited {:?}{}. No host run was performed and no record was fabricated; install/log in to the host or pass --host-bin/--host-cmd.",
@@ -1186,7 +1197,6 @@ pub fn run_host_cases(
             ));
         }
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&root);
             return Err(err3(
                 format!(
                     "host `{}` not found: cannot start `{}` ({e}). No host run was performed and no record was fabricated; install the host CLI or pass --host-bin/--host-cmd.",
@@ -1220,7 +1230,6 @@ pub fn run_host_cases(
                 Ok(out) => first_line(&format!("{}{}", out.stdout, out.stderr)),
                 Err(e) => e.to_string(),
             };
-            let _ = std::fs::remove_dir_all(&root);
             return Err(err3(
                 format!(
                     "host `codex` ({host_version}) is installed but not logged in (`codex login status`: {}). No case was run and no record was fabricated; run `codex login` first, then re-run --host-exec.",
@@ -1262,7 +1271,6 @@ pub fn run_host_cases(
             )
         })?;
             if out.timed_out {
-                let _ = std::fs::remove_dir_all(&root);
                 return Err(err3(
                 format!(
                     "host `{}` timed out after {}s on case `{}` (process group killed). Regression aborted; raise --host-timeout or check the host login.",
@@ -1279,7 +1287,6 @@ pub fn run_host_cases(
             if out.exit_code != Some(0) || obs.error.is_some() {
                 let detail = first_line(&combined_err);
                 let auth = looks_like_auth_failure(&combined_err);
-                let _ = std::fs::remove_dir_all(&root);
                 return Err(err3(
                 format!(
                     "host `{}` failed on case `{}` (exit {:?}{}): {}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.{}",
@@ -1331,7 +1338,6 @@ pub fn run_host_cases(
                 } else {
                     "宿主退出码为 0 但没有完成标记（result / turn.completed / actual_skill: 行）"
                 };
-                let _ = std::fs::remove_dir_all(&root);
                 return Err(err3(
                 format!("host `{}` on case `{}`: {why_en}. Regression aborted; this is an environment failure, not a trigger result, and no record was fabricated.", cfg.host, case.id),
                 format!("宿主 `{}` 在用例 `{}`：{why_zh}。回归已中止；这是环境失败、不是触发结果，未生成任何记录。", cfg.host, case.id),
@@ -1414,7 +1420,6 @@ pub fn run_host_cases(
             });
         }
     }
-    let _ = std::fs::remove_dir_all(&root);
     Ok(HostExecOutcome {
         runs,
         event_digests,
