@@ -9,6 +9,31 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.59] - 2026-12-31
+
+### Fixed / 修复
+
+- Windows timeouts now kill the whole process tree (issue #14).
+  On Windows both the CLI probe and `--host-exec` used to kill
+  only the leader process on timeout, leaving grandchildren
+  (a host's shell/tool subprocesses) running after pipefit
+  returned. The kill is now `taskkill /PID <pid> /T /F`, shared
+  by probe and host-exec instead of two copies, with the `/T`
+  pinned by a test on every platform. Known limit, documented:
+  `taskkill /T` needs the leader alive to enumerate
+  descendants, so grandchildren orphaned by an already-exited
+  leader can still escape. How to use: nothing changes in
+  invocation; a timed-out run on Windows no longer leaves its
+  subprocesses behind.
+  Windows 超时现在杀整个进程树（issue #14）。此前 Windows 上
+  CLI 探测与 `--host-exec` 超时都只杀 leader 进程，孙进程
+  （宿主的 shell/工具子进程）在 pipefit 返回后还会继续跑。
+  现在统一用 `taskkill /PID <pid> /T /F`，探测与宿主回归共用
+  一份实现，`/T` 由全平台测试钉住。已知限制已写明：
+  `taskkill /T` 需要 leader 活着才能枚举子孙，leader 已退出后
+  被孤儿化的孙进程仍可能逃过。用法不变；Windows 上超时运行
+  不再留下子进程。
+
 ## [0.2.58] - 2026-12-31
 
 ### Fixed / 修复

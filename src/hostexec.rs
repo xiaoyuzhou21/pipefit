@@ -30,11 +30,12 @@
 //! record's note says which basis decided it.
 
 use crate::json::{self, Json};
+use crate::probe::kill_tree;
 use crate::sha256::sha256_hex;
 use crate::skilltest::{detect_source, Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -143,25 +144,6 @@ fn read_capped<R: Read + Send + 'static>(mut pipe: R) -> SharedBuf {
         }
     });
     shared
-}
-
-fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let pgid = child.id();
-        let killed = Command::new("/bin/kill")
-            .args(["-KILL", "--", &format!("-{pgid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if killed {
-            return;
-        }
-    }
-    let _ = child.kill();
 }
 
 fn run_capped(

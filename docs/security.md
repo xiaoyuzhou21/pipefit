@@ -33,8 +33,8 @@ what the `no-ansi` check measures.
 Two explicit exceptions: `skill test --host-exec <host>` drives your
 local host CLI per case in a fresh isolated temp workspace per
 case/attempt (project-local
-skill install, closed stdin, per-case timeout with process-group
-kill, capped output; Codex read-only sandbox, Claude Code with no
+skill install, closed stdin, per-case timeout with process-tree
+kill (process group on Unix, `taskkill /T` on Windows), capped output; Codex read-only sandbox, Claude Code with no
 permission bypass). It never runs without the flag. And
 `pipefit describe mcp --probe` spawns the MCP
 server command *from your own config* and sends it `initialize` +
@@ -67,7 +67,10 @@ before sharing it publicly.
 group and pipefit kills that group on timeout, but a grandchild that
 calls `setsid` (or otherwise leaves the group) escapes that kill:
 pipefit still returns within its bounded timeout instead of hanging,
-but such a detached process may keep running afterwards. Scores and
+but such a detached process may keep running afterwards. On Windows
+the timeout kill is `taskkill /T`, which needs the leader alive to
+enumerate descendants, so grandchildren orphaned by an already-exited
+leader can likewise escape it. Scores and
 lint findings are heuristics with evidence attached, not verdicts.
 
 **Release integrity — checksums yes, signatures no.** Every release
@@ -121,7 +124,7 @@ stderr 走管道、每个探针 3 秒硬超时（超时的进程会被杀掉，�
 
 两个明说的例外：`skill test --host-exec <宿主>` 在每条用例/每次
 重复全新的隔离临时工作区调用本机宿主逐条跑用例（skill 项目本地安装、stdin 关闭、单条超时
-杀进程组、输出有上限；Codex 只读沙箱、Claude Code 无权限绕过），
+杀进程树（Unix 杀进程组、Windows 用 `taskkill /T`）、输出有上限；Codex 只读沙箱、Claude Code 无权限绕过），
 不加该参数绝不运行；以及 `pipefit describe mcp --probe` 会启动*你自己配置里*
 的 MCP server 命令，向它发送 `initialize` + `tools/list` 来实测工具
 定义账单。这只在你显式加 `--probe` 时发生——默认情况下 `describe`
@@ -145,7 +148,9 @@ dry-run diff，加 `--apply` 才写 `SKILL.md`（同目录临时文件 + rename�
 **已知限制。** Unix 上每个探针在独立进程组中运行，超时时 pipefit
 会杀掉整个进程组；但孙进程若调用 `setsid`（或以其他方式脱离进程
 组），就能逃过这次清理：pipefit 仍会在有界超时内返回、不会挂死，
-但脱组进程可能在 pipefit 返回后继续残留运行。分数和 lint 结论都是
+但脱组进程可能在 pipefit 返回后继续残留运行。Windows 上超时清理用
+`taskkill /T`，需要 leader 还活着才能枚举子孙进程；leader 已退出后
+被孤儿化的孙进程同样可能逃过清理。分数和 lint 结论都是
 附判定依据的启发式判断，不是终审裁决。
 
 **发布完整性——有校验和，没有签名。** 每个 Release 都附

@@ -191,16 +191,44 @@ fn read_capped(mut pipe: impl Read + Send + 'static) -> SharedBuf {
     shared
 }
 
-/// Kill the child's whole process group (Unix) so grandchildren that
-/// inherited our pipes cannot keep pipefit hanging. std has no signal
-/// API and we forbid unsafe, so we invoke /bin/kill with an argv array
-/// (never a shell). Falls back to killing just the child.
-fn kill_tree(child: &mut Child) {
+/// Arguments for the Windows tree kill: `/T` takes the child's whole
+/// descendant tree with it, `/F` forces it. Kept as a pure function
+/// so the `/T` (the part that used to be missing) is pinned by a
+/// test on every platform, not only on Windows CI.
+#[cfg(any(windows, test))]
+fn taskkill_args(pid: u32) -> [String; 4] {
+    ["/PID".into(), pid.to_string(), "/T".into(), "/F".into()]
+}
+
+/// Kill the child's whole process tree so grandchildren that
+/// inherited our pipes cannot keep pipefit hanging or running after
+/// a timeout. std has no signal/tree-kill API and we forbid unsafe,
+/// so we invoke the platform tool with an argv array (never a
+/// shell): `/bin/kill` on the process group on Unix, `taskkill /T`
+/// on Windows. Falls back to killing just the child. Note the
+/// Windows form needs the leader alive to enumerate descendants;
+/// grandchildren orphaned by an already-exited leader can escape
+/// it (documented in docs/security.md).
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
         let pgid = child.id();
         let killed = Command::new("/bin/kill")
             .args(["-KILL", "--", &format!("-{}", pgid)])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if killed {
+            return;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let killed = Command::new("taskkill")
+            .args(taskkill_args(child.id()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -2091,6 +2119,12 @@ mod tests {
             Some("2.0.1")
         );
         assert_eq!(find_semver("no version here"), None);
+    }
+    #[test]
+    fn taskkill_args_kill_the_whole_tree() {
+        // /T is the point: without it Windows timeouts killed only
+        // the leader and left grandchildren running (issue #14).
+        assert_eq!(taskkill_args(1234), ["/PID", "1234", "/T", "/F"]);
     }
     #[test]
     fn grades() {

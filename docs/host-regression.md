@@ -52,7 +52,7 @@ outside the set under test fails with exit 2 before any host runs.
 `--host-exec` 是显式 opt-in，运行前打印警告：**可能消耗模型额度、可能访问网络、
 可能调用本机工具、不是安全沙箱。** 默认每条用例/每次重复全新隔离临时工作区
 （隔离 HOME 同样每条全新，上一条的写入不污染下一条）、skill 项目本地安装、
-stdin 关闭、超时杀进程组、输出上限；Codex 只读 sandbox + ephemeral +
+stdin 关闭、超时杀进程树（Unix 进程组 / Windows `taskkill /T`）、输出上限；Codex 只读 sandbox + ephemeral +
 ignore-user-config；Claude Code 默认权限（永不 bypass）。
 
 企业模式 `--host-enterprise`：临时工作区 + 临时 HOME + 环境清洗

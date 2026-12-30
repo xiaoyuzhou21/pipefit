@@ -309,7 +309,7 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   （Codex `.agents/skills/`、Claude Code `.claude/skills/`），
   原件不动（拷贝与打包同上限：1000 文件 / 50 MiB 总计 /
   10 MiB 单文件，另有深度上限；符号链接与特殊文件直接报错
-  退出 3，绝不静默跳过装出残缺 skill）；stdin 关闭；单条超时（默认 180 秒）杀进程组；
+  退出 3，绝不静默跳过装出残缺 skill）；stdin 关闭；单条超时（默认 180 秒）杀进程树（Unix 进程组 / Windows `taskkill /T`）；
   输出每流上限 1 MiB 并在记录 note 标注截断；Codex 固定
   `exec --json --ephemeral --ignore-user-config --ignore-rules
   -s read-only -- <prompt>`，Claude Code 用 `-p --output-format
@@ -356,7 +356,7 @@ project-local discovery dir under the same limits as packing —
 a symlink or special file is an exit-3 error, never a silent
 skip that would install an incomplete skill — originals
 untouched, stdin closed,
-per-case timeout with process-group kill, 1 MiB/stream output
+per-case timeout with process-tree kill (Unix process group / Windows `taskkill /T`), 1 MiB/stream output
 cap noted in the record). Codex is pinned to `exec --json
 --ephemeral --ignore-user-config --ignore-rules -s read-only
 -- <prompt>`; Claude Code runs `-p --output-format stream-json

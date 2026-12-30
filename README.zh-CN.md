@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.58
+      - uses: xiaoyuzhou21/pipefit@v0.2.59
         with:
           skill-dir: ./my-skill
           lang: zh
