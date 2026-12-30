@@ -329,7 +329,10 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   未登录、超时、宿主报错退出 3（环境失败，非触发判定），
   中英报错且绝不生成伪记录。Codex 先查 `login status` 快速
   失败（未登录时 `codex exec` 可能挂起）。`--host-out` 写出的
-  记录可直接用 `--host-run` 回读对比。
+  记录可直接用 `--host-run` 回读对比：写盘前先自检往返解析
+  与实测逐条相等（名为 `none` 的 skill、含逗号的工具名都
+  不会被改义），且原子写盘（同目录临时文件+重命名），
+  中途失败不会截断旧证据文件。
 
 `--host-exec claude-code|codex` makes pipefit drive your locally
 installed, logged-in host CLI itself: one fresh session per
@@ -366,7 +369,12 @@ exits 1; `--fail-on-deviation` also gates sim-vs-host
 deviation; missing host / not logged in / timeout / host error
 exits 3 (environment failure, not a trigger verdict) with a
 bilingual message and no fabricated record. `--host-out`
-records round-trip through `--host-run`.
+records round-trip through `--host-run`: before writing, the
+rendered file is parsed back and must equal the observed
+records exactly (a skill literally named `none`, tool names
+with commas — nothing is reinterpreted), and the write is
+atomic (temp file in the same directory + rename), so a
+mid-write failure never truncates the previous evidence file.
 
 ## 兼容性矩阵 / Compatibility matrix
 

@@ -1036,6 +1036,41 @@ fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
+/// Write `text` to `path` atomically: a temp file in the same
+/// directory, then rename over the target. A crash or a full
+/// disk mid-write must not truncate the previous `--host-out`
+/// evidence file into a half-record that later reads as data;
+/// either the old file or the complete new one survives. The
+/// temp name carries the pid so concurrent runs do not collide,
+/// and it is removed on any failure.
+fn write_atomically(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
+    })?;
+    let tmp_name = format!(
+        ".{}.pipefit-tmp-{}",
+        file_name.to_string_lossy(),
+        std::process::id()
+    );
+    let tmp_path = match dir {
+        Some(d) => d.join(tmp_name),
+        None => std::path::PathBuf::from(tmp_name),
+    };
+    let result = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp_path, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    result
+}
+
 fn usage_error(msg: &str, lang: Lang) -> ExitCode {
     eprintln!("{}: {}", lang.pick("error", "错误"), msg);
     eprintln!(
@@ -3462,21 +3497,36 @@ fn cmd_skill_test(opts: &Opts, lang: Lang) -> ExitCode {
         if let Some(out_path) = &opts.host_out {
             let text = hostexec::render_host_runs(&outcome.runs);
             // Round-trip guard: never write a record file our own
-            // parser would reject.
-            if let Err(e) = skilltest::parse_host_runs(&text) {
-                return internal_error(
-                    &match lang {
-                        Lang::Zh => format!("生成的 host-run 记录自检失败，未写盘：{e}"),
-                        Lang::En => {
-                            format!(
-                                "generated host-run records failed self-check, not written: {e}"
-                            )
-                        }
-                    },
-                    lang,
-                );
+            // parser would reject *or read back as different
+            // records* (a skill literally named `none`, a tool
+            // name with a comma, ...). Parseable is not enough —
+            // the evidence on disk must be the evidence observed.
+            match skilltest::parse_host_runs(&text) {
+                Ok(parsed) if parsed == outcome.runs => {}
+                Ok(_) => {
+                    return internal_error(
+                        lang.pick(
+                            "generated host-run records do not round-trip unchanged, not written",
+                            "生成的 host-run 记录往返解析后与实测不一致，未写盘",
+                        ),
+                        lang,
+                    );
+                }
+                Err(e) => {
+                    return internal_error(
+                        &match lang {
+                            Lang::Zh => format!("生成的 host-run 记录自检失败，未写盘：{e}"),
+                            Lang::En => {
+                                format!(
+                                    "generated host-run records failed self-check, not written: {e}"
+                                )
+                            }
+                        },
+                        lang,
+                    );
+                }
             }
-            if let Err(e) = std::fs::write(out_path, &text) {
+            if let Err(e) = write_atomically(out_path, &text) {
                 return internal_error(
                     &match lang {
                         Lang::Zh => format!("无法写入 {}：{e}", out_path.display()),
@@ -4756,6 +4806,27 @@ fn run() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn write_atomically_replaces_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("pipefit-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("host-run.yaml");
+        std::fs::write(&path, "old evidence\n").unwrap();
+        write_atomically(&path, "new evidence\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new evidence\n");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("pipefit-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file left behind");
+        // A target in a missing directory fails without creating
+        // anything (and without touching the existing file).
+        assert!(write_atomically(&dir.join("nope/host-run.yaml"), "x").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new evidence\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn json_escaping() {
         assert_eq!(json_escape("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");

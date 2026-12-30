@@ -9,6 +9,39 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.55] - 2026-12-30
+
+### Fixed / 修复
+
+- Host-run records now round-trip exactly (issue #14):
+  `expect_skill`/`actual_skill` were rendered bare, so a skill
+  literally named `none`/`null`/`~` (or containing ` #`) read
+  back as "no trigger" — a triggered skill recorded as
+  never-triggered. Rendering now quotes only what plain YAML
+  would reinterpret (ordinary names stay bare, existing records
+  byte-identical), the parser reads quoted `"none"` as a literal
+  name in cases and records (JSON: string `"none"` is literal,
+  only `null` means no skill), and `tool_calls` items with
+  commas/brackets/` #` are quoted and parsed item-for-item
+  instead of being mangled into different tool names. The
+  `--host-out` self-check now requires parse-back equality with
+  the observed records, not just parseability, and the write is
+  atomic (temp file + rename in the same directory), so a
+  mid-write failure cannot truncate the previous evidence file.
+  How to use: nothing changes in invocation; hand-written
+  records keep working, and to name a skill `none` write
+  `actual_skill: "none"`. 宿主记录往返不再改义：名为
+  `none`/`null`/`~` 或含 ` #` 的 skill 以前裸写、回读成
+  「没触发」，现在渲染时只给会被 YAML 改义的名字加引号
+  （普通名字仍裸写、旧记录逐字节不变），解析端把带引号的
+  `"none"` 读作字面 skill 名（JSON 里字符串 `"none"` 同理，
+  只有 `null` 表示无 skill）；`tool_calls` 含逗号/括号的
+  工具名改为带引号逐项回读，不再被改成别的工具名。
+  `--host-out` 写盘前自检升级为往返逐条相等（不只是能
+  解析），且原子写盘，中途失败不截断旧证据文件。用法
+  不变；手写记录照旧，skill 名为 none 时写
+  `actual_skill: "none"`。
+
 ## [0.2.54] - 2026-12-30
 
 ### Fixed / 修复

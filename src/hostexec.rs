@@ -1448,19 +1448,18 @@ pub fn render_host_runs(runs: &[HostRun]) -> String {
         if let Some(expect) = &r.expect_skill {
             s.push_str(&format!(
                 "    expect_skill: {}\n",
-                expect.as_deref().unwrap_or("none")
+                crate::skilltest::skill_ref_scalar(expect.as_deref())
             ));
         }
         s.push_str(&format!(
             "    actual_skill: {}\n",
-            r.actual.as_deref().unwrap_or("none")
+            crate::skilltest::skill_ref_scalar(r.actual.as_deref())
         ));
         if let Some(calls) = &r.tool_calls {
-            let safe: Vec<String> = calls
-                .iter()
-                .map(|c| c.replace(',', " ").replace('[', "(").replace(']', ")"))
-                .collect();
-            s.push_str(&format!("    tool_calls: [{}]\n", safe.join(", ")));
+            s.push_str(&format!(
+                "    tool_calls: {}\n",
+                crate::skilltest::tool_calls_scalar(calls)
+            ));
         }
         if let Some(o) = r.outcome_matches_expected {
             s.push_str(&format!("    outcome_matches_expected: {o}\n"));
@@ -1810,6 +1809,41 @@ mod tests {
         let text = render_host_runs(&runs);
         let parsed = parse_host_runs(&text).unwrap();
         assert_eq!(parsed, runs);
+    }
+
+    #[test]
+    fn render_round_trips_literal_none_and_odd_tool_names() {
+        // A skill literally named `none` and tool names with
+        // commas/brackets must survive render -> parse unchanged,
+        // not come back as no-trigger / different tools (#14).
+        let runs = vec![HostRun {
+            case_id: "c1".into(),
+            host: "codex".into(),
+            host_version: "1".into(),
+            model: "m".into(),
+            model_version: None,
+            date: "2026-01-01".into(),
+            prompt: None,
+            expect_skill: Some(Some("none".into())),
+            actual: Some("none".into()),
+            tool_calls: Some(vec!["a,b".into(), "x]y".into()]),
+            outcome_matches_expected: Some(true),
+            lang: None,
+            note: None,
+            os: None,
+            pipefit_version: None,
+            skill_version: None,
+            skill_commit: None,
+            prompt_sha256: None,
+            permission_mode: None,
+            network_mode: None,
+            exit_reason: None,
+            result_sha256: None,
+            attempt: None,
+        }];
+        let text = render_host_runs(&runs);
+        assert!(text.contains("actual_skill: \"none\""));
+        assert_eq!(parse_host_runs(&text).unwrap(), runs);
     }
 
     #[test]

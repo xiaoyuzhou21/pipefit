@@ -56,12 +56,10 @@ pub struct Case {
 /// A bare top-level list (no `cases:` header) is also accepted.
 pub fn parse_cases(text: &str) -> Result<Vec<Case>, String> {
     let mut cases: Vec<Case> = Vec::new();
-    let mut current: Option<Vec<(String, String, usize)>> = None;
+    let mut current: Option<Vec<Field>> = None;
     let mut seen_cases_header = false;
 
-    let finish = |current: &mut Option<Vec<(String, String, usize)>>,
-                  cases: &mut Vec<Case>|
-     -> Result<(), String> {
+    let finish = |current: &mut Option<Vec<Field>>, cases: &mut Vec<Case>| -> Result<(), String> {
         if let Some(fields) = current.take() {
             cases.push(case_from_fields(fields, cases.len() + 1)?);
         }
@@ -94,7 +92,7 @@ pub fn parse_cases(text: &str) -> Result<Vec<Case>, String> {
         }
         if indent == 0 && current.is_none() {
             // Top-level metadata before the case list.
-            let (key, value) = split_kv(trimmed, lineno)?;
+            let Field { key, value, .. } = split_kv(trimmed, lineno)?;
             match key.as_str() {
                 "cases" => {
                     if !value.is_empty() {
@@ -145,30 +143,52 @@ pub fn parse_cases(text: &str) -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
-fn split_kv(s: &str, lineno: usize) -> Result<(String, String), String> {
+/// One `key: value` field. `value` is the decoded scalar;
+/// `quoted` records whether the source wrote it as a quoted
+/// scalar (so `"none"` stays a literal skill name while bare
+/// `none` means no skill); `raw` is the undecoded text, which
+/// `tool_calls` needs because a quoted item may contain ` #`
+/// that plain-scalar decoding would cut as a comment.
+struct Field {
+    key: String,
+    value: String,
+    lineno: usize,
+    quoted: bool,
+    raw: String,
+}
+
+fn split_kv(s: &str, lineno: usize) -> Result<Field, String> {
     let (k, v) = s
         .split_once(':')
         .ok_or_else(|| format!("line {lineno}: expected `key: value`, got `{s}`"))?;
-    Ok((
-        k.trim().to_string(),
-        crate::skill::decode_yaml_scalar(v.trim()),
-    ))
+    let raw = v.trim();
+    let value = crate::skill::decode_yaml_scalar(raw);
+    // A successfully decoded quoted scalar differs from its raw
+    // text (quotes stripped); an unterminated quote is returned
+    // verbatim by the decoder and stays a plain value.
+    let quoted = (raw.starts_with('"') || raw.starts_with('\'')) && value != raw;
+    Ok(Field {
+        key: k.trim().to_string(),
+        value,
+        lineno,
+        quoted,
+        raw: raw.to_string(),
+    })
 }
 
-fn push_field(
-    current: &mut Option<Vec<(String, String, usize)>>,
-    s: &str,
-    lineno: usize,
-) -> Result<(), String> {
-    let (key, value) = split_kv(s, lineno)?;
+fn push_field(current: &mut Option<Vec<Field>>, s: &str, lineno: usize) -> Result<(), String> {
+    let field = split_kv(s, lineno)?;
     let fields = match current {
         Some(f) => f,
         None => return Err(format!("line {lineno}: field outside a case item")),
     };
-    if fields.iter().any(|(k, _, _)| *k == key) {
-        return Err(format!("line {lineno}: duplicate key `{key}` in one case"));
+    if fields.iter().any(|f| f.key == field.key) {
+        return Err(format!(
+            "line {lineno}: duplicate key `{}` in one case",
+            field.key
+        ));
     }
-    fields.push((key, value, lineno));
+    fields.push(field);
     Ok(())
 }
 
@@ -178,9 +198,17 @@ fn push_field(
 /// `--record` template ships `actual_skill: ""`, and treating
 /// that as "nothing triggered" would let a half-filled template
 /// parse as a measured no-trigger observation.
-fn parse_skill_ref(value: &str, key: &str, lineno: usize) -> Result<Option<String>, String> {
+fn parse_skill_ref(
+    value: &str,
+    quoted: bool,
+    key: &str,
+    lineno: usize,
+) -> Result<Option<String>, String> {
     match value {
-        "none" | "null" | "~" => Ok(None),
+        // Only the bare form means "no skill": a quoted "none"
+        // is a skill literally named none, and rendering writes
+        // it quoted so the record round-trips unchanged.
+        "none" | "null" | "~" if !quoted => Ok(None),
         _ if value.trim().is_empty() => Err(format!(
             "line {lineno}: `{key}` is empty (a skill name, or `none` for no skill)"
         )),
@@ -188,17 +216,26 @@ fn parse_skill_ref(value: &str, key: &str, lineno: usize) -> Result<Option<Strin
     }
 }
 
-fn case_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<Case, String> {
+fn case_from_fields(fields: Vec<Field>, n: usize) -> Result<Case, String> {
     let mut id = None;
     let mut prompt = None;
     let mut expect: Option<Option<String>> = None;
     let mut lang = None;
     let mut host = None;
-    for (key, value, lineno) in fields {
+    for Field {
+        key,
+        value,
+        lineno,
+        quoted,
+        ..
+    } in fields
+    {
         match key.as_str() {
             "id" => id = Some(value),
             "prompt" => prompt = Some(value),
-            "expect_skill" => expect = Some(parse_skill_ref(&value, "expect_skill", lineno)?),
+            "expect_skill" => {
+                expect = Some(parse_skill_ref(&value, quoted, "expect_skill", lineno)?)
+            }
             "lang" => lang = Some(value),
             "host" => {
                 let h = value.to_ascii_lowercase();
@@ -675,16 +712,15 @@ pub fn parse_host_runs(text: &str) -> Result<Vec<HostRun>, String> {
         return parse_host_runs_json(text);
     }
     let mut runs: Vec<HostRun> = Vec::new();
-    let mut current: Option<Vec<(String, String, usize)>> = None;
+    let mut current: Option<Vec<Field>> = None;
 
-    let finish = |current: &mut Option<Vec<(String, String, usize)>>,
-                  runs: &mut Vec<HostRun>|
-     -> Result<(), String> {
-        if let Some(fields) = current.take() {
-            runs.push(host_run_from_fields(fields, runs.len() + 1)?);
-        }
-        Ok(())
-    };
+    let finish =
+        |current: &mut Option<Vec<Field>>, runs: &mut Vec<HostRun>| -> Result<(), String> {
+            if let Some(fields) = current.take() {
+                runs.push(host_run_from_fields(fields, runs.len() + 1)?);
+            }
+            Ok(())
+        };
 
     for (idx, raw) in text.lines().enumerate() {
         let lineno = idx + 1;
@@ -711,7 +747,7 @@ pub fn parse_host_runs(text: &str) -> Result<Vec<HostRun>, String> {
             continue;
         }
         if indent == 0 && current.is_none() {
-            let (key, value) = split_kv(trimmed, lineno)?;
+            let Field { key, value, .. } = split_kv(trimmed, lineno)?;
             match key.as_str() {
                 "runs" => {
                     if !value.is_empty() {
@@ -792,13 +828,106 @@ fn valid_calendar_date(value: &str) -> bool {
 /// Parse an inline list scalar: `[Read, Bash]`, `Read, Bash`, or
 /// `none`/`[]` for an explicitly empty list.
 fn parse_inline_list(value: &str) -> Vec<String> {
-    let v = value.trim().trim_matches(|c| c == '[' || c == ']');
-    if v.is_empty() || matches!(v, "none" | "null" | "~") {
+    // Quote-aware: a quoted item may contain commas, brackets or
+    // ` #` (`["a,b", "x]y"]` is two tools, not three), and a
+    // trailing ` # comment` outside quotes/brackets is dropped.
+    let mut body = String::new();
+    let mut chars = value.trim().chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('"') => {
+                body.push(c);
+                if c == '\\' {
+                    if let Some(esc) = chars.next() {
+                        body.push(esc);
+                    }
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                body.push(c);
+                if c == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        if let Some(c) = chars.next() {
+                            body.push(c);
+                        }
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ => {
+                if c == '#' && depth == 0 && (prev == ' ' || prev == '\t') {
+                    break;
+                }
+                match c {
+                    '"' | '\'' => quote = Some(c),
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    _ => {}
+                }
+                body.push(c);
+            }
+        }
+        prev = c;
+    }
+    let v = body.trim();
+    let inner = if v.starts_with('[') && v.ends_with(']') {
+        v[1..v.len() - 1].trim()
+    } else {
+        v
+    };
+    if inner.is_empty() || matches!(inner, "none" | "null" | "~") {
         return Vec::new();
     }
-    v.split(',')
-        .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|s| !s.is_empty())
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut chars = inner.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('"') => {
+                cur.push(c);
+                if c == '\\' {
+                    if let Some(esc) = chars.next() {
+                        cur.push(esc);
+                    }
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                cur.push(c);
+                if c == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        if let Some(c) = chars.next() {
+                            cur.push(c);
+                        }
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ if c == ',' => {
+                items.push(std::mem::take(&mut cur));
+            }
+            _ => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                }
+                cur.push(c);
+            }
+        }
+    }
+    items.push(cur);
+    items
+        .iter()
+        .map(|item| crate::skill::decode_yaml_scalar(item.trim()))
+        .filter(|item| !item.is_empty() || items.len() == 1)
         .collect()
 }
 
@@ -813,7 +942,7 @@ fn check_sha256(value: &str, key: &str, lineno: usize) -> Result<String, String>
     }
 }
 
-fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Result<HostRun, String> {
+fn host_run_from_fields(fields: Vec<Field>, n: usize) -> Result<HostRun, String> {
     let mut case_id = None;
     let mut host = None;
     let mut host_version = None;
@@ -837,7 +966,14 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
     let mut exit_reason = None;
     let mut result_sha256 = None;
     let mut attempt: Option<u32> = None;
-    for (key, value, lineno) in fields {
+    for Field {
+        key,
+        value,
+        lineno,
+        quoted,
+        raw,
+    } in fields
+    {
         match key.as_str() {
             "case" => case_id = Some(value),
             "host" => {
@@ -863,7 +999,9 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                 }
                 date = Some(value);
             }
-            "actual_skill" => actual = Some(parse_skill_ref(&value, "actual_skill", lineno)?),
+            "actual_skill" => {
+                actual = Some(parse_skill_ref(&value, quoted, "actual_skill", lineno)?)
+            }
             "model_version" => model_version = Some(value).filter(|s| !s.trim().is_empty()),
             "prompt" => {
                 if value.trim().is_empty() {
@@ -873,8 +1011,10 @@ fn host_run_from_fields(fields: Vec<(String, String, usize)>, n: usize) -> Resul
                 }
                 prompt = Some(value);
             }
-            "expect_skill" => expect_skill = Some(parse_skill_ref(&value, "expect_skill", lineno)?),
-            "tool_calls" => tool_calls = Some(parse_inline_list(&value)),
+            "expect_skill" => {
+                expect_skill = Some(parse_skill_ref(&value, quoted, "expect_skill", lineno)?)
+            }
+            "tool_calls" => tool_calls = Some(parse_inline_list(&raw)),
             "outcome_matches_expected" => {
                 outcome_matches_expected = Some(match value.to_ascii_lowercase().as_str() {
                     "true" | "yes" => true,
@@ -995,19 +1135,25 @@ fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
         let crate::json::Json::Obj(pairs) = item else {
             return Err(format!("host run {n}: each record must be a JSON object"));
         };
-        let mut fields: Vec<(String, String, usize)> = Vec::new();
+        let mut fields: Vec<Field> = Vec::new();
         for (key, v) in pairs {
-            if fields.iter().any(|(k, _, _)| k == key) {
+            if fields.iter().any(|f| f.key == *key) {
                 return Err(format!("host run {n}: duplicate key `{key}`"));
             }
-            let scalar = match (key.as_str(), v) {
-                (_, crate::json::Json::Str(s)) => s.clone(),
-                ("actual_skill" | "expect_skill", crate::json::Json::Null) => "none".into(),
-                ("outcome_matches_expected", crate::json::Json::Bool(b)) => b.to_string(),
+            // A JSON string is a literal name (`"none"` is a
+            // skill called none); only JSON null means no skill.
+            let (scalar, quoted) = match (key.as_str(), v) {
+                (_, crate::json::Json::Str(s)) => (s.clone(), true),
+                ("actual_skill" | "expect_skill", crate::json::Json::Null) => {
+                    ("none".into(), false)
+                }
+                ("outcome_matches_expected", crate::json::Json::Bool(b)) => {
+                    (b.to_string(), false)
+                }
                 ("attempt", crate::json::Json::Num(n))
                     if n.fract() == 0.0 && *n >= 1.0 && *n <= u32::MAX as f64 =>
                 {
-                    (*n as u32).to_string()
+                    ((*n as u32).to_string(), false)
                 }
                 ("tool_calls", crate::json::Json::Arr(a)) => {
                     let mut names = Vec::new();
@@ -1020,7 +1166,7 @@ fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
                                 .to_string(),
                         );
                     }
-                    format!("[{}]", names.join(", "))
+                    (tool_calls_scalar(&names), false)
                 }
                 _ => {
                     return Err(format!(
@@ -1028,7 +1174,13 @@ fn parse_host_runs_json(text: &str) -> Result<Vec<HostRun>, String> {
                     ))
                 }
             };
-            fields.push((key.clone(), scalar, n));
+            fields.push(Field {
+                key: key.clone(),
+                raw: scalar.clone(),
+                value: scalar,
+                lineno: n,
+                quoted,
+            });
         }
         runs.push(host_run_from_fields(fields, n)?);
     }
@@ -1069,7 +1221,7 @@ pub fn render_host_run_template(cases: &[Case], hosts: &[&str]) -> String {
             s.push_str(&format!("    prompt: {}\n", lock_scalar(&case.prompt)));
             s.push_str(&format!(
                 "    expect_skill: {}\n",
-                case.expect.as_deref().unwrap_or("none")
+                skill_ref_scalar(case.expect.as_deref())
             ));
             s.push_str("    actual_skill: \"\"  # 填实际触发的 skill，没触发填 none\n");
             s.push_str("    # tool_calls: []  # 可选：实际调用的工具，如 [Read, Bash]\n");
@@ -1477,6 +1629,12 @@ fn lock_scalar(s: &str) -> String {
     if plain_ok {
         return s.to_string();
     }
+    quote_yaml_scalar(s)
+}
+
+/// Double-quoted YAML scalar with escapes `decode_yaml_scalar`
+/// reverses, for values plain form would reinterpret.
+fn quote_yaml_scalar(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -1492,6 +1650,46 @@ fn lock_scalar(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// Render an `expect_skill`/`actual_skill` value so it parses
+/// back as the same skill reference: `None` is bare `none`; a
+/// name plain YAML would reinterpret — literally `none`/`null`/
+/// `~`, or anything `lock_scalar` already quotes (` #` tails,
+/// leading quotes) — is double-quoted, which the parser reads
+/// as a literal name. Ordinary names stay bare, so existing
+/// records are byte-identical.
+pub(crate) fn skill_ref_scalar(name: Option<&str>) -> String {
+    match name {
+        None => "none".to_string(),
+        Some(name) if matches!(name, "none" | "null" | "~") => quote_yaml_scalar(name),
+        Some(name) => lock_scalar(name),
+    }
+}
+
+/// Render `tool_calls` as an inline list that parses back
+/// item-for-item: items containing commas, brackets, quotes or
+/// ` #` are double-quoted instead of being mangled into
+/// different tool names, and a lone `none`/`null`/`~` is quoted
+/// so it is not read back as an empty list.
+pub(crate) fn tool_calls_scalar(calls: &[String]) -> String {
+    let items: Vec<String> = calls
+        .iter()
+        .map(|name| {
+            let plain_ok = !name.is_empty()
+                && name.trim() == name
+                && !name
+                    .chars()
+                    .any(|c| matches!(c, ',' | '[' | ']' | '"' | '\'' | '#') || c.is_control())
+                && !(calls.len() == 1 && matches!(name.as_str(), "none" | "null" | "~"));
+            if plain_ok {
+                name.clone()
+            } else {
+                quote_yaml_scalar(name)
+            }
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
 }
 
 /// Render a deterministic skill.lock (no timestamps: same folder +
@@ -1820,7 +2018,9 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("- ") {
-            let (k, v) = split_kv(rest, lineno)?;
+            let Field {
+                key: k, value: v, ..
+            } = split_kv(rest, lineno)?;
             match section {
                 Section::Files => {
                     finish_entry(&mut current, &mut files)?;
@@ -1859,7 +2059,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             }
             continue;
         }
-        let (key, value) = split_kv(trimmed, lineno)?;
+        let Field { key, value, .. } = split_kv(trimmed, lineno)?;
         // Inside `regression:` every key but the closing `files:`
         // header is a regression field — including `model:`,
         // which at top level is the audit model. The section, not
@@ -2709,6 +2909,58 @@ mod tests {
             Deviation::SimUnderpredict
         );
         assert_eq!(classify_deviation(&s("a"), &s("b")), Deviation::WrongSkill);
+    }
+
+    #[test]
+    fn quoted_none_is_a_literal_skill_name() {
+        // Bare none/null/~ mean "no skill"; quoted "none" is a
+        // skill literally named none and must not be read back
+        // as no-trigger (issue #14 record round-trip).
+        let cases = parse_cases(
+            "- prompt: \"x\"\n  expect_skill: \"none\"\n- prompt: \"y\"\n  expect_skill: none\n",
+        )
+        .unwrap();
+        assert_eq!(cases[0].expect.as_deref(), Some("none"));
+        assert_eq!(cases[1].expect, None);
+
+        let runs = parse_host_runs(
+            "- case: c1\n  host: codex\n  host_version: \"1\"\n  model: m\n  date: 2026-01-01\n  expect_skill: \"weird #name\"\n  actual_skill: \"null\"\n  tool_calls: [\"a,b\", \"x]y\", \"tool #1\"] # observed\n- case: c2\n  host: codex\n  host_version: \"1\"\n  model: m\n  date: 2026-01-01\n  actual_skill: none\n  tool_calls: [\"none\"]\n",
+        )
+        .unwrap();
+        assert_eq!(runs[0].expect_skill, Some(Some("weird #name".to_string())));
+        assert_eq!(runs[0].actual.as_deref(), Some("null"));
+        assert_eq!(
+            runs[0].tool_calls,
+            Some(vec![
+                "a,b".to_string(),
+                "x]y".to_string(),
+                "tool #1".to_string()
+            ])
+        );
+        assert_eq!(runs[1].actual, None);
+        assert_eq!(runs[1].tool_calls, Some(vec!["none".to_string()]));
+
+        // JSON: string "none" is literal, null is no skill, and
+        // tool names keep their commas.
+        let json = parse_host_runs(
+            r#"[{"case":"c","host":"codex","host_version":"1","model":"m","date":"2026-01-01","expect_skill":null,"actual_skill":"none","tool_calls":["a,b"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(json[0].expect_skill, Some(None));
+        assert_eq!(json[0].actual.as_deref(), Some("none"));
+        assert_eq!(json[0].tool_calls, Some(vec!["a,b".to_string()]));
+
+        // Rendering quotes only what plain form would
+        // reinterpret; ordinary names stay bare.
+        assert_eq!(skill_ref_scalar(None), "none");
+        assert_eq!(skill_ref_scalar(Some("csv-review")), "csv-review");
+        assert_eq!(skill_ref_scalar(Some("none")), "\"none\"");
+        assert_eq!(tool_calls_scalar(&["Read".into()]), "[Read]");
+        assert_eq!(tool_calls_scalar(&["none".into()]), "[\"none\"]");
+        assert_eq!(
+            tool_calls_scalar(&["a,b".into(), "Read".into()]),
+            "[\"a,b\", Read]"
+        );
     }
 
     #[test]

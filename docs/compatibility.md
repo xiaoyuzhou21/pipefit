@@ -143,16 +143,16 @@ Template + collection protocol:
 | `model_version` | 否 optional | 宿主单独显示的模型版本/构建 model version if shown separately |
 | `date` | 是 yes | 观测日期 `YYYY-MM-DD`（真实日历日期）observation date |
 | `prompt` | 否 optional | 原样发送的 prompt；与用例不一致时报告标 `prompt_matches: false` prompt verbatim as sent |
-| `expect_skill` | 否 optional | 运行当时记录的期望 skill；`none` = 期望不触发（空值报错）expected skill at run time; empty is an error |
-| `actual_skill` | 是 yes | 实际触发的 skill；`none` = 没触发（空值是未填占位、报错，不等于 `none`）skill that really triggered; empty is an unfilled placeholder and an error, never `none` |
-| `tool_calls` | 否 optional | 实际调用的工具，如 `[Read, Bash]`；`[]` = 没调用 tools actually called |
+| `expect_skill` | 否 optional | 运行当时记录的期望 skill；裸 `none` = 期望不触发，带引号 `"none"` = 名为 none 的 skill（空值报错）expected skill at run time; bare `none` = expect no trigger, quoted `"none"` is a skill literally named none; empty is an error |
+| `actual_skill` | 是 yes | 实际触发的 skill；裸 `none` = 没触发，带引号 `"none"` = 名为 none 的 skill 触发了（空值是未填占位、报错，不等于 `none`）skill that really triggered; bare `none` = nothing triggered, quoted `"none"` is a skill literally named none; empty is an unfilled placeholder and an error, never `none` |
+| `tool_calls` | 否 optional | 实际调用的工具，如 `[Read, Bash]`；`[]` = 没调用；含逗号/括号/` #` 的工具名写带引号项 `["a,b"]`，逐项原样回读 tools actually called; quote items containing commas/brackets/` #` (`["a,b"]`) and they read back item-for-item |
 | `outcome_matches_expected` | 否 optional | 结果是否符合预期 `true`/`false` outcome matched expectation |
 | `lang` | 否 optional | 用例语言 case language |
 | `note` | 否 optional | 安装方式/会话条件 install/session conditions |
 
 同一格式也可 JSON 导入（`{"format":"pipefit-host-run/1","runs":[...]}`
 或裸数组；`tool_calls` 为字符串数组，`actual_skill`/`expect_skill`
-可为 `null`，`outcome_matches_expected` 为布尔）——两种编码走
+可为 `null`（字符串 `"none"` 是字面 skill 名，只有 `null` 表示无 skill），`outcome_matches_expected` 为布尔）——两种编码走
 同一套字段校验，JSON 不是绕过必填检查的后门。生成填空骨架：
 `pipefit skill test <dirs> --cases skill-tests.yaml --record host-run.yaml`
 （按用例×宿主预填 prompt/期望，观测字段留占位；未填占位会被
@@ -161,7 +161,7 @@ Template + collection protocol:
 
 The same records import as JSON (`{"format":"pipefit-host-run/1",
 "runs":[...]}` or a bare array; `tool_calls` a string array,
-`actual_skill`/`expect_skill` nullable,
+`actual_skill`/`expect_skill` nullable (the string `"none"` is a literal skill name; only `null` means no skill),
 `outcome_matches_expected` boolean) through identical field
 validation. `skill test --record host-run.yaml` writes a fill-in
 skeleton from the cases (prompt/expectation prefilled, observation
