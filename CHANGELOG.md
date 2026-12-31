@@ -9,6 +9,42 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.65] - 2026-12-31
+
+### Fixed / 修复
+
+- A quoted frontmatter key can no longer hide a field.
+  `"allowed-tools": Bash` is the same declaration as the bare
+  key in YAML — the host grants the shell either way — but
+  pipefit read it as an unknown field: no unrestricted-shell
+  warning (PF-SKILL-W029), no permission/body cross-check,
+  and `skill.lock` recorded no tools. A quoted `"name":`
+  likewise reported as missing (PF-SKILL-E023) on a skill the
+  host loads fine. Keys now decode through one shared
+  `key: value` splitter on every surface (validate, audit,
+  lock, describe, fix, init, case/record files): double- and
+  single-quoted keys are the bare field, a colon inside a
+  quoted key is content, bare-plus-quoted spelling of one
+  field is a duplicate (PF-SKILL-E021), and an indented
+  `allowed-tools` under a nested map no longer counts as the
+  top-level declaration in the lock. How to use: nothing
+  changes in invocation; re-run `pipefit skill lock` once if
+  your skill quotes its `allowed-tools` key so the lock
+  records its tools.
+  frontmatter 的键加引号不能再藏字段。`"allowed-tools": Bash`
+  在 YAML 里与裸键是同一份声明——宿主照样授予 shell——但
+  pipefit 此前把它当未知字段：没有不受限 shell 警告
+  （PF-SKILL-W029）、没有权限/正文一致性检查，`skill.lock`
+  也不记录任何工具。带引号的 `"name":` 同样会在宿主能正常
+  加载的技能上报缺失（PF-SKILL-E023）。现在所有表面
+  （validate、audit、lock、describe、fix、init、用例/记录
+  文件）共用一个 `key: value` 切分器解码键：双引号与单引号
+  键就是裸字段，引号键内的冒号是内容，同一字段裸写加引号
+  写算重复（PF-SKILL-E021），嵌套映射下缩进的
+  `allowed-tools` 也不再算顶层声明记进 lock。用法不变；
+  若你的技能给 `allowed-tools` 键加了引号，重跑一次
+  `pipefit skill lock` 让 lock 记上工具即可。
+
 ## [0.2.64] - 2026-12-31
 
 ### Fixed / 修复

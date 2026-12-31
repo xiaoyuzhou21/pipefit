@@ -886,6 +886,32 @@ fn scan_single_quoted(rest: &str) -> Option<(String, &str)> {
     None
 }
 
+/// Split one `key: value` line the way the hosts' YAML parsers
+/// read it, returning the decoded key and the raw value text.
+/// A quoted key — `"allowed-tools": Bash`, `'name': demo` — is
+/// the same field as the bare spelling in YAML, so reading it
+/// as an unknown field let a shell grant hide behind quotes
+/// (no unrestricted-shell warning, no lock record) and made a
+/// quoted `name` report as missing. The colon is the one after
+/// the closing quote, so a colon inside a quoted key is content.
+/// An unterminated quote is not a key at all: None, and the
+/// caller reports the malformed line instead of guessing.
+pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
+    let line = line.trim_start();
+    if let Some(rest) = line.strip_prefix('"') {
+        let (key, tail) = scan_double_quoted(rest)?;
+        let value = tail.trim_start().strip_prefix(':')?;
+        return Some((key, value));
+    }
+    if let Some(rest) = line.strip_prefix('\'') {
+        let (key, tail) = scan_single_quoted(rest)?;
+        let value = tail.trim_start().strip_prefix(':')?;
+        return Some((key, value));
+    }
+    let (key, value) = line.split_once(':')?;
+    Some((key.trim().to_string(), value))
+}
+
 /// Returns None when there is no terminated frontmatter block at the
 /// very start of the file (a UTF-8 BOM from Windows editors is not
 /// content). Parse problems are pushed to `findings`.
@@ -959,7 +985,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             }
             continue;
         }
-        let Some((key, raw_value)) = line.split_once(':') else {
+        let Some((key, raw_value)) = split_yaml_kv(line) else {
             findings.push(efind(
                 "PF-SKILL-E020",
                 "SKILL.md",
@@ -3293,17 +3319,13 @@ pub fn plan_skill_fix(dir: &Path) -> Result<FixPlan, FixError> {
         let is_key_line = !line.starts_with([' ', '\t'])
             && !trimmed.is_empty()
             && !trimmed.starts_with('#')
-            && line.split_once(':').is_some_and(|(k, _)| {
-                !k.trim().is_empty()
-                    && k.trim()
-                        .chars()
+            && split_yaml_kv(line).is_some_and(|(k, _)| {
+                !k.is_empty()
+                    && k.chars()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
             });
         if is_key_line {
-            let key = line
-                .split_once(':')
-                .map(|(k, _)| k.trim().to_string())
-                .unwrap_or_default();
+            let key = split_yaml_kv(line).map(|(k, _)| k).unwrap_or_default();
             let mut lines = std::mem::take(&mut pending);
             lines.push(line.clone());
             entries.push(FmEntry {
@@ -4007,6 +4029,16 @@ mod tests {
                 "fm-block0-tools",
                 format!("{}allowed-tools:\n- Bash\n- Read\n", GOOD_FM),
             ),
+            // A quoted key is the same field in YAML: the grant
+            // must not hide behind `"allowed-tools":`.
+            (
+                "fm-quoted-key-tools",
+                format!("{}\"allowed-tools\": Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-squoted-key-tools",
+                format!("{}'allowed-tools': Bash Read\n", GOOD_FM),
+            ),
         ] {
             let dir = skill_with(tag, &fm, GOOD_BODY);
             let v = validate_skill(&dir);
@@ -4017,6 +4049,36 @@ mod tests {
             );
             let _ = fs::remove_dir_all(dir.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn frontmatter_quoted_keys_are_the_same_field() {
+        // YAML hosts read `"name":` / `'description':` as the
+        // bare fields; pipefit used to call them unknown and
+        // report name missing on a skill the host loads fine.
+        let fm = "\"name\": demo-skill\n'description': Does a demo thing. Use when the user asks for a demo.\n";
+        let dir = skill_with("fm-quoted-keys", fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert!(v.findings.is_empty(), "findings: {:?}", v.findings);
+        assert_eq!(v.name.as_deref(), Some("demo-skill"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // Bare + quoted spelling of one field is a duplicate,
+        // not two fields where the second hides.
+        let fm = format!("{}\"name\": other-skill\n", GOOD_FM);
+        let dir = skill_with("fm-quoted-dup", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E021"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // A colon inside a quoted key is content, not the
+        // key/value split.
+        assert_eq!(
+            split_yaml_kv("\"a:b\": value"),
+            Some(("a:b".to_string(), " value"))
+        );
+        assert_eq!(split_yaml_kv("\"unterminated: value"), None);
     }
 
     #[test]

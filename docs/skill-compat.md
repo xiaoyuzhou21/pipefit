@@ -125,6 +125,9 @@ files:
   有漂移退出码 1，无漂移 0。`allowed-tools` 的各种写法
   （空格/逗号分隔、内联列表含引号条目、YAML 块列表）按同一
   解析口径读，校验警告与 lock 记录不会因写法不同而漏报权限。
+  frontmatter 的键本身带引号（`"allowed-tools": Bash`、
+  `'name': demo`）在 YAML 里与裸键是同一字段，各命令同样
+  按同一字段读，不会把权限藏在引号键后面。
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`
@@ -155,7 +158,10 @@ files:
   spelling (space/comma separated, inline list with quoted
   entries, YAML block list) is read through one parser, so
   lint warnings and the lock record cannot miss a permission
-  because of how it was spelled. Locking records test
+  because of how it was spelled. A quoted frontmatter key
+  (`"allowed-tools": Bash`, `'name': demo`) is the same field
+  as the bare key in YAML and is read that way on every
+  surface. Locking records test
   failures in `last-test` instead of hiding or blocking on them.
   Source pinning (optional fields; old locks parse unchanged):
   `source-repository`/`source-commit`/`source-skill-path` are

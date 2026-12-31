@@ -158,8 +158,10 @@ struct Field {
 }
 
 fn split_kv(s: &str, lineno: usize) -> Result<Field, String> {
-    let (k, v) = s
-        .split_once(':')
+    // Quoted keys decode as in SKILL.md frontmatter, so
+    // `"expect_skill":` is the same field (and a duplicate of
+    // the bare spelling), not an unknown key.
+    let (k, v) = crate::skill::split_yaml_kv(s)
         .ok_or_else(|| format!("line {lineno}: expected `key: value`, got `{s}`"))?;
     let raw = v.trim();
     let value = crate::skill::decode_yaml_scalar(raw);
@@ -168,7 +170,7 @@ fn split_kv(s: &str, lineno: usize) -> Result<Field, String> {
     // verbatim by the decoder and stays a plain value.
     let quoted = (raw.starts_with('"') || raw.starts_with('\'')) && value != raw;
     Ok(Field {
-        key: k.trim().to_string(),
+        key: k,
         value,
         lineno,
         quoted,
@@ -378,9 +380,13 @@ fn extract_frontmatter_scalar(content: &str, key: &str) -> Option<String> {
         if !in_frontmatter || line.starts_with(|c: char| c.is_whitespace()) {
             continue;
         }
-        if let Some(rest) = t.strip_prefix(key).and_then(|r| r.strip_prefix(':')) {
-            let v = crate::skill::decode_yaml_scalar(rest.trim());
-            return Some(v).filter(|s| !s.trim().is_empty());
+        // Same key decoding as validate: a quoted `"version":`
+        // is the version field, not an unknown one.
+        if let Some((k, rest)) = crate::skill::split_yaml_kv(t) {
+            if k == key {
+                let v = crate::skill::decode_yaml_scalar(rest.trim());
+                return Some(v).filter(|s| !s.trim().is_empty());
+            }
         }
     }
     None
@@ -405,10 +411,16 @@ fn extract_allowed_tools(content: &str) -> Vec<String> {
             in_frontmatter = true;
             continue;
         }
-        if !in_frontmatter {
+        if !in_frontmatter || line.starts_with(|c: char| c.is_whitespace()) {
             continue;
         }
-        if let Some(rest) = t.strip_prefix("allowed-tools:") {
+        // Quoted key (`"allowed-tools": Bash`) records the same
+        // tools as the bare spelling; an indented line is a
+        // nested map's field, not the declaration.
+        if let Some(rest) = crate::skill::split_yaml_kv(t)
+            .filter(|(k, _)| k == "allowed-tools")
+            .map(|(_, rest)| rest)
+        {
             let rest = rest.trim();
             if !rest.is_empty() {
                 return crate::skill::parse_allowed_tools(rest);
@@ -2694,12 +2706,19 @@ mod tests {
             "allowed-tools: [\"Bash\", 'Read']",
             "allowed-tools:\n  - Bash\n  - Read",
             "allowed-tools:\n- Bash\n- Read",
+            // Quoted key: same declaration in YAML, same lock.
+            "\"allowed-tools\": Bash Read",
+            "'allowed-tools':\n  - Bash\n  - Read",
         ] {
             let content = format!("---\nname: demo\n{fm}\n---\nbody\n");
             assert_eq!(extract_allowed_tools(&content), want, "{fm}");
         }
         // A list under a later field is not allowed-tools.
         let content = "---\nname: demo\nallowed-tools:\ntags:\n  - Bash\n---\nbody\n";
+        assert!(extract_allowed_tools(content).is_empty());
+        // An indented allowed-tools is a nested map's field,
+        // not the top-level declaration.
+        let content = "---\nname: demo\nmetadata:\n  allowed-tools: Bash\n---\nbody\n";
         assert!(extract_allowed_tools(content).is_empty());
     }
 

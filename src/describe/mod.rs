@@ -202,10 +202,12 @@ fn parse_frontmatter(fm: &str, name: &mut String, desc: &mut String, when: &mut 
         if line.starts_with(|c: char| c.is_whitespace()) || line.trim().is_empty() {
             continue;
         }
-        let Some((key, raw_val)) = line.split_once(':') else {
+        // Quoted keys decode like in `skill validate`, so a
+        // `"name":` skill is not nameless here and named there.
+        let Some((key, raw_val)) = crate::skill::split_yaml_kv(line) else {
             continue;
         };
-        let key = key.trim().to_ascii_lowercase();
+        let key = key.to_ascii_lowercase();
         let val = raw_val.trim();
         let value = if val == ">" || val == "|" || val == ">-" || val == "|-" {
             let mut parts: Vec<String> = Vec::new();

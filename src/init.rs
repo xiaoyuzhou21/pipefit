@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 /// pin to. Bump together with `Cargo.toml`'s version and the
 /// fallback version in `action.yml`.
 #[allow(dead_code)]
-pub const INIT_PINNED_VERSION: &str = "0.2.64";
+pub const INIT_PINNED_VERSION: &str = "0.2.65";
 
 #[derive(Debug, Clone)]
 pub struct InitOptions {
@@ -311,10 +311,13 @@ fn read_skill_name(folder: &Path) -> Option<String> {
         if line.starts_with(|c: char| c.is_whitespace()) {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("name:") {
-            let value = rest.trim().trim_matches(|c| c == '"' || c == '\'');
-            if !value.is_empty() {
-                return Some(value.to_string());
+        // Quoted key (`"name":`) is the same field in YAML.
+        if let Some((key, rest)) = crate::skill::split_yaml_kv(trimmed) {
+            if key == "name" {
+                let value = crate::skill::decode_yaml_scalar(rest.trim());
+                if !value.is_empty() {
+                    return Some(value);
+                }
             }
         }
     }
@@ -694,7 +697,7 @@ mod tests {
         assert!(report.skipped.is_empty());
 
         let wf = fs::read_to_string(root.join(".github/workflows/pipefit.yml")).unwrap();
-        assert!(wf.contains("uses: xiaoyuzhou21/pipefit@v0.2.64"), "{wf}");
+        assert!(wf.contains("uses: xiaoyuzhou21/pipefit@v0.2.65"), "{wf}");
         assert!(wf.contains("mode: sim"), "{wf}");
         assert!(wf.contains("cases: skill-tests.yaml"), "{wf}");
         assert!(wf.contains("security-events: write"), "{wf}");
@@ -707,7 +710,7 @@ mod tests {
         assert!(cases.contains("expect_skill: none"), "{cases}");
 
         let pre = fs::read_to_string(root.join(".pre-commit-config.yaml")).unwrap();
-        assert!(pre.contains("rev: v0.2.64"), "{pre}");
+        assert!(pre.contains("rev: v0.2.65"), "{pre}");
         assert!(pre.contains("id: pipefit-skill-lint"), "{pre}");
 
         let toml = fs::read_to_string(root.join("pipefit.toml")).unwrap();
