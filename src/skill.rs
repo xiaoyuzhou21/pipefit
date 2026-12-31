@@ -667,6 +667,72 @@ impl Frontmatter {
     }
 }
 
+/// Parse an `allowed-tools` value into tool entries, the one way
+/// every pipefit surface reads it (lint warnings, the
+/// permission/body cross-check, and `skill.lock` recording).
+/// Hosts accept several spellings of the same declaration and a
+/// permission check that only recognizes one spelling is a
+/// bypass: `Bash Read`, `Bash, Read`, `[Bash, Read]`,
+/// `["Bash", 'Read']`, and the YAML block list (folded by the
+/// frontmatter parser into `- Bash - Read`) must all yield the
+/// same entries, or quoting `Bash` dodges the unrestricted-shell
+/// warning and a block list records no tools in the lock at all.
+/// Separators are commas/whitespace at parenthesis depth zero, so
+/// a scoped entry with spaces or commas inside its scope —
+/// `Bash(git diff:*)` — stays one entry.
+pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = value.chars().peekable();
+    let flush = |cur: &mut String, entries: &mut Vec<String>| {
+        let entry = cur
+            .trim()
+            .trim_matches(|c| c == '[' || c == ']')
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .trim()
+            .to_string();
+        cur.clear();
+        // A bare `-` is a YAML block-list marker, not a tool.
+        if !entry.is_empty() && entry != "-" {
+            entries.push(entry);
+        }
+    };
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        cur.push(next);
+                    }
+                } else if c == q {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '(' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    cur.push(c);
+                }
+                ',' if depth == 0 => flush(&mut cur, &mut entries),
+                c if c.is_whitespace() && depth == 0 => flush(&mut cur, &mut entries),
+                _ => cur.push(c),
+            },
+        }
+    }
+    flush(&mut cur, &mut entries);
+    entries
+}
+
 fn unquote(value: &str) -> String {
     let v = value.trim();
     // Inline list `[a, b]` (allowed-tools / tags in some ecosystems)
@@ -866,7 +932,11 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             ));
             continue;
         }
-        let indented = line.starts_with(' ');
+        // A YAML block sequence may sit at column zero
+        // (`allowed-tools:` then `- Bash`); fold it into the
+        // previous field like an indented continuation instead
+        // of reporting a malformed line the host accepts.
+        let indented = line.starts_with(' ') || trimmed.starts_with("- ");
         if indented {
             // Continuation / nested mapping line: fold into the
             // previous field instead of inventing a top-level key.
@@ -1725,7 +1795,7 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
         }
         // A bare `Bash` (or `*`) pre-approves every shell command
         // without a prompt — scope it, e.g. `Bash(git:*)`.
-        for tool in v.split([',', ' ']).map(str::trim).filter(|t| !t.is_empty()) {
+        for tool in parse_allowed_tools(v) {
             if tool == "Bash" || tool == "*" {
                 warn_field(
                     findings,
@@ -1768,10 +1838,9 @@ fn check_supply_chain(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     let tools: Vec<String> = fm
         .get("allowed-tools")
         .map(|v| {
-            v.split([',', ' '])
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(|t| t.split('(').next().unwrap_or(t).to_string())
+            parse_allowed_tools(v)
+                .iter()
+                .map(|t| t.split('(').next().unwrap_or(t).trim().to_string())
                 .collect()
         })
         .unwrap_or_default();
@@ -3899,6 +3968,55 @@ mod tests {
         let dir = skill_with("fm-scoped", &fm, GOOD_BODY);
         assert!(validate_skill(&dir).findings.is_empty());
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn allowed_tools_spellings_all_parse_the_same() {
+        // Every spelling a host accepts must yield the same
+        // entries: quoting `Bash` in an inline list used to dodge
+        // the unrestricted-shell warning, and a block list
+        // recorded no tools in the lock.
+        let want = vec!["Bash".to_string(), "Read".to_string()];
+        for value in [
+            "Bash Read",
+            "Bash, Read",
+            "[Bash, Read]",
+            "[\"Bash\", 'Read']",
+            "- Bash - Read",
+        ] {
+            assert_eq!(parse_allowed_tools(value), want, "{value}");
+        }
+        // A scope containing spaces/commas stays one entry.
+        assert_eq!(
+            parse_allowed_tools("Bash(git diff:*) Read"),
+            vec!["Bash(git diff:*)".to_string(), "Read".to_string()]
+        );
+        // Quoted inline list and block list (indented and column
+        // zero) all raise the bare-Bash warning like the plain
+        // spelling does.
+        for (tag, fm) in [
+            (
+                "fm-quoted-tools",
+                format!("{}allowed-tools: [\"Bash\", \"Read\"]\n", GOOD_FM),
+            ),
+            (
+                "fm-block-tools",
+                format!("{}allowed-tools:\n  - Bash\n  - Read\n", GOOD_FM),
+            ),
+            (
+                "fm-block0-tools",
+                format!("{}allowed-tools:\n- Bash\n- Read\n", GOOD_FM),
+            ),
+        ] {
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-W029"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
     }
 
     #[test]

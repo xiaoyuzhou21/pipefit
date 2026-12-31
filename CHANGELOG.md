@@ -9,6 +9,39 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.64] - 2026-12-31
+
+### Fixed / 修复
+
+- `allowed-tools` is now read through one parser on every
+  surface, so a permission cannot hide behind its spelling.
+  Quoting the entry in an inline list —
+  `allowed-tools: ["Bash", "Read"]` — used to dodge the
+  unrestricted-shell warning (PF-SKILL-W029) and the
+  permission/body cross-check, and the YAML block-list form
+  (`allowed-tools:` followed by `- Bash` lines) recorded
+  `allowed-tools: []` in `skill.lock`, making a real shell
+  grant invisible to lock drift checks. Plain, comma, inline
+  list (quoted or not) and block list (indented or column
+  zero) now all yield the same entries in validate, audit
+  and lock; a scoped entry containing spaces or commas, such
+  as `Bash(git diff:*)`, stays one entry and round-trips
+  through the lock. How to use: nothing changes in
+  invocation; re-run `pipefit skill lock` once if your skill
+  uses the block-list form so the lock records its tools.
+  `allowed-tools` 现在在所有表面都走同一个解析器，权限不能
+  再靠写法藏身。内联列表里给条目加引号——
+  `allowed-tools: ["Bash", "Read"]`——此前能躲过不受限 shell
+  警告（PF-SKILL-W029）与权限/正文一致性检查；YAML 块列表
+  写法（`allowed-tools:` 后跟 `- Bash` 行）则在 `skill.lock`
+  里记成 `allowed-tools: []`，真实的 shell 授权对 lock 漂移
+  检查完全不可见。现在空格/逗号分隔、内联列表（带不带引号）
+  与块列表（缩进或顶格）在 validate、audit、lock 三处都得到
+  同样的条目；带空格或逗号的收窄条目如 `Bash(git diff:*)`
+  保持为一条并能在 lock 里往返。用法不变；若你的技能用了
+  块列表写法，重跑一次 `pipefit skill lock` 让 lock 记上
+  工具即可。
+
 ## [0.2.63] - 2026-12-31
 
 ### Fixed / 修复

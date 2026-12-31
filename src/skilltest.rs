@@ -388,9 +388,15 @@ fn extract_frontmatter_scalar(content: &str, key: &str) -> Option<String> {
 
 fn extract_allowed_tools(content: &str) -> Vec<String> {
     // Frontmatter only: an `allowed-tools:` line in the body is
-    // prose, not a permission declaration.
+    // prose, not a permission declaration. Every spelling the
+    // hosts accept must record the same tools in the lock —
+    // plain, inline list (quoted or not), and the YAML block
+    // list on the following indented `- item` lines; a block
+    // list used to record `allowed-tools: []`, making a real
+    // permission grant invisible to lock drift checks.
+    let lines: Vec<&str> = content.lines().collect();
     let mut in_frontmatter = false;
-    for line in content.lines() {
+    for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
         if t == "---" {
             if in_frontmatter {
@@ -403,13 +409,23 @@ fn extract_allowed_tools(content: &str) -> Vec<String> {
             continue;
         }
         if let Some(rest) = t.strip_prefix("allowed-tools:") {
-            let v = crate::skill::decode_yaml_scalar(rest.trim());
-            let v = v.trim_matches(|c| c == '[' || c == ']');
-            return v
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                return crate::skill::parse_allowed_tools(rest);
+            }
+            let mut items: Vec<&str> = Vec::new();
+            for next in &lines[i + 1..] {
+                let nt = next.trim();
+                // YAML block sequences may sit at column zero too.
+                if nt.starts_with("- ") {
+                    items.push(nt);
+                } else if nt.is_empty() {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            return crate::skill::parse_allowed_tools(&items.join(" "));
         }
     }
     Vec::new()
@@ -2148,12 +2164,10 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
                         "line {lineno}: `allowed-tools:` is empty (use `[]` for no tools)"
                     ));
                 }
-                let v = value.trim_matches(|c| c == '[' || c == ']');
-                allowed_tools = v
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
+                // Same parser as the declaration side, so a
+                // scoped entry containing spaces or commas
+                // round-trips as one tool instead of splitting.
+                allowed_tools = crate::skill::parse_allowed_tools(&value);
             }
             "platforms" => {
                 // Recorded for humans; the platform set is fixed
@@ -2668,6 +2682,26 @@ fn read_origin_url(git_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_allowed_tools_every_spelling() {
+        // The lock must record the same tools however the
+        // declaration is spelled; a block list used to record
+        // none, hiding a real permission grant from drift checks.
+        let want = vec!["Bash".to_string(), "Read".to_string()];
+        for fm in [
+            "allowed-tools: Bash Read",
+            "allowed-tools: [\"Bash\", 'Read']",
+            "allowed-tools:\n  - Bash\n  - Read",
+            "allowed-tools:\n- Bash\n- Read",
+        ] {
+            let content = format!("---\nname: demo\n{fm}\n---\nbody\n");
+            assert_eq!(extract_allowed_tools(&content), want, "{fm}");
+        }
+        // A list under a later field is not allowed-tools.
+        let content = "---\nname: demo\nallowed-tools:\ntags:\n  - Bash\n---\nbody\n";
+        assert!(extract_allowed_tools(content).is_empty());
+    }
 
     #[test]
     fn parse_cases_full_and_bare() {

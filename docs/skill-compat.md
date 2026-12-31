@@ -122,7 +122,9 @@ files:
   CI 里 lock 出现 diff 就意味着 skill 在锁定后变过。
 - `--check` 报告漂移：`changed:` / `missing:` / `added:`，以及
   单独一行的 `allowed-tools` 权限变化（扩权不能藏在哈希变化里）。
-  有漂移退出码 1，无漂移 0。
+  有漂移退出码 1，无漂移 0。`allowed-tools` 的各种写法
+  （空格/逗号分隔、内联列表含引号条目、YAML 块列表）按同一
+  解析口径读，校验警告与 lock 记录不会因写法不同而漏报权限。
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`
@@ -149,7 +151,11 @@ files:
   test summary. No timestamps: identical input, byte-identical
   lock. `--check` reports `changed:`/`missing:`/`added:` drift
   plus a dedicated `allowed-tools` line so permission widening
-  cannot hide inside a hash change. Locking records test
+  cannot hide inside a hash change. Every `allowed-tools`
+  spelling (space/comma separated, inline list with quoted
+  entries, YAML block list) is read through one parser, so
+  lint warnings and the lock record cannot miss a permission
+  because of how it was spelled. Locking records test
   failures in `last-test` instead of hiding or blocking on them.
   Source pinning (optional fields; old locks parse unchanged):
   `source-repository`/`source-commit`/`source-skill-path` are
