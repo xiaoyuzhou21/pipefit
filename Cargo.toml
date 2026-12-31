@@ -1,6 +1,6 @@
 [package]
 name = "pipefit"
-version = "0.2.61"
+version = "0.2.62"
 edition = "2021"
 description = "CI checker for Claude Code / Codex skills: SKILL.md lint (trigger, references, safety, context budget), deterministic pack/verify; secondary CLI Agent Automation Readiness probe."
 license = "MIT"

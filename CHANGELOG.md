@@ -9,6 +9,37 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.62] - 2026-12-31
+
+### Fixed / 修复
+
+- Windows bare program names now resolve npm `.cmd` shims
+  (issue #14). std only lets `.exe` be omitted, so the default
+  `--host-exec` host (`claude` / `codex`, installed by npm as
+  `claude.cmd` / `codex.cmd` on PATH), a probed CLI, and an MCP
+  server command such as `npx` were all "not found" on Windows
+  unless the user spelled out the shim path. Bare names are now
+  resolved through PATH + PATHEXT (only extensions std can
+  launch: `.com`/`.exe`/`.bat`/`.cmd`; for batch files std
+  itself wraps `cmd.exe` and escapes arguments, so no shell
+  string is built). The current directory and relative/empty
+  PATH entries are never searched, so a same-named shim planted
+  in the workspace cannot impersonate the real host; names with
+  a path or extension pass through unchanged. How to use:
+  nothing changes in invocation; the default host now starts
+  on Windows.
+  Windows 裸名程序现在能解析 npm 的 `.cmd` shim（issue #14）。
+  std 只允许省略 `.exe`，所以默认 `--host-exec` 宿主
+  （`claude`/`codex`，npm 装在 PATH 上的是
+  `claude.cmd`/`codex.cmd`）、被探测的 CLI、以及 `npx` 这类
+  MCP server 命令，在 Windows 上不写全 shim 路径就全是
+  「找不到」。现在裸名按 PATH+PATHEXT 解析（只试 std 能启动
+  的 `.com`/`.exe`/`.bat`/`.cmd`；批处理由 std 自己包
+  `cmd.exe` 并转义参数，不拼 shell 字符串）。当前目录与
+  相对/空 PATH 项绝不搜，工作区里预埋的同名 shim 冒充不了
+  真宿主；带路径或扩展名的名字原样通过。用法不变；Windows
+  上默认宿主现在能启动了。
+
 ## [0.2.61] - 2026-12-31
 
 ### Fixed / 修复

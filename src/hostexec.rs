@@ -30,7 +30,7 @@
 //! record's note says which basis decided it.
 
 use crate::json::{self, Json};
-use crate::probe::kill_tree;
+use crate::probe::{kill_tree, resolve_program};
 use crate::sha256::sha256_hex;
 use crate::skilltest::{detect_source, Case, HostRun, SkillInfo, HOST_RUN_FORMAT};
 use std::io::Read;
@@ -155,7 +155,9 @@ fn run_capped(
     scrub_env: bool,
 ) -> Result<ProcOut, std::io::Error> {
     let start = Instant::now();
-    let mut cmd = Command::new(program);
+    // Windows: a bare `claude`/`codex` from npm is `claude.cmd`
+    // on PATH, which std cannot find by bare name (issue #14).
+    let mut cmd = Command::new(resolve_program(program));
     if scrub_env {
         cmd.env_clear();
         for key in [

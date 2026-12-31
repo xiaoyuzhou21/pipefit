@@ -200,6 +200,83 @@ fn taskkill_args(pid: u32) -> [String; 4] {
     ["/PID".into(), pid.to_string(), "/T".into(), "/F".into()]
 }
 
+/// Resolve a bare program name the way a Windows shell would
+/// (issue #14). std only lets `.exe` be omitted: a bare `claude`,
+/// `codex`, or `npx` installed by npm as `claude.cmd` on PATH is
+/// "not found" to `Command::new`, so the default host and MCP
+/// `npx` servers could never start on Windows. Search PATH in
+/// order, trying PATHEXT extensions in order, and hand std the
+/// full path — for `.cmd`/`.bat` std itself wraps `cmd.exe` and
+/// escapes arguments (the BatBadBut fix), so no shell string is
+/// ever built here. Only extensions std can launch are tried
+/// (`.com`/`.exe`/`.bat`/`.cmd`); a `.ps1`-only install stays
+/// not-found rather than resolving to something unlaunchable.
+/// The current directory is never searched and relative/empty
+/// PATH entries are skipped: a `claude.cmd` planted in the
+/// probed workspace must not run in place of the real host.
+/// Names with a path separator or an extension are left alone.
+/// Pure (filesystem injected) so the rules are pinned by tests
+/// on every platform, not only Windows CI.
+#[cfg(any(windows, test))]
+fn resolve_windows_program(
+    program: &str,
+    path_var: Option<&str>,
+    pathext: Option<&str>,
+    is_file: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    if program.is_empty() || program.contains(['/', '\\']) || program.contains('.') {
+        return None;
+    }
+    let extensions: Vec<String> = pathext
+        .unwrap_or(".COM;.EXE;.BAT;.CMD")
+        .split(';')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), ".com" | ".exe" | ".bat" | ".cmd"))
+        .collect();
+    for dir in path_var?.split(';') {
+        let dir = dir.trim().trim_matches('"');
+        let bytes = dir.as_bytes();
+        let absolute = dir.starts_with("\\\\")
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && (bytes[2] == b'\\' || bytes[2] == b'/'));
+        if !absolute {
+            continue;
+        }
+        let sep = if dir.ends_with(['\\', '/']) { "" } else { "\\" };
+        for ext in &extensions {
+            let candidate = format!("{dir}{sep}{program}{ext}");
+            if is_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Program to hand `Command::new`: on Windows a bare name is
+/// resolved through PATH+PATHEXT first (see
+/// `resolve_windows_program`); elsewhere, and when nothing
+/// matches, the name passes through unchanged so std's own
+/// search and error reporting stay exactly as before.
+pub(crate) fn resolve_program(program: &str) -> String {
+    #[cfg(windows)]
+    {
+        let path_var = std::env::var("PATH").ok();
+        let pathext = std::env::var("PATHEXT").ok();
+        if let Some(found) = resolve_windows_program(
+            program,
+            path_var.as_deref(),
+            pathext.as_deref(),
+            &|candidate| std::path::Path::new(candidate).is_file(),
+        ) {
+            return found;
+        }
+    }
+    program.to_string()
+}
+
 /// Kill the child's whole process tree so grandchildren that
 /// inherited our pipes cannot keep pipefit hanging or running after
 /// a timeout. std has no signal/tree-kill API and we forbid unsafe,
@@ -265,7 +342,7 @@ pub fn run_probe_timeout(program: &str, args: &[&str], timeout: Duration) -> Pro
         }
     };
     let scratch = scratch_guard.path();
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(resolve_program(program));
     cmd.args(args)
         .current_dir(scratch)
         .stdin(Stdio::null())
@@ -2125,6 +2202,72 @@ mod tests {
         // /T is the point: without it Windows timeouts killed only
         // the leader and left grandchildren running (issue #14).
         assert_eq!(taskkill_args(1234), ["/PID", "1234", "/T", "/F"]);
+    }
+    #[test]
+    fn windows_bare_name_resolves_npm_cmd_shim() {
+        // npm installs claude.cmd, never claude.exe; std alone
+        // reports the bare name not found (issue #14).
+        let files = ["C:\\npm\\claude.cmd", "C:\\npm\\claude.ps1"];
+        let is_file = |c: &str| files.contains(&c);
+        assert_eq!(
+            resolve_windows_program(
+                "claude",
+                Some("C:\\Windows;C:\\npm"),
+                Some(".COM;.EXE;.BAT;.CMD;.PS1"),
+                &is_file,
+            )
+            .as_deref(),
+            Some("C:\\npm\\claude.cmd")
+        );
+        // PATHEXT order wins inside a directory; PATH order wins
+        // across directories.
+        let files = ["C:\\a\\tool.cmd", "C:\\b\\tool.exe", "C:\\a\\tool.exe"];
+        let is_file = |c: &str| files.contains(&c);
+        assert_eq!(
+            resolve_windows_program("tool", Some("C:\\a;C:\\b"), Some(".EXE;.CMD"), &is_file,)
+                .as_deref(),
+            Some("C:\\a\\tool.exe")
+        );
+        // No PATHEXT in the environment: Windows default applies.
+        let files = ["C:\\npm\\npx.cmd"];
+        let is_file = |c: &str| files.contains(&c);
+        assert_eq!(
+            resolve_windows_program("npx", Some("C:\\npm\\"), None, &is_file).as_deref(),
+            Some("C:\\npm\\npx.cmd")
+        );
+    }
+    #[test]
+    fn windows_resolution_never_searches_cwd_or_relative_path() {
+        // A shim planted in the workspace (empty/relative PATH
+        // entry, i.e. the current directory) must not run in
+        // place of the real host.
+        let is_file = |_: &str| true;
+        for path in ["", ".", "relative\\bin", ";.\\bin"] {
+            assert_eq!(
+                resolve_windows_program("claude", Some(path), None, &is_file),
+                None,
+                "path {path:?} must not resolve"
+            );
+        }
+        // Explicit paths and names already carrying an extension
+        // pass through untouched; a .ps1-only install does not
+        // resolve to something std cannot launch.
+        for program in ["C:\\npm\\claude.cmd", "claude.cmd", "my.tool", ""] {
+            assert_eq!(
+                resolve_windows_program(program, Some("C:\\npm"), None, &is_file,),
+                None,
+                "program {program:?} must pass through"
+            );
+        }
+        let ps1_only = |c: &str| c.ends_with(".ps1");
+        assert_eq!(
+            resolve_windows_program("claude", Some("C:\\npm"), Some(".PS1"), &ps1_only,),
+            None
+        );
+        assert_eq!(
+            resolve_windows_program("claude", None, None, &is_file),
+            None
+        );
     }
     #[test]
     fn grades() {

@@ -33,7 +33,9 @@ pub fn probe_server(server: &McpServer, timeout: Duration) -> ProbeResult {
     let Some(cmd) = &server.command else {
         return fail("no stdio command (remote/url servers are not probed)".into());
     };
-    let mut child: Child = match Command::new(cmd)
+    // Windows: MCP servers are usually `npx`, i.e. `npx.cmd` on
+    // PATH, which std cannot find by bare name (issue #14).
+    let mut child: Child = match Command::new(crate::probe::resolve_program(cmd))
         .args(&server.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -4,7 +4,7 @@
 # tag for rev), then run pre-commit install. See docs/pre-commit.md.
 repos:
   - repo: https://github.com/xiaoyuzhou21/pipefit
-    rev: v0.2.61
+    rev: v0.2.62
     hooks:
       - id: pipefit-skill-lint
         # 可选参数原样转发给 pipefit skill validate：

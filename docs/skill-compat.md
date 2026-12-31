@@ -327,7 +327,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
   prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写；
   模板里反斜杠只转义空白/引号/反斜杠本身，`C:\Users\me\claude.cmd`
-  这类 Windows 路径的分隔符原样保留，不会被吃掉；模板是
+  这类 Windows 路径的分隔符原样保留，不会被吃掉；Windows 上
+  裸名宿主（默认 `claude`/`codex`）按 PATH+PATHEXT 解析，npm
+  装的 `claude.cmd`/`codex.cmd` shim 能直接找到（CLI 探测与
+  MCP `npx` 同样），当前目录与相对 PATH 项不搜，工作区里预埋的
+  同名 shim 不会冒充真宿主；模板是
   `python3 host.py {prompt}`、`node cli.js {prompt}`、
   `python3 -m myhost {prompt}` 这类解释器+脚本时，版本探测问的
   是脚本本身，记录里的 `host_version` 是宿主的版本、不是
@@ -389,7 +393,13 @@ no evidence records `none` with the basis in the note. A custom
 placeholder-looking text inside the prompt reaches the host
 verbatim; a backslash in the template escapes only whitespace,
 quotes, or itself, so Windows paths like
-`C:\Users\me\claude.cmd` keep their separators. When the
+`C:\Users\me\claude.cmd` keep their separators. On Windows a
+bare host name (the default `claude`/`codex`) is resolved
+through PATH+PATHEXT, so the npm-installed `claude.cmd` /
+`codex.cmd` shims are found (same for CLI probing and MCP
+`npx`); the current directory and relative PATH entries are
+never searched, so a same-named shim planted in the workspace
+cannot impersonate the real host. When the
 template launches a script through an interpreter
 (`python3 host.py {prompt}`, `node cli.js {prompt}`,
 `python3 -m myhost {prompt}`), the version probe asks the
