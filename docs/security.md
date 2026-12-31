@@ -70,7 +70,11 @@ pipefit still returns within its bounded timeout instead of hanging,
 but such a detached process may keep running afterwards. On Windows
 the timeout kill is `taskkill /T`, which needs the leader alive to
 enumerate descendants, so grandchildren orphaned by an already-exited
-leader can likewise escape it. Scores and
+leader can likewise escape it. `--host-isolated-home` redirects
+`HOME`, Windows `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`, and the
+`XDG_*_HOME` directories into the temp home, but it cannot
+isolate credential stores outside the environment (e.g. the
+macOS Keychain). Scores and
 lint findings are heuristics with evidence attached, not verdicts.
 
 **Release integrity — checksums yes, signatures no.** Every release

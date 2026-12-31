@@ -979,6 +979,35 @@ fn looks_like_auth_failure(text: &str) -> bool {
     .any(|p| t.contains(p))
 }
 
+/// Environment that makes an isolated HOME actually isolated on
+/// every platform (issue #14). Setting only `HOME` is not enough:
+/// on Windows, Node-based hosts resolve the profile from
+/// `USERPROFILE` and config from `APPDATA`/`LOCALAPPDATA`, so an
+/// inherited value silently pointed the "isolated" run back at
+/// the real profile (user skills/hooks/login included); likewise
+/// an inherited absolute `XDG_*_HOME` lets config/data/cache
+/// escape the temp HOME on Unix. All of them are redirected
+/// under the temp home. What env vars cannot isolate — e.g. the
+/// macOS Keychain, where Claude Code may keep credentials — is
+/// documented as a known limit in docs/skill-compat.md. Pure
+/// function so the full set is pinned by a test on every
+/// platform, not only on Windows CI.
+fn isolated_home_envs(base: &Path) -> Vec<(&'static str, PathBuf)> {
+    let home = base.join("home");
+    vec![
+        ("HOME", home.clone()),
+        ("USERPROFILE", home.clone()),
+        ("APPDATA", home.join("AppData").join("Roaming")),
+        ("LOCALAPPDATA", home.join("AppData").join("Local")),
+        ("XDG_CONFIG_HOME", home.join(".config")),
+        ("XDG_DATA_HOME", home.join(".local").join("share")),
+        ("XDG_STATE_HOME", home.join(".local").join("state")),
+        ("XDG_CACHE_HOME", home.join(".cache")),
+        ("CODEX_HOME", base.join("codex-home")),
+        ("CLAUDE_CONFIG_DIR", base.join("claude-config")),
+    ]
+}
+
 /// Prepare one fresh isolated workspace under `base` (which the
 /// caller creates exclusively inside the guarded root): skills
 /// installed project-locally from the originals, plus fresh
@@ -1007,11 +1036,7 @@ fn prepare_workspace(
         // Create the isolated config dirs up front and fail loudly:
         // pointing HOME at a directory that does not exist would
         // silently change what the measurement means.
-        for (var, dir) in [
-            ("HOME", base.join("home")),
-            ("CODEX_HOME", base.join("codex-home")),
-            ("CLAUDE_CONFIG_DIR", base.join("claude-config")),
-        ] {
+        for (var, dir) in isolated_home_envs(base) {
             std::fs::create_dir_all(&dir).map_err(|e| {
                 format!(
                     "cannot create isolated {var} directory {}: {e}",
@@ -1596,6 +1621,46 @@ mod tests {
             split_template(r"'C:\Users\me\claude.cmd' {prompt}").unwrap(),
             vec![r"C:\Users\me\claude.cmd", "{prompt}"]
         );
+    }
+
+    #[test]
+    fn isolated_home_redirects_windows_profile_and_xdg() {
+        // HOME alone does not isolate on Windows (hosts read
+        // USERPROFILE/APPDATA/LOCALAPPDATA) or when XDG_*_HOME
+        // is inherited as an absolute path: every one of those
+        // must land under the temp base, never the real profile.
+        let base = Path::new("/tmp/pipefit-case");
+        let envs = isolated_home_envs(base);
+        let get = |k: &str| {
+            envs.iter()
+                .find(|(v, _)| *v == k)
+                .map(|(_, d)| d.clone())
+                .unwrap_or_else(|| panic!("{k} missing from isolated env"))
+        };
+        assert_eq!(get("HOME"), base.join("home"));
+        assert_eq!(get("USERPROFILE"), base.join("home"));
+        assert_eq!(
+            get("APPDATA"),
+            base.join("home").join("AppData").join("Roaming")
+        );
+        assert_eq!(
+            get("LOCALAPPDATA"),
+            base.join("home").join("AppData").join("Local")
+        );
+        for var in [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+        ] {
+            assert!(
+                get(var).starts_with(base),
+                "{var} escapes the isolated base: {}",
+                get(var).display()
+            );
+        }
     }
 
     #[test]

@@ -317,7 +317,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   prompt 不会被宿主当 flag 解析（Codex 靠 `--` 结束选项解析，
   Claude Code 改用单参数 `--print=<prompt>` 绑定）。HOME 默认继承（保住宿主
   登录态）；`--host-isolated-home` 改临时 HOME，鉴权靠环境变量
-  API key。`--host-bin` 指定宿主二进制路径（与 `--host-cmd`
+  API key。隔离不只改 `HOME`：Windows 的 `USERPROFILE`/
+  `APPDATA`/`LOCALAPPDATA` 与 `XDG_CONFIG_HOME` 等 XDG 目录
+  一并重定向到临时 HOME 下，否则宿主仍会读到真实用户目录里的
+  skill/hooks/登录态；环境变量隔不了的（如 macOS 钥匙串里
+  可能存放的凭据）不在隔离范围内。`--host-bin` 指定宿主二进制路径（与 `--host-cmd`
   模板不能同用，模板已定义整条命令，同用直接退出 2 而非静默
   忽略；`--host-model` 与模板同用时模板须含 `{model}`，否则
   模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
@@ -364,7 +368,13 @@ cap noted in the record). Codex is pinned to `exec --json
 with `-` is never parsed as a host flag (Codex: `--` ends
 option parsing; Claude Code: bound into `--print=<prompt>`). HOME is inherited by default
 so the host login keeps working; `--host-isolated-home` swaps
-in a temp HOME (auth via environment API keys). This is the
+in a temp HOME (auth via environment API keys). Isolation is
+not `HOME` alone: Windows `USERPROFILE`/`APPDATA`/
+`LOCALAPPDATA` and the `XDG_*_HOME` directories are redirected
+under the temp home too, or the host would still read skills,
+hooks, and login state from the real profile; what environment
+variables cannot isolate (e.g. credentials a host keeps in the
+macOS Keychain) stays outside the isolation. This is the
 only path that runs a real host, it is explicit opt-in, and it
 may spend host model quota. `actual_skill` is claimed only
 from host event evidence (Skill tool invocation, explicit

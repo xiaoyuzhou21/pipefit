@@ -9,6 +9,35 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.60] - 2026-12-31
+
+### Fixed / 修复
+
+- `--host-isolated-home` (and `--host-enterprise`) now actually
+  isolates on Windows and under XDG (issue #14). Only `HOME`,
+  `CODEX_HOME`, and `CLAUDE_CONFIG_DIR` used to be redirected,
+  so on Windows a Node-based host still resolved its profile
+  from the inherited `USERPROFILE` and config from
+  `APPDATA`/`LOCALAPPDATA` — user skills, hooks, and login state
+  from the real profile silently joined the "isolated"
+  measurement; an inherited absolute `XDG_*_HOME` leaked the
+  same way on Unix. All of those now point under the temp home,
+  pinned by a test on every platform. Known limit, documented:
+  credential stores outside the environment (e.g. the macOS
+  Keychain) cannot be isolated this way. How to use: nothing
+  changes in invocation; isolated runs now measure only the
+  skills under test.
+  `--host-isolated-home`（及 `--host-enterprise`）现在在
+  Windows 与 XDG 下真隔离（issue #14）。此前只重定向 `HOME`、
+  `CODEX_HOME`、`CLAUDE_CONFIG_DIR`，Windows 上 Node 宿主仍从
+  继承的 `USERPROFILE` 找用户目录、从 `APPDATA`/
+  `LOCALAPPDATA` 找配置——真实用户目录里的 skill、hooks、
+  登录态会静默混进「隔离」测量；Unix 上继承的绝对路径
+  `XDG_*_HOME` 同样泄漏。现在这些全部指向临时 HOME 下，
+  由全平台测试钉住。已知限制已写明：环境变量之外的凭据
+  存储（如 macOS 钥匙串）无法这样隔离。用法不变；隔离运行
+  现在只测被测 skill。
+
 ## [0.2.59] - 2026-12-31
 
 ### Fixed / 修复
