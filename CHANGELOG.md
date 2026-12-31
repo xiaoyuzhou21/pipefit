@@ -9,6 +9,58 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.67] - 2027-01-01
+
+### Fixed / 修复
+
+- YAML node properties before a key can no longer hide a
+  frontmatter field. An anchor (`&a allowed-tools: Bash`), a
+  tag (`!!str allowed-tools: Bash`, `! allowed-tools: Bash`,
+  `!<tag:yaml.org,2002:str> allowed-tools: Bash`), both in
+  either order, a property before a quoted or explicit key,
+  inside a flow mapping, or before the whole flow mapping
+  (`&a {allowed-tools: Bash}`) are the same declaration as
+  the bare spelling to a host YAML parser — the host grants
+  the shell either way — but pipefit read the property as
+  part of an unknown field name: no unrestricted-shell
+  warning (PF-SKILL-W029), no permission/body cross-check,
+  `skill.lock` recorded no tools, and an anchored `name`
+  reported missing (PF-SKILL-E023). Every surface (validate,
+  audit, lock, describe, init, fix) now strips node
+  properties before the key and lands the same field; one
+  field in two spellings is a duplicate (PF-SKILL-E021). A
+  tag before the value (`name: !!str demo`,
+  `allowed-tools: !!seq [Bash]`) is no longer read as part
+  of the value. An anchor/alias as the value
+  (`allowed-tools: &a Bash`, `allowed-tools: *b`, merge key
+  `<<: *b`) still reports PF-SKILL-E020, because what an
+  alias references is outside the supported subset. How to
+  use: nothing changes in invocation; re-run
+  `pipefit skill lock` once if your skill spells
+  `allowed-tools` with a property before the key so the
+  lock records its tools.
+  键前的 YAML 节点属性不能再藏 frontmatter 字段。锚点
+  （`&a allowed-tools: Bash`）、标签
+  （`!!str allowed-tools: Bash`、`! allowed-tools: Bash`、
+  `!<tag:yaml.org,2002:str> allowed-tools: Bash`）、两者
+  任意顺序组合、引号键/显式键/flow mapping 内或整个
+  flow mapping 前（`&a {allowed-tools: Bash}`）的属性，
+  在宿主 YAML 解析器里与裸写法是同一份声明——宿主照样
+  授予 shell——但 pipefit 此前把属性读成未知字段名的一
+  部分：不报不受限 shell 警告（PF-SKILL-W029）、不做
+  权限/正文交叉检查、skill.lock 不记工具、带锚点的
+  `name` 还误报缺失（PF-SKILL-E023）。现在所有入口
+  （validate、audit、lock、describe、init、fix）都会剥掉
+  键前属性、按同一字段读；同一字段换写法重复仍算重复
+  （PF-SKILL-E021）。值前的标签（`name: !!str demo`、
+  `allowed-tools: !!seq [Bash]`）不再算值的一部分。
+  锚点/别名作值（`allowed-tools: &a Bash`、
+  `allowed-tools: *b`、合并键 `<<: *b`）仍报
+  PF-SKILL-E020，因为别名引用的内容不在支持子集内。
+  怎么用：调用方式不变；如果你的 skill 把
+  `allowed-tools` 写成了键前带属性的形式，重跑一次
+  `pipefit skill lock` 让 lock 记上工具。
+
 ## [0.2.66] - 2027-01-01
 
 ### Fixed / 修复

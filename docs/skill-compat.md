@@ -135,7 +135,16 @@ files:
   换写法重复出现仍算重复（PF-SKILL-E021），显式键缺
   `: value` 行、flow mapping 没闭合仍报 PF-SKILL-E020，
   不猜测。`skill fix` 不逐字段改写 flow mapping，会明确
-  拒绝并请先改成块式 `key: value` 行。
+  拒绝并请先改成块式 `key: value` 行。键前的 YAML 节点
+  属性同理：锚点（`&a allowed-tools: Bash`）、标签
+  （`!!str allowed-tools: Bash`、`! allowed-tools: Bash`、
+  `!<tag:yaml.org,2002:str> allowed-tools: Bash`）或两者
+  任意顺序组合、以及整个 flow mapping 前的属性
+  （`&a {allowed-tools: Bash}`），宿主读到的都是同一字段，
+  校验警告与 lock 记录同样按同一字段读；值前的标签
+  （`name: !!str demo`、`allowed-tools: !!seq [Bash]`）
+  不算值的一部分。锚点/别名作值仍报 PF-SKILL-E020——
+  别名引用的内容不在支持子集内，不猜测。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -148,6 +157,18 @@ files:
   PF-SKILL-E020, never a guess. `skill fix` refuses to
   rewrite a flow mapping field-by-field and asks for block
   `key: value` lines first.
+  The same holds for YAML node properties before a key: an
+  anchor (`&a allowed-tools: Bash`), a tag
+  (`!!str allowed-tools: Bash`, `! allowed-tools: Bash`,
+  `!<tag:yaml.org,2002:str> allowed-tools: Bash`), both in
+  either order, and a property before the whole flow mapping
+  (`&a {allowed-tools: Bash}`) all read as the same field
+  the host loads, in the lint warning and the lock record
+  alike; a tag before the value (`name: !!str demo`,
+  `allowed-tools: !!seq [Bash]`) is not part of the value.
+  An anchor/alias as the value still reports PF-SKILL-E020 —
+  what an alias references is outside the supported subset,
+  never a guess.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

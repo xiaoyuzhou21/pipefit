@@ -886,6 +886,75 @@ fn scan_single_quoted(rest: &str) -> Option<(String, &str)> {
     None
 }
 
+/// Strip YAML node properties that precede a node — an anchor
+/// (`&name`) and/or a tag (`!!str`, `!tag`, `!<verbatim>`, the
+/// bare `!`) in either order — returning the node text itself.
+/// A host YAML parser reads `&a allowed-tools: Bash`,
+/// `!!str allowed-tools: Bash` and `&a {allowed-tools: Bash}`
+/// as the same declaration as the bare spelling, so reading
+/// the property as part of the key made the whole field an
+/// unknown one: no unrestricted-shell warning, no lock record,
+/// and an anchored `name` reported missing. A property must be
+/// separated from its node by whitespace and a node must
+/// follow, so a plain scalar that merely starts with `&`/`!`
+/// (`&a: value`, a lone `!!str`) is left untouched and still
+/// reports loudly instead of being guessed at. With
+/// `strip_anchors` false only tags are stripped: an anchor on a
+/// value keeps its PF-SKILL-E020, because the alias that may
+/// reference it carries content this subset does not resolve.
+pub(crate) fn strip_node_properties(text: &str, strip_anchors: bool) -> &str {
+    let mut rest = text;
+    // YAML allows at most one anchor plus one tag; the bound
+    // only guards against pathological repeats.
+    for _ in 0..4 {
+        let Some(next) = strip_one_property(rest, strip_anchors) else {
+            break;
+        };
+        rest = next;
+    }
+    rest
+}
+
+fn strip_one_property(text: &str, strip_anchors: bool) -> Option<&str> {
+    // Where an anchor/tag token ends: whitespace, a flow
+    // indicator, or the `: ` mapping indicator — `&a: value`
+    // is a plain key named `&a`, not an anchored node.
+    fn token_len(after: &str) -> usize {
+        let mut chars = after.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c.is_whitespace() || matches!(c, '[' | ']' | '{' | '}' | ',') {
+                return i;
+            }
+            if c == ':' && matches!(chars.peek(), None | Some((_, ' ' | '\t'))) {
+                return i;
+            }
+        }
+        after.len()
+    }
+    let token_end = if let Some(after) = text.strip_prefix('&') {
+        if !strip_anchors {
+            return None;
+        }
+        let name_len = token_len(after);
+        if name_len == 0 {
+            return None;
+        }
+        1 + name_len
+    } else if let Some(after) = text.strip_prefix("!<") {
+        // Verbatim tag: `!<tag:yaml.org,2002:str>`.
+        3 + after.find('>')?
+    } else {
+        let after = text.strip_prefix('!')?;
+        1 + token_len(after)
+    };
+    let after = &text[token_end..];
+    if !after.starts_with([' ', '\t']) {
+        return None;
+    }
+    let node = after.trim_start_matches([' ', '\t']);
+    (!node.is_empty()).then_some(node)
+}
+
 /// Split one `key: value` line the way the hosts' YAML parsers
 /// read it, returning the decoded key and the raw value text.
 /// A quoted key — `"allowed-tools": Bash`, `'name': demo` — is
@@ -897,7 +966,9 @@ fn scan_single_quoted(rest: &str) -> Option<(String, &str)> {
 /// An unterminated quote is not a key at all: None, and the
 /// caller reports the malformed line instead of guessing.
 pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
-    let line = line.trim_start();
+    // Node properties before the key (`&a allowed-tools:`,
+    // `!!str "name":`) are not part of the key the host reads.
+    let line = strip_node_properties(line.trim_start(), true);
     if let Some(rest) = line.strip_prefix('"') {
         let (key, tail) = scan_double_quoted(rest)?;
         let value = tail.trim_start().strip_prefix(':')?;
@@ -913,10 +984,12 @@ pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
 }
 
 /// One frontmatter field into `fields`, the one way every
-/// spelling lands: anchor/alias values are reported (E020),
-/// a block-scalar marker starts empty and collects its indented
-/// lines, a repeated key is a duplicate (E021) however it was
-/// spelled, and the value decodes through `unquote`.
+/// spelling lands: a tag before the value (`!!str demo`,
+/// `!!seq [Bash]`) is not part of the value the host reads,
+/// anchor/alias values are reported (E020), a block-scalar
+/// marker starts empty and collects its indented lines, a
+/// repeated key is a duplicate (E021) however it was spelled,
+/// and the value decodes through `unquote`.
 fn push_field(
     fields: &mut Vec<(String, String)>,
     findings: &mut Vec<Finding>,
@@ -925,7 +998,7 @@ fn push_field(
     allow_block_scalar: bool,
 ) {
     let key = key.trim().to_string();
-    let mut value = raw_value.trim().to_string();
+    let mut value = strip_node_properties(raw_value.trim(), false).to_string();
     if value.starts_with('&') || value.starts_with('*') {
         findings.push(efind(
             "PF-SKILL-E020",
@@ -962,7 +1035,8 @@ fn push_field(
 /// key spelling. `?allowed-tools` without the space is a plain
 /// scalar, not an explicit key, so the space is required.
 pub(crate) fn explicit_key_of(line: &str) -> Option<String> {
-    let rest = line.trim().strip_prefix("? ")?.trim();
+    // `? !!str allowed-tools` is the same explicit key.
+    let rest = strip_node_properties(line.trim().strip_prefix("? ")?.trim(), true);
     if rest.is_empty() {
         return None;
     }
@@ -1111,7 +1185,7 @@ fn push_flow_map(
         let parsed = match entry.strip_prefix("? ") {
             Some(rest) => rest
                 .split_once(" : ")
-                .map(|(k, v)| (decode_yaml_scalar(k.trim()), v)),
+                .map(|(k, v)| (decode_yaml_scalar(strip_node_properties(k.trim(), true)), v)),
             None => split_yaml_kv(entry),
         };
         match parsed {
@@ -1232,11 +1306,14 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 pending_key = Some((key, line_count));
                 continue;
             }
-            if trimmed.starts_with('{') {
-                if flow_map_end(trimmed).is_some() {
-                    push_flow_map(&mut fields, findings, trimmed, line_count);
+            // `&a {allowed-tools: Bash}` / `!!map {...}`: the
+            // property precedes the whole mapping node.
+            let bare = strip_node_properties(trimmed, true);
+            if bare.starts_with('{') {
+                if flow_map_end(bare).is_some() {
+                    push_flow_map(&mut fields, findings, bare, line_count);
                 } else {
-                    flow = Some((trimmed.to_string(), line_count));
+                    flow = Some((bare.to_string(), line_count));
                 }
                 continue;
             }
@@ -3595,10 +3672,9 @@ pub fn plan_skill_fix(dir: &Path) -> Result<FixPlan, FixError> {
     // A flow mapping packs several fields into lines fix cannot
     // rewrite field-by-field without inventing a second copy of
     // a field it edits; refuse instead of writing a duplicate.
-    if fm_raw
-        .iter()
-        .any(|l| !l.starts_with([' ', '\t']) && l.trim_start().starts_with('{'))
-    {
+    if fm_raw.iter().any(|l| {
+        !l.starts_with([' ', '\t']) && strip_node_properties(l.trim_start(), true).starts_with('{')
+    }) {
         return Err(unfixable(
             "frontmatter uses a flow mapping ({name: ..., description: ...}); fix will not rewrite it field-by-field — convert it to block `key: value` lines first, then re-run fix",
             "frontmatter 用了 flow mapping（{name: ..., description: ...}）；fix 不会逐字段改写它——请先改成块式 `key: value` 行，再重跑 fix",
@@ -4480,6 +4556,137 @@ mod tests {
             validate_skill(&dir).findings
         );
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn frontmatter_node_properties_are_the_same_field() {
+        // YAML node properties before a key — anchor `&a`, tag
+        // `!!str` / `!` / `!<...>`, both in either order — are
+        // not part of the key a host reads, so
+        // `&a allowed-tools: Bash` grants the same shell as the
+        // bare spelling; pipefit used to read the property as
+        // part of an unknown field name, and the grant hid from
+        // the warning and the lock while an anchored `name`
+        // reported missing. A tag before the value is likewise
+        // not part of the value (`name: !!str demo`).
+        for (tag, fm) in [
+            (
+                "fm-anchor-key-tools",
+                format!("{}&a allowed-tools: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-tag-key-tools",
+                format!("{}!!str allowed-tools: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-bang-key-tools",
+                format!("{}! allowed-tools: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-anchor-tag-key-tools",
+                format!("{}&a !!str allowed-tools: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-tag-anchor-key-tools",
+                format!("{}!!str &a allowed-tools: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-verbatim-tag-key-tools",
+                format!(
+                    "{}!<tag:yaml.org,2002:str> allowed-tools: Bash Read\n",
+                    GOOD_FM
+                ),
+            ),
+            (
+                "fm-anchor-quoted-key-tools",
+                format!("{}&a \"allowed-tools\": Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-explicit-tag-key-tools",
+                format!("{}? !!str allowed-tools\n: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-flow-anchor-key-tools",
+                format!("{}{{&a allowed-tools: Bash Read}}\n", GOOD_FM),
+            ),
+            (
+                "fm-flow-explicit-tag-key-tools",
+                format!("{}{{? !!str allowed-tools : Bash Read}}\n", GOOD_FM),
+            ),
+            (
+                "fm-tag-value-tools",
+                format!("{}allowed-tools: !!seq [Bash, Read]\n", GOOD_FM),
+            ),
+        ] {
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-W029"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-W022"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Anchored/tagged name and a property before the whole
+        // flow mapping load like the bare spelling.
+        for (tag, fm) in [
+            (
+                "fm-anchor-name",
+                "&a name: demo-skill\ndescription: Does a demo thing. Use when the user asks for a demo.\n",
+            ),
+            (
+                "fm-tag-name-value",
+                "name: !!str demo-skill\ndescription: Does a demo thing. Use when the user asks for a demo.\n",
+            ),
+            (
+                "fm-anchor-flow-whole",
+                "&a {name: demo-skill, description: \"Does a demo, carefully. Use when the user asks for a demo.\", allowed-tools: [Bash, Read]}\n",
+            ),
+            (
+                "fm-tag-flow-whole",
+                "!!map {name: demo-skill, description: \"Does a demo, carefully. Use when the user asks for a demo.\", allowed-tools: [Bash, Read]}\n",
+            ),
+        ] {
+            let dir = skill_with(tag, fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert_eq!(v.name.as_deref(), Some("demo-skill"), "{tag}: {:?}", v.findings);
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-E023"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Bare + property spelling of one field is a duplicate.
+        let fm = format!("{}&a name: other-skill\n", GOOD_FM);
+        let dir = skill_with("fm-anchor-dup", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E021"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // An anchor/alias value keeps its E020: the alias may
+        // carry content this subset does not resolve.
+        let fm = format!("{}allowed-tools: &a Bash\n", GOOD_FM);
+        let dir = skill_with("fm-anchor-value", &fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert!(codes(&v).contains(&"PF-SKILL-E020"), "{:?}", v.findings);
+        assert!(codes(&v).contains(&"PF-SKILL-W029"), "{:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // A plain scalar that merely starts with `&`/`!` is not
+        // a property: no separation space, no stripping.
+        assert_eq!(
+            split_yaml_kv("&a: value"),
+            Some(("&a".to_string(), " value"))
+        );
+        assert_eq!(strip_node_properties("!!str", true), "!!str");
+        assert_eq!(strip_node_properties("!important", false), "!important");
     }
 
     #[test]
