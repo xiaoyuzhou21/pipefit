@@ -2446,3 +2446,63 @@ fn evidence_out_stores_prompt_hash_only() {
     assert!(!text.contains("secret prompt"), "prompt text must not leak");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Interpreter+script --host-cmd: the version probe must ask the
+// script, not the interpreter, or host_version records e.g. the
+// Python version as if it were the host's (issue #14).
+#[cfg(not(windows))]
+#[test]
+fn skill_test_host_exec_interpreter_template_probes_script_version() {
+    if Command::new("python3").arg("--version").output().is_err() {
+        return; // no python3 on this machine; unit tests pin the argv shape
+    }
+    let root = std::env::temp_dir().join(format!("pipefit-host-exec-py-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let fake = root.join("fake_host.py");
+    std::fs::write(
+        &fake,
+        "import sys\n\
+         if '--version' in sys.argv:\n    print('py-fake-host 9.8.7'); sys.exit(0)\n\
+         print('{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"sunny\"}}')\n\
+         print('{\"type\":\"turn.completed\"}')\n",
+    )
+    .unwrap();
+    let skill = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/skill-compat/csv-review");
+    let cases = root.join("cases.yaml");
+    std::fs::write(
+        &cases,
+        "format: pipefit-skill-tests/1\ncases:\n  - id: weather\n    prompt: \"what is the weather tomorrow\"\n    expect_skill: none\n    host: codex\n",
+    )
+    .unwrap();
+    let record = root.join("host-run.yaml");
+    let tmpl = format!("python3 {} {{prompt}}", fake.display());
+    let out = pipefit()
+        .args([
+            "skill",
+            "test",
+            skill.to_str().unwrap(),
+            "--cases",
+            cases.to_str().unwrap(),
+            "--host-exec",
+            "codex",
+            "--host-cmd",
+            &tmpl,
+            "--host-out",
+            record.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rec = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        rec.contains("host_version: \"py-fake-host 9.8.7\""),
+        "host_version must be the script's, not the interpreter's: {rec}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

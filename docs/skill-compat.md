@@ -327,7 +327,11 @@ pipefit skill test ./my-skill --cases skill-tests.yaml \
   模型没传给宿主却会写进记录，同样退出 2。占位符单遍展开，
   prompt 里字面的 `{cwd}` 等文本原样到达宿主、不二次改写；
   模板里反斜杠只转义空白/引号/反斜杠本身，`C:\Users\me\claude.cmd`
-  这类 Windows 路径的分隔符原样保留，不会被吃掉）。
+  这类 Windows 路径的分隔符原样保留，不会被吃掉；模板是
+  `python3 host.py {prompt}`、`node cli.js {prompt}`、
+  `python3 -m myhost {prompt}` 这类解释器+脚本时，版本探测问的
+  是脚本本身，记录里的 `host_version` 是宿主的版本、不是
+  Python/Node 的版本）。
 - 判定：`actual_skill` 只认宿主事件流证据——Skill 工具调用、
   显式 skill 字段、或宿主真正打开/读出 `skills/<名>/SKILL.md` 内容（命令里只是 `ls`/`grep`/`echo` 提到该路径不算触发，只有 `cat`/`head` 等读文件命令才算）；无证据
   记 `none`，判定依据写进记录 note。工具调用、宿主版本、模型
@@ -385,7 +389,12 @@ no evidence records `none` with the basis in the note. A custom
 placeholder-looking text inside the prompt reaches the host
 verbatim; a backslash in the template escapes only whitespace,
 quotes, or itself, so Windows paths like
-`C:\Users\me\claude.cmd` keep their separators.
+`C:\Users\me\claude.cmd` keep their separators. When the
+template launches a script through an interpreter
+(`python3 host.py {prompt}`, `node cli.js {prompt}`,
+`python3 -m myhost {prompt}`), the version probe asks the
+script itself, so the recorded `host_version` is the host's
+version, not Python's or Node's.
 `--host-bin` cannot combine with `--host-cmd`, and
 `--host-model` with a template requires a `{model}` placeholder
 -- both are usage errors (exit 2), never silently ignored) must

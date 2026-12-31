@@ -9,6 +9,34 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.61] - 2026-12-31
+
+### Fixed / 修复
+
+- `--host-cmd` version probe now asks the host, not its
+  interpreter (issue #14). With an interpreter+script template
+  such as `python3 host.py {prompt}` or `node cli.js {prompt}`,
+  pipefit used to probe `python3 --version` / `node --version`
+  and record the interpreter's version as `host_version` —
+  evidence about the wrong program. The probe now keeps the
+  script and how it is launched (`python3 -u host.py --version`,
+  `python3 -m myhost --version`, `deno run cli.ts --version`);
+  plain-binary templates and unrecognized shapes keep the old
+  `<program> --version` probe, and the not-usable error now
+  names the exact probe command. How to use: nothing changes
+  in invocation; records from script hosts now carry the
+  script's own version.
+  `--host-cmd` 版本探测现在问宿主本身、不再问解释器
+  （issue #14）。模板是 `python3 host.py {prompt}`、
+  `node cli.js {prompt}` 这类解释器+脚本时，此前探测的是
+  `python3 --version` / `node --version`，把解释器的版本记成
+  `host_version`——记的是另一个程序的版本。现在探测保留脚本
+  及其启动方式（`python3 -u host.py --version`、
+  `python3 -m myhost --version`、`deno run cli.ts --version`）；
+  普通二进制模板与无法识别的形状保持原 `<program> --version`
+  探测，宿主不可用的报错也写明实际探测的完整命令。用法不变；
+  脚本宿主的记录现在记脚本自己的版本。
+
 ## [0.2.60] - 2026-12-31
 
 ### Fixed / 修复

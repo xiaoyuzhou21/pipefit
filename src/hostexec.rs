@@ -332,6 +332,127 @@ pub fn split_template(template: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Is this program name a script interpreter (`python3`, `node`,
+/// `C:\Python312\python.exe`, `python3.12`, …)? Version suffixes
+/// of digits/dots are allowed; anything else is a different tool.
+fn is_interpreter(program: &str) -> bool {
+    let base = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let base = base.strip_suffix(".exe").unwrap_or(&base);
+    [
+        "python",
+        "node",
+        "nodejs",
+        "deno",
+        "bun",
+        "ruby",
+        "perl",
+        "php",
+        "bash",
+        "sh",
+        "zsh",
+        "pwsh",
+        "powershell",
+        "lua",
+        "rscript",
+    ]
+    .iter()
+    .any(|name| match base.strip_prefix(name) {
+        Some(rest) => rest.chars().all(|c| c.is_ascii_digit() || c == '.'),
+        None => false,
+    })
+}
+
+/// Does this template token look like the script an interpreter
+/// would run (a path or a known script extension), rather than a
+/// subcommand word like `run`?
+fn looks_like_script(token: &str) -> bool {
+    if token.starts_with('-') || token.contains('{') {
+        return false;
+    }
+    if token.contains(['/', '\\']) {
+        return true;
+    }
+    let lower = token.to_ascii_lowercase();
+    [
+        ".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".rb", ".pl", ".pm", ".php", ".sh",
+        ".bash", ".zsh", ".ps1", ".lua", ".r",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+/// The argv that asks the host for its version. For a plain binary
+/// template that is `<program> --version`. But when the template
+/// runs a script through an interpreter (`python3 host.py
+/// {prompt}`, `node cli.js {prompt}`, `python3 -m host {prompt}`,
+/// `deno run cli.ts {prompt}`), probing the interpreter alone
+/// records the interpreter's version as `host_version` — evidence
+/// about the wrong program. Keep the interpreter flags / `-m
+/// module` / `run` prefix and the script itself in the probe so
+/// the recorded version is the host's. Anything unrecognized
+/// keeps the old single-program probe.
+fn version_probe_argv(parts: &[String]) -> Vec<String> {
+    let program = parts.first().cloned().unwrap_or_default();
+    let mut prefix: Vec<String> = vec![program.clone()];
+    if is_interpreter(&program) {
+        let mut i = 1;
+        // `deno run …` / `bun run …`: the subcommand is part of
+        // how the script is launched, not the script itself.
+        let base = program
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&program)
+            .to_ascii_lowercase();
+        if (base.starts_with("deno") || base.starts_with("bun"))
+            && parts.get(i).map(String::as_str) == Some("run")
+        {
+            prefix.push("run".into());
+            i += 1;
+        }
+        // Interpreter flags before the script (`python3 -u
+        // host.py`, `node --no-warnings cli.js`) stay in the
+        // probe; `-m <module>` names the host just like a script.
+        let mut module: Option<String> = None;
+        while let Some(tok) = parts.get(i) {
+            if tok == "-m" {
+                if let Some(m) = parts.get(i + 1) {
+                    if !m.starts_with('-') && !m.contains('{') {
+                        module = Some(m.clone());
+                    }
+                }
+                break;
+            }
+            if tok.starts_with('-') && !tok.contains('{') {
+                prefix.push(tok.clone());
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if let Some(m) = module {
+            prefix.push("-m".into());
+            prefix.push(m);
+        } else if let Some(script) = parts.get(i) {
+            if looks_like_script(script) {
+                prefix.push(script.clone());
+            } else {
+                // Not a script launch we recognize (e.g. a
+                // subcommand word): fall back to probing the
+                // program alone rather than guessing.
+                prefix.truncate(1);
+            }
+        } else {
+            prefix.truncate(1);
+        }
+    }
+    prefix.push("--version".into());
+    prefix
+}
+
 fn default_bin(host: &str) -> &'static str {
     if host == "codex" {
         "codex"
@@ -1164,27 +1285,30 @@ pub fn run_host_cases(
     })?;
 
     // Availability + version first: a missing host must fail
-    // before any case runs, with a clear bilingual message.
-    let probe_program = match &cfg.cmd_template {
-        Some(t) => split_template(t)
-            .map_err(|e| {
-                (
-                    2,
-                    format!("bad --host-cmd: {e}"),
-                    format!("--host-cmd 无效：{e}"),
-                )
-            })?
-            .into_iter()
-            .next()
-            .unwrap_or_default(),
-        None => cfg
-            .bin
-            .clone()
-            .unwrap_or_else(|| default_bin(&cfg.host).to_string()),
+    // before any case runs, with a clear bilingual message. For
+    // an interpreter+script template the probe keeps the script
+    // (see version_probe_argv) so host_version is the host's
+    // version, not the interpreter's.
+    let probe_argv = match &cfg.cmd_template {
+        Some(t) => version_probe_argv(&split_template(t).map_err(|e| {
+            (
+                2,
+                format!("bad --host-cmd: {e}"),
+                format!("--host-cmd 无效：{e}"),
+            )
+        })?),
+        None => vec![
+            cfg.bin
+                .clone()
+                .unwrap_or_else(|| default_bin(&cfg.host).to_string()),
+            "--version".to_string(),
+        ],
     };
+    let probe_program = probe_argv.first().cloned().unwrap_or_default();
+    let probe_label = probe_argv.join(" ");
     let version_out = run_capped(
         &probe_program,
-        &["--version".to_string()],
+        &probe_argv[1..],
         &workspace,
         &envs,
         Duration::from_secs(15),
@@ -1198,9 +1322,9 @@ pub fn run_host_cases(
             let detail = first_line(&out.stderr);
             return Err(err3(
                 format!(
-                    "host `{}` is not usable: `{} --version` exited {:?}{}. No host run was performed and no record was fabricated; install/log in to the host or pass --host-bin/--host-cmd.",
+                    "host `{}` is not usable: `{}` exited {:?}{}. No host run was performed and no record was fabricated; install/log in to the host or pass --host-bin/--host-cmd.",
                     cfg.host,
-                    probe_program,
+                    probe_label,
                     out.exit_code,
                     if detail.is_empty() {
                         String::new()
@@ -1209,9 +1333,9 @@ pub fn run_host_cases(
                     }
                 ),
                 format!(
-                    "宿主 `{}` 不可用：`{} --version` 退出码 {:?}{}。未运行任何宿主用例、未生成任何记录；请安装/登录宿主，或用 --host-bin/--host-cmd 指定。",
+                    "宿主 `{}` 不可用：`{}` 退出码 {:?}{}。未运行任何宿主用例、未生成任何记录；请安装/登录宿主，或用 --host-bin/--host-cmd 指定。",
                     cfg.host,
-                    probe_program,
+                    probe_label,
                     out.exit_code,
                     if detail.is_empty() {
                         String::new()
@@ -1620,6 +1744,55 @@ mod tests {
         assert_eq!(
             split_template(r"'C:\Users\me\claude.cmd' {prompt}").unwrap(),
             vec![r"C:\Users\me\claude.cmd", "{prompt}"]
+        );
+    }
+
+    #[test]
+    fn version_probe_asks_the_script_not_the_interpreter() {
+        // `python3 host.py {prompt}` used to probe `python3
+        // --version` and record the Python version as
+        // host_version. The script (and how it is launched) is
+        // part of the host's identity and stays in the probe.
+        let probe = |t: &str| version_probe_argv(&split_template(t).unwrap());
+        assert_eq!(
+            probe("python3 host.py {prompt}"),
+            vec!["python3", "host.py", "--version"]
+        );
+        assert_eq!(
+            probe("/usr/bin/python3.12 -u /opt/host/cli.py {prompt}"),
+            vec!["/usr/bin/python3.12", "-u", "/opt/host/cli.py", "--version"]
+        );
+        assert_eq!(
+            probe(r"C:\Python312\python.exe C:\host\cli.py {prompt}"),
+            vec![r"C:\Python312\python.exe", r"C:\host\cli.py", "--version"]
+        );
+        assert_eq!(
+            probe("node /opt/host/cli.js {prompt}"),
+            vec!["node", "/opt/host/cli.js", "--version"]
+        );
+        assert_eq!(
+            probe("python3 -m myhost {prompt}"),
+            vec!["python3", "-m", "myhost", "--version"]
+        );
+        assert_eq!(
+            probe("deno run --allow-read cli.ts {prompt}"),
+            vec!["deno", "run", "--allow-read", "cli.ts", "--version"]
+        );
+        // Plain binaries and unrecognized shapes keep the old
+        // single-program probe: a subcommand word is not a
+        // script, and a placeholder is never probed.
+        assert_eq!(
+            probe("/opt/my-host run {prompt}"),
+            vec!["/opt/my-host", "--version"]
+        );
+        assert_eq!(probe("claude -p {prompt}"), vec!["claude", "--version"]);
+        assert_eq!(probe("python3 {prompt}"), vec!["python3", "--version"]);
+        assert_eq!(probe("python3 -m {prompt}"), vec!["python3", "--version"]);
+        assert_eq!(probe("deno run {prompt}"), vec!["deno", "--version"]);
+        // An interpreter lookalike is a different tool.
+        assert_eq!(
+            probe("pythonista host.py {prompt}"),
+            vec!["pythonista", "--version"]
         );
     }
 
