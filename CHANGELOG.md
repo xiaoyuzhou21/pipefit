@@ -9,6 +9,31 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.63] - 2026-12-31
+
+### Fixed / 修复
+
+- `pipefit describe mcp --probe` now cleans up the whole MCP
+  server process tree and caps what it buffers. The probed server
+  used to be killed by leader only, so a launcher such as `npx`
+  left the real server running as an orphan after the probe; it
+  now runs in its own process group and the tree is killed
+  (process group on Unix, `taskkill /T` on Windows), matching
+  the CLI probe and `--host-exec` paths. One JSON-RPC line is
+  capped at 8 MiB and the line queue is bounded, so a server
+  streaming an endless line or flooding notifications cannot
+  grow pipefit's memory without bound — an oversize line fails
+  that server's probe with a clear error instead. How to use:
+  nothing changes in invocation.
+  `pipefit describe mcp --probe` 现在会清理整棵 MCP server
+  进程树并限制缓冲。以前只杀启动器进程，`npx` 这类启动器会把
+  真正的 server 留成孤儿在探测后继续跑；现在 server 在自己的
+  进程组里运行，结束时整树杀掉（Unix 杀进程组、Windows 用
+  `taskkill /T`），与 CLI 探测和 `--host-exec` 两条路径一致。
+  单行 JSON-RPC 上限 8 MiB、行队列有界，server 无限刷一行或
+  狂发通知也撑不爆 pipefit 的内存——超限行会让该 server 的
+  探测以明确报错失败。用法不变。
+
 ## [0.2.62] - 2026-12-31
 
 ### Fixed / 修复

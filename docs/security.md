@@ -41,7 +41,11 @@ server command *from your own config* and sends it `initialize` +
 `tools/list` to measure the real tool-definition bill. That only ever
 happens behind the explicit `--probe` flag — by default `describe`
 never executes configured commands, and remote (URL) servers are
-never probed.
+never probed. The probed server runs in its own process group and
+the whole tree is killed when the probe ends (a launcher such as
+`npx` must not leave the real server running as an orphan), and
+one JSON-RPC line is capped at 8 MiB so a server streaming an
+endless line cannot grow pipefit's memory without bound.
 
 **File modification: read-only unless you ask for a write.**
 `probe`, `skill validate`, `skill verify`, and `describe` do not
@@ -132,7 +136,10 @@ stderr 走管道、每个探针 3 秒硬超时（超时的进程会被杀掉，�
 不加该参数绝不运行；以及 `pipefit describe mcp --probe` 会启动*你自己配置里*
 的 MCP server 命令，向它发送 `initialize` + `tools/list` 来实测工具
 定义账单。这只在你显式加 `--probe` 时发生——默认情况下 `describe`
-绝不执行配置里的命令，远程（URL）server 也从不探测。
+绝不执行配置里的命令，远程（URL）server 也从不探测。被探测的
+server 在自己的进程组里运行，探测结束时整棵进程树被杀掉（`npx`
+这类启动器不许把真正的 server 留成孤儿继续跑），单行 JSON-RPC
+上限 8 MiB，server 无限刷一行也撑不爆 pipefit 的内存。
 
 **改文件：不点名就不写。** `probe`、`skill validate`、
 `skill verify`、`describe` 都不修改你的文件（探测用的系统临时目录
