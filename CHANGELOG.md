@@ -9,6 +9,53 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.66] - 2027-01-01
+
+### Fixed / 修复
+
+- An explicit key or a flow mapping can no longer hide a
+  frontmatter field. `? allowed-tools` with `: Bash` on the
+  next line, and `{name: demo, allowed-tools: Bash}` (possibly
+  spanning lines), are the same declaration as the block
+  spelling to a host YAML parser — the host grants the shell
+  either way — but pipefit read the explicit key as malformed
+  with its value as an unknown empty field, and the whole
+  flow mapping as one unknown field: no unrestricted-shell
+  warning (PF-SKILL-W029), no permission/body cross-check,
+  `skill.lock` recorded no tools, and a flow-mapping `name`
+  reported missing (PF-SKILL-E023) on a skill the host loads
+  fine. Every surface (validate, audit, lock, describe, init)
+  now reads frontmatter through one shared parser that lands
+  explicit keys and flow mappings as the same fields; one
+  field in two spellings is a duplicate (PF-SKILL-E021), and
+  an explicit key without its `: value` line or an unclosed
+  flow mapping still reports PF-SKILL-E020 instead of being
+  guessed at. `skill fix` refuses to rewrite a flow mapping
+  field-by-field and asks for block `key: value` lines first,
+  rather than writing a second copy of an edited field. How
+  to use: nothing changes in invocation; re-run
+  `pipefit skill lock` once if your skill spells
+  `allowed-tools` either of these ways so the lock records
+  its tools.
+  显式键与 flow mapping 不能再藏 frontmatter 字段。
+  `? allowed-tools` 下一行 `: Bash`，以及
+  `{name: demo, allowed-tools: Bash}`（可跨行），在宿主的
+  YAML 解析器看来与块式写法是同一份声明——宿主照样授予
+  shell——但 pipefit 此前把显式键报成畸形、把它的值当未知
+  空字段，把整个 flow mapping 当一个未知字段：没有不受限
+  shell 警告（PF-SKILL-W029）、没有权限/正文一致性检查，
+  `skill.lock` 不记录任何工具，flow mapping 里的 `name`
+  还会在宿主能正常加载的技能上报缺失（PF-SKILL-E023）。
+  现在所有表面（validate、audit、lock、describe、init）
+  共用一个 frontmatter 解析器，显式键与 flow mapping 都落
+  成同一批字段；同一字段换写法重复出现算重复
+  （PF-SKILL-E021），显式键缺 `: value` 行、flow mapping
+  没闭合仍报 PF-SKILL-E020，不猜测。`skill fix` 不逐字段
+  改写 flow mapping，会明确拒绝并请先改成块式
+  `key: value` 行，而不是把编辑过的字段写出第二份。用法
+  不变；若你的技能用这两种写法之一声明 `allowed-tools`，
+  重跑一次 `pipefit skill lock` 让 lock 记上工具即可。
+
 ## [0.2.65] - 2026-12-31
 
 ### Fixed / 修复

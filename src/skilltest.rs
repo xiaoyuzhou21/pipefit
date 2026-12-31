@@ -365,82 +365,28 @@ pub fn load_skill(dir: &Path) -> Result<SkillInfo, String> {
 }
 
 /// One top-level frontmatter scalar (`version:` etc.), or `None`.
-/// Indented lines are nested maps, not the field itself.
+/// Read through the shared frontmatter parser, so every key
+/// spelling (bare, quoted, explicit, flow mapping) is the field.
 fn extract_frontmatter_scalar(content: &str, key: &str) -> Option<String> {
-    let mut in_frontmatter = false;
-    for line in content.lines() {
-        let t = line.trim_end();
-        if t.trim() == "---" {
-            if in_frontmatter {
-                break;
-            }
-            in_frontmatter = true;
-            continue;
-        }
-        if !in_frontmatter || line.starts_with(|c: char| c.is_whitespace()) {
-            continue;
-        }
-        // Same key decoding as validate: a quoted `"version":`
-        // is the version field, not an unknown one.
-        if let Some((k, rest)) = crate::skill::split_yaml_kv(t) {
-            if k == key {
-                let v = crate::skill::decode_yaml_scalar(rest.trim());
-                return Some(v).filter(|s| !s.trim().is_empty());
-            }
-        }
-    }
-    None
+    crate::skill::frontmatter_fields(content)
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .filter(|v| !v.trim().is_empty())
 }
 
 fn extract_allowed_tools(content: &str) -> Vec<String> {
     // Frontmatter only: an `allowed-tools:` line in the body is
-    // prose, not a permission declaration. Every spelling the
-    // hosts accept must record the same tools in the lock —
-    // plain, inline list (quoted or not), and the YAML block
-    // list on the following indented `- item` lines; a block
-    // list used to record `allowed-tools: []`, making a real
-    // permission grant invisible to lock drift checks.
-    let lines: Vec<&str> = content.lines().collect();
-    let mut in_frontmatter = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t == "---" {
-            if in_frontmatter {
-                break;
-            }
-            in_frontmatter = true;
-            continue;
-        }
-        if !in_frontmatter || line.starts_with(|c: char| c.is_whitespace()) {
-            continue;
-        }
-        // Quoted key (`"allowed-tools": Bash`) records the same
-        // tools as the bare spelling; an indented line is a
-        // nested map's field, not the declaration.
-        if let Some(rest) = crate::skill::split_yaml_kv(t)
-            .filter(|(k, _)| k == "allowed-tools")
-            .map(|(_, rest)| rest)
-        {
-            let rest = rest.trim();
-            if !rest.is_empty() {
-                return crate::skill::parse_allowed_tools(rest);
-            }
-            let mut items: Vec<&str> = Vec::new();
-            for next in &lines[i + 1..] {
-                let nt = next.trim();
-                // YAML block sequences may sit at column zero too.
-                if nt.starts_with("- ") {
-                    items.push(nt);
-                } else if nt.is_empty() {
-                    continue;
-                } else {
-                    break;
-                }
-            }
-            return crate::skill::parse_allowed_tools(&items.join(" "));
-        }
+    // prose, not a permission declaration. Read through the
+    // shared frontmatter parser so every spelling the hosts
+    // accept records the same tools in the lock — plain, inline
+    // list (quoted or not), block list, quoted/explicit key and
+    // flow mapping; a spelling only some surfaces recognized
+    // made a real shell grant invisible to lock drift checks.
+    match extract_frontmatter_scalar(content, "allowed-tools") {
+        Some(value) => crate::skill::parse_allowed_tools(&value),
+        None => Vec::new(),
     }
-    Vec::new()
 }
 
 const STOPWORDS: &[&str] = &[
@@ -2709,6 +2655,11 @@ mod tests {
             // Quoted key: same declaration in YAML, same lock.
             "\"allowed-tools\": Bash Read",
             "'allowed-tools':\n  - Bash\n  - Read",
+            // Explicit key and flow mapping: same declaration.
+            "? allowed-tools\n: Bash Read",
+            "? \"allowed-tools\"\n:\n  - Bash\n  - Read",
+            "{name: demo, allowed-tools: [Bash, Read]}",
+            "{allowed-tools: Bash Read}",
         ] {
             let content = format!("---\nname: demo\n{fm}\n---\nbody\n");
             assert_eq!(extract_allowed_tools(&content), want, "{fm}");

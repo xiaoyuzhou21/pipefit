@@ -127,7 +127,27 @@ files:
   解析口径读，校验警告与 lock 记录不会因写法不同而漏报权限。
   frontmatter 的键本身带引号（`"allowed-tools": Bash`、
   `'name': demo`）在 YAML 里与裸键是同一字段，各命令同样
-  按同一字段读，不会把权限藏在引号键后面。
+  按同一字段读，不会把权限藏在引号键后面。显式键
+  （`? allowed-tools` 下一行 `: Bash`）与 flow mapping
+  （`{name: demo, allowed-tools: Bash}`，可跨行）同理：
+  宿主的 YAML 解析器读到的是同一份声明，校验警告与 lock
+  记录按同一字段读，权限藏不进这两种写法后面；同一字段
+  换写法重复出现仍算重复（PF-SKILL-E021），显式键缺
+  `: value` 行、flow mapping 没闭合仍报 PF-SKILL-E020，
+  不猜测。`skill fix` 不逐字段改写 flow mapping，会明确
+  拒绝并请先改成块式 `key: value` 行。
+  The same holds for an explicit key (`? allowed-tools` with
+  `: Bash` on the next line) and a flow mapping
+  (`{name: demo, allowed-tools: Bash}`, possibly spanning
+  lines): the host YAML parser reads the same declaration,
+  so the lint warning and the lock record read the same
+  field and a grant cannot hide behind either spelling.
+  One field in two spellings is still a duplicate
+  (PF-SKILL-E021); an explicit key without its `: value`
+  line and an unclosed flow mapping still report
+  PF-SKILL-E020, never a guess. `skill fix` refuses to
+  rewrite a flow mapping field-by-field and asks for block
+  `key: value` lines first.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

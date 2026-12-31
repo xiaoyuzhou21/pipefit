@@ -912,6 +912,237 @@ pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
     Some((key.trim().to_string(), value))
 }
 
+/// One frontmatter field into `fields`, the one way every
+/// spelling lands: anchor/alias values are reported (E020),
+/// a block-scalar marker starts empty and collects its indented
+/// lines, a repeated key is a duplicate (E021) however it was
+/// spelled, and the value decodes through `unquote`.
+fn push_field(
+    fields: &mut Vec<(String, String)>,
+    findings: &mut Vec<Finding>,
+    key: &str,
+    raw_value: &str,
+    allow_block_scalar: bool,
+) {
+    let key = key.trim().to_string();
+    let mut value = raw_value.trim().to_string();
+    if value.starts_with('&') || value.starts_with('*') {
+        findings.push(efind(
+            "PF-SKILL-E020",
+            "SKILL.md",
+            format!(
+                "frontmatter field `{}` uses a YAML anchor/alias, which skill hosts do not support portably; write the value out",
+                key
+            ),
+            format!(
+                "frontmatter 字段 `{}` 用了 YAML 锚点/别名，各 skill 宿主并不通用支持；请把值写全",
+                key
+            ),
+        ));
+    }
+    // Block scalar: value is the marker, content is indented lines.
+    // Inside a flow mapping `>` is a plain character, not a marker.
+    if allow_block_scalar && matches!(value.as_str(), ">" | "|" | ">-" | "|-" | ">+" | "|+") {
+        value = String::new();
+    }
+    if fields.iter().any(|(k, _)| *k == key) {
+        findings.push(efind(
+            "PF-SKILL-E021",
+            "SKILL.md",
+            format!("duplicate frontmatter field: {}", key),
+            format!("frontmatter 字段重复：{}", key),
+        ));
+        return;
+    }
+    fields.push((key, unquote(&value)));
+}
+
+/// The key of a YAML explicit-key line (`? allowed-tools`, the
+/// value follows on a `: Bash` line), decoded like any other
+/// key spelling. `?allowed-tools` without the space is a plain
+/// scalar, not an explicit key, so the space is required.
+pub(crate) fn explicit_key_of(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("? ")?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let (key, tail) = scan_double_quoted(quoted)?;
+        return is_comment_tail(tail).then_some(key);
+    }
+    if let Some(quoted) = rest.strip_prefix('\'') {
+        let (key, tail) = scan_single_quoted(quoted)?;
+        return is_comment_tail(tail).then_some(key);
+    }
+    let key = decode_yaml_scalar(rest);
+    (!key.is_empty()).then_some(key)
+}
+
+/// Byte index just past the `}` closing the flow mapping that
+/// opens `text`, quote-aware; None while it is still open (the
+/// mapping may continue on following lines).
+fn flow_map_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some((_, '\''))) {
+                        chars.next();
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ => match c {
+                '"' | '\'' => quote = Some(c),
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+/// Split flow-mapping entries on top-level commas: commas inside
+/// quotes, `[...]` lists and nested `{...}` maps are content.
+fn split_flow_entries(inner: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('"') => {
+                cur.push(c);
+                if c == '\\' {
+                    if let Some(next) = chars.next() {
+                        cur.push(next);
+                    }
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                cur.push(c);
+                if c == '\'' {
+                    if matches!(chars.peek(), Some('\'')) {
+                        if let Some(next) = chars.next() {
+                            cur.push(next);
+                        }
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    cur.push(c);
+                }
+                '{' | '[' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                '}' | ']' => {
+                    depth = depth.saturating_sub(1);
+                    cur.push(c);
+                }
+                ',' if depth == 0 => entries.push(std::mem::take(&mut cur)),
+                _ => cur.push(c),
+            },
+        }
+    }
+    entries.push(cur);
+    entries
+}
+
+/// Land every entry of a complete flow mapping
+/// (`{name: demo, allowed-tools: Bash}`) as a field. A host
+/// YAML parser reads this as the same mapping as the block
+/// spelling, so reading it as one unknown field hid the name,
+/// the description and any shell grant inside it.
+fn push_flow_map(
+    fields: &mut Vec<(String, String)>,
+    findings: &mut Vec<Finding>,
+    text: &str,
+    line_count: usize,
+) {
+    let Some(end) = flow_map_end(text) else {
+        return;
+    };
+    let tail = text[end..].trim_start();
+    if !tail.is_empty() && !tail.starts_with('#') {
+        findings.push(efind(
+            "PF-SKILL-E020",
+            "SKILL.md",
+            format!(
+                "frontmatter line {} has text after the flow mapping: {}",
+                line_count, tail
+            ),
+            format!(
+                "frontmatter 第 {} 行的 flow mapping 后面还有内容：{}",
+                line_count, tail
+            ),
+        ));
+    }
+    for entry in split_flow_entries(&text[1..end - 1]) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        // Flow explicit key: `{? allowed-tools : Bash}`.
+        let parsed = match entry.strip_prefix("? ") {
+            Some(rest) => rest
+                .split_once(" : ")
+                .map(|(k, v)| (decode_yaml_scalar(k.trim()), v)),
+            None => split_yaml_kv(entry),
+        };
+        match parsed {
+            Some((key, value)) if !key.trim().is_empty() => {
+                push_field(fields, findings, &key, value, false)
+            }
+            _ => findings.push(efind(
+                "PF-SKILL-E020",
+                "SKILL.md",
+                format!(
+                    "frontmatter flow mapping entry is not `key: value`: {}",
+                    entry
+                ),
+                format!("frontmatter flow mapping 条目不是 `key: value`：{}", entry),
+            )),
+        }
+    }
+}
+
+/// Top-level frontmatter fields of a SKILL.md, read the one way
+/// every surface reads them (validate, describe, lock, init):
+/// bare, quoted and explicit keys and flow mappings are the
+/// same fields, so no spelling hides a name or a shell grant
+/// from one command while another sees it.
+pub(crate) fn frontmatter_fields(text: &str) -> Vec<(String, String)> {
+    let mut findings = Vec::new();
+    parse_frontmatter(text, &mut findings)
+        .map(|fm| fm.fields)
+        .unwrap_or_default()
+}
+
 /// Returns None when there is no terminated frontmatter block at the
 /// very start of the file (a UTF-8 BOM from Windows editors is not
 /// content). Parse problems are pushed to `findings`.
@@ -924,6 +1155,10 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
     let mut fields: Vec<(String, String)> = Vec::new();
     let mut line_count = 1usize;
     let mut body_start: Option<usize> = None;
+    // A `? key` line waiting for its `: value` line, and a flow
+    // mapping still collecting lines, each with its start line.
+    let mut pending_key: Option<(String, usize)> = None;
+    let mut flow: Option<(String, usize)> = None;
     // Byte offset tracking so `body` is the exact remainder.
     let mut offset = text.find('\n').map(|i| i + 1).unwrap_or(text.len());
     for line in lines {
@@ -940,6 +1175,16 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             break;
         }
         offset = next_offset;
+        if let Some((mut buf, start)) = flow.take() {
+            buf.push(' ');
+            buf.push_str(trimmed);
+            if flow_map_end(&buf).is_some() {
+                push_flow_map(&mut fields, findings, &buf, start);
+            } else {
+                flow = Some((buf, start));
+            }
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
@@ -957,6 +1202,44 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 ),
             ));
             continue;
+        }
+        // The `: value` half of an explicit key. Without this the
+        // key line was malformed (E020) and the value line an
+        // unknown empty field, so `? allowed-tools` / `: Bash`
+        // granted shell on the host while validate and the lock
+        // saw no declaration at all.
+        if let Some((key, start)) = pending_key.take() {
+            if let Some(value) = trimmed.strip_prefix(':') {
+                push_field(&mut fields, findings, &key, value, true);
+                continue;
+            }
+            findings.push(efind(
+                "PF-SKILL-E020",
+                "SKILL.md",
+                format!(
+                    "frontmatter explicit key `{}` on line {} has no `: value` line after it",
+                    key, start
+                ),
+                format!(
+                    "frontmatter 第 {} 行的显式键 `{}` 后面没有 `: value` 行",
+                    start, key
+                ),
+            ));
+            // Fall through and read this line on its own merits.
+        }
+        if !line.starts_with(' ') {
+            if let Some(key) = explicit_key_of(line) {
+                pending_key = Some((key, line_count));
+                continue;
+            }
+            if trimmed.starts_with('{') {
+                if flow_map_end(trimmed).is_some() {
+                    push_flow_map(&mut fields, findings, trimmed, line_count);
+                } else {
+                    flow = Some((trimmed.to_string(), line_count));
+                }
+                continue;
+            }
         }
         // A YAML block sequence may sit at column zero
         // (`allowed-tools:` then `- Bash`); fold it into the
@@ -1000,36 +1283,35 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             ));
             continue;
         };
-        let key = key.trim().to_string();
-        let mut value = raw_value.trim().to_string();
-        if value.starts_with('&') || value.starts_with('*') {
-            findings.push(efind(
-                "PF-SKILL-E020",
-                "SKILL.md",
-                format!(
-                    "frontmatter field `{}` uses a YAML anchor/alias, which skill hosts do not support portably; write the value out",
-                    key
-                ),
-                format!(
-                    "frontmatter 字段 `{}` 用了 YAML 锚点/别名，各 skill 宿主并不通用支持；请把值写全",
-                    key
-                ),
-            ));
-        }
-        // Block scalar: value is the marker, content is indented lines.
-        if matches!(value.as_str(), ">" | "|" | ">-" | "|-" | ">+" | "|+") {
-            value = String::new();
-        }
-        if fields.iter().any(|(k, _)| *k == key) {
-            findings.push(efind(
-                "PF-SKILL-E021",
-                "SKILL.md",
-                format!("duplicate frontmatter field: {}", key),
-                format!("frontmatter 字段重复：{}", key),
-            ));
-            continue;
-        }
-        fields.push((key, unquote(&value)));
+        push_field(&mut fields, findings, &key, raw_value, true);
+    }
+    if let Some((key, start)) = pending_key {
+        findings.push(efind(
+            "PF-SKILL-E020",
+            "SKILL.md",
+            format!(
+                "frontmatter explicit key `{}` on line {} has no `: value` line after it",
+                key, start
+            ),
+            format!(
+                "frontmatter 第 {} 行的显式键 `{}` 后面没有 `: value` 行",
+                start, key
+            ),
+        ));
+    }
+    if let Some((_, start)) = flow {
+        findings.push(efind(
+            "PF-SKILL-E020",
+            "SKILL.md",
+            format!(
+                "frontmatter flow mapping starting on line {} is never closed with `}}`",
+                start
+            ),
+            format!(
+                "frontmatter 第 {} 行开始的 flow mapping 一直没有用 `}}` 闭合",
+                start
+            ),
+        ));
     }
     let body_start = body_start?;
     Some(Frontmatter {
@@ -3310,22 +3592,45 @@ pub fn plan_skill_fix(dir: &Path) -> Result<FixPlan, FixError> {
         ));
     };
 
+    // A flow mapping packs several fields into lines fix cannot
+    // rewrite field-by-field without inventing a second copy of
+    // a field it edits; refuse instead of writing a duplicate.
+    if fm_raw
+        .iter()
+        .any(|l| !l.starts_with([' ', '\t']) && l.trim_start().starts_with('{'))
+    {
+        return Err(unfixable(
+            "frontmatter uses a flow mapping ({name: ..., description: ...}); fix will not rewrite it field-by-field — convert it to block `key: value` lines first, then re-run fix",
+            "frontmatter 用了 flow mapping（{name: ..., description: ...}）；fix 不会逐字段改写它——请先改成块式 `key: value` 行，再重跑 fix",
+        ));
+    }
+
     // Group raw frontmatter lines into entries so untouched fields
     // (nested metadata, comments, block scalars) survive verbatim.
+    // An explicit-key line (`? allowed-tools`) starts its entry;
+    // the `: value` line after it attaches like a continuation.
     let mut entries: Vec<FmEntry> = Vec::new();
     let mut pending: Vec<String> = Vec::new();
     for line in &fm_raw {
         let trimmed = line.trim();
-        let is_key_line = !line.starts_with([' ', '\t'])
-            && !trimmed.is_empty()
-            && !trimmed.starts_with('#')
-            && split_yaml_kv(line).is_some_and(|(k, _)| {
-                !k.is_empty()
-                    && k.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            });
+        let explicit = if line.starts_with([' ', '\t']) {
+            None
+        } else {
+            explicit_key_of(line)
+        };
+        let is_key_line = explicit.is_some()
+            || (!line.starts_with([' ', '\t'])
+                && !trimmed.is_empty()
+                && !trimmed.starts_with('#')
+                && split_yaml_kv(line).is_some_and(|(k, _)| {
+                    !k.is_empty()
+                        && k.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                }));
         if is_key_line {
-            let key = split_yaml_kv(line).map(|(k, _)| k).unwrap_or_default();
+            let key = explicit
+                .or_else(|| split_yaml_kv(line).map(|(k, _)| k))
+                .unwrap_or_default();
             let mut lines = std::mem::take(&mut pending);
             lines.push(line.clone());
             entries.push(FmEntry {
@@ -4079,6 +4384,102 @@ mod tests {
             Some(("a:b".to_string(), " value"))
         );
         assert_eq!(split_yaml_kv("\"unterminated: value"), None);
+    }
+
+    #[test]
+    fn frontmatter_explicit_key_and_flow_map_are_the_same_fields() {
+        // YAML hosts read an explicit key (`? allowed-tools` /
+        // `: Bash`) and a flow mapping (`{allowed-tools: Bash}`)
+        // as the same declaration as the block spelling; pipefit
+        // used to report the explicit key malformed with the
+        // value as an unknown empty field, and the whole flow
+        // mapping as one unknown field — the shell grant hid
+        // from the warning, the cross-check and the lock, and a
+        // flow-mapping name reported missing.
+        for (tag, fm) in [
+            (
+                "fm-explicit-tools",
+                format!("{}? allowed-tools\n: Bash Read\n", GOOD_FM),
+            ),
+            (
+                "fm-explicit-quoted",
+                format!("{}? \"allowed-tools\"\n: [Bash, Read]\n", GOOD_FM),
+            ),
+            (
+                "fm-explicit-blocklist",
+                format!("{}? allowed-tools\n:\n  - Bash\n  - Read\n", GOOD_FM),
+            ),
+            (
+                "fm-flow-tools",
+                format!("{}{{allowed-tools: Bash Read}}\n", GOOD_FM),
+            ),
+        ] {
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-W029"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-E020"),
+                "{tag}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // A whole frontmatter as one flow mapping, commas inside
+        // a quoted description included, loads like the block form.
+        let fm = "{name: demo-skill, description: \"Does a demo, carefully. Use when the user asks for a demo.\", allowed-tools: [Bash, Read]}\n";
+        let dir = skill_with("fm-flow-whole", fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert_eq!(v.name.as_deref(), Some("demo-skill"), "{:?}", v.findings);
+        assert!(codes(&v).contains(&"PF-SKILL-W029"), "{:?}", v.findings);
+        assert!(!codes(&v).contains(&"PF-SKILL-E020"), "{:?}", v.findings);
+        assert!(!codes(&v).contains(&"PF-SKILL-E023"), "{:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // Multi-line flow mapping collects until the closing brace.
+        let fm = "{name: demo-skill,\n description: Does a demo thing. Use when the user asks for a demo.,\n allowed-tools: Bash}\n";
+        let dir = skill_with("fm-flow-multiline", fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert_eq!(v.name.as_deref(), Some("demo-skill"), "{:?}", v.findings);
+        assert!(codes(&v).contains(&"PF-SKILL-W029"), "{:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // The same field in two spellings is a duplicate.
+        let fm = format!("{}? name\n: other-skill\n", GOOD_FM);
+        let dir = skill_with("fm-explicit-dup", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E021"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        let fm = format!("{}{{name: other-skill}}\n", GOOD_FM);
+        let dir = skill_with("fm-flow-dup", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E021"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // An explicit key with no `: value` line, and a flow
+        // mapping never closed, are malformed — never guessed.
+        let fm = format!("{}? allowed-tools\n", GOOD_FM);
+        let dir = skill_with("fm-explicit-orphan", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E020"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        let fm = format!("{}{{allowed-tools: Bash\n", GOOD_FM);
+        let dir = skill_with("fm-flow-unclosed", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-E020"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

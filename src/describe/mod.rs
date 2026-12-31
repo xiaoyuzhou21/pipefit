@@ -194,42 +194,14 @@ pub fn parse_skill_md(content: &str, fallback_name: &str, path: &Path, root: &st
 }
 
 fn parse_frontmatter(fm: &str, name: &mut String, desc: &mut String, when: &mut String) {
-    let lines: Vec<&str> = fm.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        i += 1;
-        if line.starts_with(|c: char| c.is_whitespace()) || line.trim().is_empty() {
-            continue;
-        }
-        // Quoted keys decode like in `skill validate`, so a
-        // `"name":` skill is not nameless here and named there.
-        let Some((key, raw_val)) = crate::skill::split_yaml_kv(line) else {
-            continue;
-        };
-        let key = key.to_ascii_lowercase();
-        let val = raw_val.trim();
-        let value = if val == ">" || val == "|" || val == ">-" || val == "|-" {
-            let mut parts: Vec<String> = Vec::new();
-            while i < lines.len()
-                && (lines[i].starts_with(|c: char| c.is_whitespace()) || lines[i].trim().is_empty())
-            {
-                parts.push(lines[i].trim().to_string());
-                i += 1;
-            }
-            if val.starts_with('>') {
-                parts.join(" ")
-            } else {
-                parts.join("\n")
-            }
-        } else {
-            // Same YAML scalar decoding as `skill validate`, so
-            // both commands measure the description the host
-            // actually loads (escapes, '' quotes, trailing
-            // comments), not two different approximations.
-            crate::skill::decode_yaml_scalar(val)
-        };
-        match key.as_str() {
+    // The same frontmatter parser as `skill validate`, so a
+    // quoted, explicit (`? name` / `: demo`) or flow-mapping
+    // (`{name: demo, ...}`) spelling is the same field here as
+    // there, and both commands measure the description the host
+    // actually loads.
+    let wrapped = format!("---\n{fm}\n---\n");
+    for (key, value) in crate::skill::frontmatter_fields(&wrapped) {
+        match key.to_ascii_lowercase().as_str() {
             "name" => *name = value,
             "description" => *desc = value,
             "when_to_use" | "when-to-use" | "whentouse" => *when = value,
@@ -240,7 +212,7 @@ fn parse_frontmatter(fm: &str, name: &mut String, desc: &mut String, when: &mut 
 
 /// TOML basic/literal string values from Codex `config.toml`
 /// (command/url/args). SKILL.md frontmatter goes through
-/// `crate::skill::decode_yaml_scalar` instead — YAML and TOML
+/// the shared frontmatter parser instead — YAML and TOML
 /// single-quote rules differ.
 fn unquote(v: &str) -> String {
     let v = v.trim();

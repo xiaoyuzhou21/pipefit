@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 /// pin to. Bump together with `Cargo.toml`'s version and the
 /// fallback version in `action.yml`.
 #[allow(dead_code)]
-pub const INIT_PINNED_VERSION: &str = "0.2.65";
+pub const INIT_PINNED_VERSION: &str = "0.2.66";
 
 #[derive(Debug, Clone)]
 pub struct InitOptions {
@@ -297,31 +297,13 @@ fn rel_display(dir: &Path, folder: &Path, given: &Path) -> String {
 /// `skill validate`'s job); unknown shapes yield `None`.
 fn read_skill_name(folder: &Path) -> Option<String> {
     let text = fs::read_to_string(folder.join("SKILL.md")).ok()?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let mut lines = text.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
-    }
-    for line in lines {
-        let trimmed = line.trim();
-        if trimmed == "---" || trimmed == "..." {
-            break;
-        }
-        // Top-level keys only (no indentation).
-        if line.starts_with(|c: char| c.is_whitespace()) {
-            continue;
-        }
-        // Quoted key (`"name":`) is the same field in YAML.
-        if let Some((key, rest)) = crate::skill::split_yaml_kv(trimmed) {
-            if key == "name" {
-                let value = crate::skill::decode_yaml_scalar(rest.trim());
-                if !value.is_empty() {
-                    return Some(value);
-                }
-            }
-        }
-    }
-    None
+    // Shared frontmatter parser: a quoted, explicit or
+    // flow-mapping `name` is the name, as in `skill validate`.
+    crate::skill::frontmatter_fields(&text)
+        .into_iter()
+        .find(|(k, _)| k == "name")
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -697,7 +679,7 @@ mod tests {
         assert!(report.skipped.is_empty());
 
         let wf = fs::read_to_string(root.join(".github/workflows/pipefit.yml")).unwrap();
-        assert!(wf.contains("uses: xiaoyuzhou21/pipefit@v0.2.65"), "{wf}");
+        assert!(wf.contains("uses: xiaoyuzhou21/pipefit@v0.2.66"), "{wf}");
         assert!(wf.contains("mode: sim"), "{wf}");
         assert!(wf.contains("cases: skill-tests.yaml"), "{wf}");
         assert!(wf.contains("security-events: write"), "{wf}");
@@ -710,7 +692,7 @@ mod tests {
         assert!(cases.contains("expect_skill: none"), "{cases}");
 
         let pre = fs::read_to_string(root.join(".pre-commit-config.yaml")).unwrap();
-        assert!(pre.contains("rev: v0.2.65"), "{pre}");
+        assert!(pre.contains("rev: v0.2.66"), "{pre}");
         assert!(pre.contains("id: pipefit-skill-lint"), "{pre}");
 
         let toml = fs::read_to_string(root.join("pipefit.toml")).unwrap();
