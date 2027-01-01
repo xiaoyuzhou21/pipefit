@@ -9,6 +9,42 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.72] - 2027-01-01
+
+### Fixed / 修复
+
+- A YAML boolean or number in `allowed-tools` is no longer
+  recorded as a granted tool. The hosts expect a string or
+  a list of strings, but `allowed-tools: true` pinned
+  `true` in `skill.lock`, `- 42` pinned `42`, and
+  `[1.5, Read]` pinned `1.5` next to `Read` — a permission
+  surface the skill never declared, with no warning. An
+  unquoted boolean/number entry now records nothing, and
+  `skill validate` warns that it is not a tool name
+  (PF-SKILL-W029), telling the author to write tool names
+  as strings. Legitimate spellings are untouched: a
+  quoted `"true"`/`"42"` item or an explicit `!!str` tag
+  is a string and stays, and so do `yes`/`no` (strings
+  under YAML 1.2) and a version-like `1.2.3`. How to use:
+  nothing changes in invocation; if your skill writes a
+  boolean or number in `allowed-tools`, replace it with
+  the tool name you meant (or quote it) and re-run
+  `pipefit skill lock` once.
+  `allowed-tools` 里的 YAML 布尔或数字不再被记成授予的
+  工具。宿主期望的是字符串或字符串列表，但
+  `allowed-tools: true` 此前把 `true` 记进 skill.lock，
+  `- 42` 记成 `42`，`[1.5, Read]` 把 `1.5` 和 `Read`
+  一起记下——一份 skill 从未声明的权限面，还没有任何
+  警告。现在未加引号的布尔/数字条目什么都不记，
+  `skill validate` 会警告它不是工具名
+  （PF-SKILL-W029），并提示工具名写成字符串。合法写法
+  不受影响：带引号的 `"true"`/`"42"` 条目或显式
+  `!!str` 标签是字符串、原样保留，`yes`/`no`（YAML 1.2
+  里是字符串）和版本样的 `1.2.3` 也一样。怎么用：调用
+  方式不变；如果你的 skill 在 `allowed-tools` 里写了
+  布尔或数字，换成你真正想写的工具名（或加引号）后
+  重新跑一次 `pipefit skill lock`。
+
 ## [0.2.71] - 2027-01-01
 
 ### Fixed / 修复

@@ -702,9 +702,31 @@ impl Frontmatter {
 /// warning for a `Bash` that was never a granted entry.
 /// Such a declaration records nothing and validate warns
 /// about its shape instead of guessing at its intent.
+/// The same goes for a YAML boolean or number where a tool
+/// name belongs: `allowed-tools: true`, `- 42` and
+/// `[1.5, Read]` are not strings on the host, but the
+/// spelling was recorded as a granted tool named `true`/
+/// `42` in `skill.lock`, pinning a permission surface the
+/// skill never declared. An unquoted boolean/number entry
+/// records nothing and validate warns about it; a quoted
+/// `"true"`/`"42"` (or an explicit `!!str` tag) is a string
+/// the author wrote and stays, and `yes`/`no`/`on`/`off`
+/// stay too — YAML 1.2 reads them as strings, not booleans.
 pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
+    parse_allowed_tools_flagged(value).0
+}
+
+/// Whether an `allowed-tools` value carries an unquoted YAML
+/// boolean or number entry, which `parse_allowed_tools`
+/// records as nothing. A mapping/nested list reports its own
+/// shape warning instead, so it does not count here.
+pub(crate) fn allowed_tools_has_non_string(value: &str) -> bool {
+    !allowed_tools_is_collection(value) && parse_allowed_tools_flagged(value).1
+}
+
+fn parse_allowed_tools_flagged(value: &str) -> (Vec<String>, bool) {
     if allowed_tools_is_collection(value) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let cleaned = strip_entry_properties(value);
     let value = cleaned.as_str();
@@ -714,7 +736,11 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
     let mut depth = 0usize;
     let mut quote: Option<char> = None;
     let mut chars = value.chars().peekable();
-    let flush = |cur: &mut String, quoted: &mut bool, entries: &mut Vec<String>| {
+    let mut has_non_string = false;
+    let flush = |cur: &mut String,
+                 quoted: &mut bool,
+                 entries: &mut Vec<String>,
+                 has_non_string: &mut bool| {
         let entry = cur
             .trim()
             .trim_matches(|c| c == '[' || c == ']')
@@ -726,9 +752,14 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
         let was_quoted = *quoted;
         *quoted = false;
         // A bare `-` is a YAML block-list marker, not a tool,
-        // and an unquoted YAML null is no value at all.
+        // an unquoted YAML null is no value at all, and an
+        // unquoted YAML boolean/number is not a tool name.
         let is_null = !was_quoted && matches!(entry.as_str(), "~" | "null" | "Null" | "NULL");
-        if !entry.is_empty() && entry != "-" && !is_null {
+        let is_non_string = !was_quoted && is_yaml_bool_or_number(&entry);
+        if is_non_string {
+            *has_non_string = true;
+        }
+        if !entry.is_empty() && entry != "-" && !is_null && !is_non_string {
             entries.push(entry);
         }
     };
@@ -763,16 +794,76 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
                     depth = depth.saturating_sub(1);
                     cur.push(c);
                 }
-                ',' if depth == 0 => flush(&mut cur, &mut cur_quoted, &mut entries),
+                ',' if depth == 0 => {
+                    flush(&mut cur, &mut cur_quoted, &mut entries, &mut has_non_string)
+                }
                 c if c.is_whitespace() && depth == 0 => {
-                    flush(&mut cur, &mut cur_quoted, &mut entries)
+                    flush(&mut cur, &mut cur_quoted, &mut entries, &mut has_non_string)
                 }
                 _ => cur.push(c),
             },
         }
     }
-    flush(&mut cur, &mut cur_quoted, &mut entries);
-    entries
+    flush(&mut cur, &mut cur_quoted, &mut entries, &mut has_non_string);
+    (entries, has_non_string)
+}
+
+/// Whether an unquoted entry spells a YAML boolean or number
+/// rather than a string: the YAML 1.2 core-schema booleans
+/// (`true`/`True`/`TRUE`/`false`/...) and numbers (decimal,
+/// `0x`/`0o`/`0b` integers, floats with an exponent, and
+/// `.inf`/`.nan`). `yes`/`no`/`on`/`off` are strings under
+/// YAML 1.2 and a version-like `1.2.3` is a string too, so
+/// neither counts; the hosts read those as written.
+fn is_yaml_bool_or_number(entry: &str) -> bool {
+    if matches!(
+        entry,
+        "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
+    ) {
+        return true;
+    }
+    let unsigned = entry.strip_prefix(['+', '-']).unwrap_or(entry);
+    if matches!(
+        unsigned,
+        ".inf" | ".Inf" | ".INF" | ".nan" | ".NaN" | ".NAN"
+    ) {
+        return true;
+    }
+    let digits = |s: &str, radix: u32| {
+        !s.is_empty()
+            && s.chars().all(|c| c == '_' || c.is_digit(radix))
+            && s.chars().any(|c| c.is_digit(radix))
+    };
+    if let Some(hex) = unsigned.strip_prefix("0x") {
+        return digits(hex, 16);
+    }
+    if let Some(oct) = unsigned.strip_prefix("0o") {
+        return digits(oct, 8);
+    }
+    if let Some(bin) = unsigned.strip_prefix("0b") {
+        return digits(bin, 2);
+    }
+    // Decimal integer or float: digits with an optional
+    // fraction and/or exponent, or a leading-dot fraction.
+    // A second dot (`1.2.3`) or a bare exponent marker with
+    // no digits (`1e`) is a plain string, not a number.
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e)),
+        None => (unsigned, None),
+    };
+    if let Some(exp) = exponent {
+        let exp = exp.strip_prefix(['+', '-']).unwrap_or(exp);
+        if !digits(exp, 10) {
+            return false;
+        }
+    }
+    match mantissa.split_once('.') {
+        Some((int, frac)) => {
+            (digits(int, 10) && (frac.is_empty() || digits(frac, 10)))
+                || (int.is_empty() && digits(frac, 10))
+        }
+        None => digits(mantissa, 10),
+    }
 }
 
 /// Whether an `allowed-tools` value is a YAML mapping or a
@@ -932,7 +1023,28 @@ fn strip_entry_properties(value: &str) -> String {
         if quote.is_none() && depth == 0 && boundary && rest.starts_with(['!', '&']) {
             let stripped = strip_node_properties(rest, true);
             if stripped.len() < rest.len() {
-                rest = stripped;
+                // An explicit `!!str` tag makes the entry a
+                // string even when it spells a boolean, a
+                // number or a null (`- !!str true`): keep
+                // that reading by quoting the token, or the
+                // stripped entry would be dropped as a
+                // non-string the author never wrote.
+                let properties = &rest[..rest.len() - stripped.len()];
+                let token_len = stripped
+                    .find(|c: char| c.is_whitespace() || matches!(c, ',' | ']'))
+                    .unwrap_or(stripped.len());
+                let token = &stripped[..token_len];
+                if (properties.contains("!!str") || properties.contains("!<tag:yaml.org,2002:str>"))
+                    && (is_yaml_bool_or_number(token)
+                        || matches!(token, "~" | "null" | "Null" | "NULL"))
+                {
+                    out.push('"');
+                    out.push_str(token);
+                    out.push('"');
+                    rest = &stripped[token_len..];
+                } else {
+                    rest = stripped;
+                }
                 boundary = false;
                 continue;
             }
@@ -1463,7 +1575,29 @@ fn push_field(
         ));
         return;
     }
-    fields.push((key, unquote(&value)));
+    // A quoted or `!!str`-tagged `allowed-tools` scalar that
+    // spells a boolean, a number or a null (`"true"`,
+    // `!!str 42`) is a string the author wrote: keep the
+    // quotes so the entry parser does not drop it as the
+    // non-string its decoded text resembles. Any other
+    // quoted scalar decodes as before, so `"Bash Read"`
+    // still records two tools.
+    let decoded = unquote(&value);
+    let non_string_spelling = is_yaml_bool_or_number(decoded.trim())
+        || matches!(decoded.trim(), "~" | "null" | "Null" | "NULL");
+    let value = if key == "allowed-tools" && non_string_spelling {
+        let raw = raw_value.trim();
+        if value.starts_with(['"', '\'']) {
+            value.clone()
+        } else if raw.contains("!!str") || raw.contains("!<tag:yaml.org,2002:str>") {
+            format!("\"{}\"", decoded.trim())
+        } else {
+            decoded
+        }
+    } else {
+        decoded
+    };
+    fields.push((key, value));
 }
 
 /// The key of a YAML explicit-key line (`? allowed-tools`, the
@@ -2698,6 +2832,15 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                 findings,
                 "allowed-tools is a mapping or nested list, not a tool list; write it as a string or a list of strings, e.g. `allowed-tools: [Read]`".to_string(),
                 "allowed-tools 是映射或嵌套列表，不是工具列表；请写成字符串或字符串列表，如 `allowed-tools: [Read]`".to_string(),
+            );
+        } else if allowed_tools_has_non_string(v) {
+            // A YAML boolean/number entry is not a tool name
+            // and records nothing; say so instead of pinning
+            // `true`/`42` in the lock as a granted tool.
+            warn_field(
+                findings,
+                "allowed-tools contains a boolean or number entry, which is not a tool name and records nothing; write tool names as strings, e.g. `allowed-tools: [Read]` (quote it if you really meant the string)".to_string(),
+                "allowed-tools 里有布尔或数字条目，那不是工具名、什么都不记；工具名请写成字符串，如 `allowed-tools: [Read]`（真要字符串就加引号）".to_string(),
             );
         } else if parse_allowed_tools(v).is_empty() {
             // Present but granting nothing: an empty value,
@@ -5264,6 +5407,100 @@ mod tests {
             )),
             vec!["Bash(git *)".to_string(), "Read".to_string()]
         );
+    }
+
+    #[test]
+    fn allowed_tools_boolean_or_number_entry_is_not_a_tool() {
+        // A YAML boolean/number where a tool name belongs is
+        // not a string on the host, but `allowed-tools: true`,
+        // `- 42` and `[1.5, Read]` recorded `true`/`42`/`1.5`
+        // as granted tools in skill.lock — a permission
+        // surface the skill never declared, with no warning.
+        // Such an entry now records nothing and validate
+        // warns about it; a quoted or `!!str`-tagged spelling
+        // is a string and stays, as do `yes`/`no` (strings
+        // under YAML 1.2) and a version-like `1.2.3`.
+        let tools_of = |fm: &str| {
+            let text = format!("---\n{fm}---\n{GOOD_BODY}");
+            let fields = frontmatter_fields(&text);
+            let value = fields
+                .iter()
+                .find(|(k, _)| k == "allowed-tools")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            parse_allowed_tools(&value)
+        };
+        let read = vec!["Read".to_string()];
+        for fm in [
+            format!("{GOOD_FM}allowed-tools: true\n"),
+            format!("{GOOD_FM}allowed-tools: 42\n"),
+            format!("{GOOD_FM}allowed-tools: [true, Read]\n"),
+            format!("{GOOD_FM}allowed-tools: [1.5, Read]\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - false\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - 0x10\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - .inf\n  - Read\n"),
+        ] {
+            // The scalar spellings grant nothing; the list
+            // spellings keep their real entry.
+            let want = if fm.contains("- Read") || fm.contains(", Read]") {
+                read.clone()
+            } else {
+                Vec::new()
+            };
+            assert_eq!(tools_of(&fm), want, "{fm}");
+            let dir = skill_with("fm-nonstring-tools", &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings
+                    .iter()
+                    .any(|f| f.code == "PF-SKILL-W029" && f.message.contains("boolean or number")),
+                "{fm}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Quoted and `!!str`-tagged spellings are strings.
+        for (fm, want) in [
+            (
+                format!("{GOOD_FM}allowed-tools: \"true\"\n"),
+                vec!["true".to_string()],
+            ),
+            (
+                format!("{GOOD_FM}allowed-tools: '42'\n"),
+                vec!["42".to_string()],
+            ),
+            (
+                format!("{GOOD_FM}allowed-tools: !!str true\n"),
+                vec!["true".to_string()],
+            ),
+            (
+                format!("{GOOD_FM}allowed-tools:\n  - !!str 42\n  - Read\n"),
+                vec!["42".to_string(), "Read".to_string()],
+            ),
+            (
+                format!("{GOOD_FM}allowed-tools: [\"true\", Read]\n"),
+                vec!["true".to_string(), "Read".to_string()],
+            ),
+            // YAML 1.2 strings, not booleans; and a
+            // version-like entry is a string too.
+            (
+                format!("{GOOD_FM}allowed-tools:\n  - yes\n  - Read\n"),
+                vec!["yes".to_string(), "Read".to_string()],
+            ),
+            (
+                format!("{GOOD_FM}allowed-tools: [1.2.3, Read]\n"),
+                vec!["1.2.3".to_string(), "Read".to_string()],
+            ),
+        ] {
+            assert_eq!(tools_of(&fm), want, "{fm}");
+            let dir = skill_with("fm-string-tools", &fm, GOOD_BODY);
+            assert!(
+                !codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"),
+                "{fm}: {:?}",
+                validate_skill(&dir).findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
     }
 
     #[test]

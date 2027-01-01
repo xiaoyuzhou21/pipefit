@@ -163,7 +163,12 @@ files:
   `- name: Bash`、`[[Bash]]`、`- - Bash` 什么都不记，
   校验会警告其形状（PF-SKILL-W029）并提示改写成
   字符串或字符串列表，不会把标点拆成虚构的工具记进
-  lock，也不会误报不受限 shell。
+  lock，也不会误报不受限 shell。布尔或数字条目也不是
+  工具名：`allowed-tools: true`、`- 42`、`[1.5, Read]`
+  里的布尔/数字什么都不记，校验会警告（PF-SKILL-W029）
+  并提示工具名写成字符串；带引号的 `"true"`/`"42"` 或
+  显式 `!!str` 标签是字符串、原样保留，`yes`/`no` 在
+  YAML 1.2 里也是字符串，同样保留。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -212,7 +217,13 @@ files:
   record nothing, and validate warns about the shape
   (PF-SKILL-W029) instead of splitting its punctuation
   into invented tools in the lock or raising a false
-  unrestricted-shell warning.
+  unrestricted-shell warning. A boolean or number entry
+  is not a tool name either: the boolean/number in
+  `allowed-tools: true`, `- 42` and `[1.5, Read]` records
+  nothing and validate warns (PF-SKILL-W029) to write tool
+  names as strings; a quoted `"true"`/`"42"` or an
+  explicit `!!str` tag is a string and stays, and so do
+  `yes`/`no`, which are strings under YAML 1.2.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`
