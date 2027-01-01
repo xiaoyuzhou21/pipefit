@@ -144,7 +144,9 @@ files:
   校验警告与 lock 记录同样按同一字段读；值前的标签
   （`name: !!str demo`、`allowed-tools: !!seq [Bash]`）
   不算值的一部分。锚点/别名作值仍报 PF-SKILL-E020——
-  别名引用的内容不在支持子集内，不猜测。
+  别名引用的内容不在支持子集内，不猜测。列表项前的属性
+  同理不算工具：`- !!str Bash`、`[&a Bash]` 记录的都是
+  `Bash`，属性本身不会被记进 lock 冒充授予的工具。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -168,7 +170,9 @@ files:
   `allowed-tools: !!seq [Bash]`) is not part of the value.
   An anchor/alias as the value still reports PF-SKILL-E020 —
   what an alias references is outside the supported subset,
-  never a guess.
+  never a guess. A property before a list item is not a tool
+  either: `- !!str Bash` and `[&a Bash]` both record `Bash`,
+  never the property itself as a granted tool in the lock.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

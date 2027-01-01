@@ -9,6 +9,42 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.68] - 2027-01-01
+
+### Fixed / 修复
+
+- A YAML node property before an `allowed-tools` list item is
+  no longer recorded as a granted tool. `- !!str Bash`,
+  `[&a Bash]`, `- &a !!str Bash(git *)` and verbatim tags
+  (`[!<tag:yaml.org,2002:str> Bash]`) are the same declaration
+  as the bare item to a host YAML parser, but pipefit split
+  the value on whitespace and recorded the property itself —
+  `skill.lock` pinned `allowed-tools: [!!str, Bash]`, a
+  permission surface the skill never declared, and drift
+  checks compared against that fiction. The shared
+  `allowed-tools` parser (validate warning, permission/body
+  cross-check, lock recording, skill test) now strips node
+  properties before each entry, in block lists, flow lists
+  and the space/comma form alike; a quoted `"!!str"` entry
+  and a lone `!!str` stay as written. How to use: nothing
+  changes in invocation; re-run `pipefit skill lock` once if
+  your skill spells a list item with a property so the lock
+  records only the real tools.
+  `allowed-tools` 列表项前的 YAML 节点属性不再被记成授予的
+  工具。`- !!str Bash`、`[&a Bash]`、
+  `- &a !!str Bash(git *)`、verbatim 标签
+  （`[!<tag:yaml.org,2002:str> Bash]`）在宿主 YAML 解析器
+  里与裸条目是同一份声明，但 pipefit 此前按空白切分值，
+  把属性本身也记了进去——skill.lock 钉的是
+  `allowed-tools: [!!str, Bash]`，一个 skill 从未声明的
+  权限面，漂移检查也拿它当真。现在共用的 `allowed-tools`
+  解析器（校验警告、权限/正文交叉检查、lock 记录、skill
+  test）在块列表、flow 列表、空格/逗号写法里都会剥掉每个
+  条目前的属性；引号里的 `"!!str"` 条目和孤立的 `!!str`
+  保持原样。怎么用：调用方式不变；如果你的 skill 列表项
+  带属性，重新跑一次 `pipefit skill lock`，让 lock 只记
+  真实工具。
+
 ## [0.2.67] - 2027-01-01
 
 ### Fixed / 修复

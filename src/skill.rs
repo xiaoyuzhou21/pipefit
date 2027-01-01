@@ -679,8 +679,16 @@ impl Frontmatter {
 /// warning and a block list records no tools in the lock at all.
 /// Separators are commas/whitespace at parenthesis depth zero, so
 /// a scoped entry with spaces or commas inside its scope —
-/// `Bash(git diff:*)` — stays one entry.
+/// `Bash(git diff:*)` — stays one entry. A YAML node property
+/// before a list item (`- !!str Bash`, `[&a Bash]`,
+/// `- &a !!str Bash(git *)`) is not a tool either: the host reads
+/// the item as `Bash`, but splitting on whitespace recorded the
+/// property itself (`!!str`, `&a`) as a granted tool in
+/// `skill.lock`, so the lock pinned a permission surface the
+/// skill never declared and drift checks compared fiction.
 pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
+    let cleaned = strip_entry_properties(value);
+    let value = cleaned.as_str();
     let mut entries: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut depth = 0usize;
@@ -731,6 +739,75 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
     }
     flush(&mut cur, &mut entries);
     entries
+}
+
+/// Remove YAML node properties (`!!str`, `&a`, `!<tag>`, both in
+/// either order) that precede an `allowed-tools` entry, leaving
+/// the entry itself. Only an unquoted property at an entry
+/// boundary (start, after `[`, a comma, whitespace or a block
+/// `-` marker) counts, and only when a node follows it — the
+/// same rule `strip_node_properties` applies before a key. A
+/// lone `!!str`, a quoted `"!!str"` entry, and `!`/`&` inside a
+/// scope (`Bash(git !*)`) stay untouched and report as written
+/// instead of being guessed at.
+fn strip_entry_properties(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut boundary = true;
+    let mut rest = value;
+    while !rest.is_empty() {
+        if quote.is_none() && depth == 0 && boundary && rest.starts_with(['!', '&']) {
+            let stripped = strip_node_properties(rest, true);
+            if stripped.len() < rest.len() {
+                rest = stripped;
+                boundary = false;
+                continue;
+            }
+        }
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
+        if quote == Some('"') && c == '\\' {
+            // An escaped quote does not end the entry.
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            if let Some(next) = rest.chars().next() {
+                out.push(next);
+                rest = &rest[next.len_utf8()..];
+            }
+            boundary = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+                boundary = false;
+            }
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    boundary = false;
+                }
+                '(' => {
+                    depth += 1;
+                    boundary = false;
+                }
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    boundary = false;
+                }
+                '[' if depth == 0 => boundary = true,
+                ',' | ' ' | '\t' if depth == 0 => boundary = true,
+                _ => boundary = false,
+            },
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 fn unquote(value: &str) -> String {
@@ -4394,6 +4471,34 @@ mod tests {
             parse_allowed_tools("Bash(git diff:*) Read"),
             vec!["Bash(git diff:*)".to_string(), "Read".to_string()]
         );
+        // A YAML node property before a list item is not a tool:
+        // `- !!str Bash` used to record `!!str` itself as a
+        // granted tool in skill.lock, next to the real `Bash`.
+        for value in [
+            "- !!str Bash - Read",
+            "[!!str Bash, &a Read]",
+            "- &a !!str Bash - !!str Read",
+            "- !!str Bash - &a Read",
+            "[!<tag:yaml.org,2002:str> Bash, Read]",
+            "!!str Bash Read",
+        ] {
+            assert_eq!(parse_allowed_tools(value), want, "{value}");
+        }
+        // The property strips off a scoped entry too, and a
+        // quoted or lone property-looking entry stays as written.
+        assert_eq!(
+            parse_allowed_tools("[!!str Bash(git *)]"),
+            vec!["Bash(git *)".to_string()]
+        );
+        assert_eq!(
+            parse_allowed_tools("- &a Bash(git *)"),
+            vec!["Bash(git *)".to_string()]
+        );
+        assert_eq!(
+            parse_allowed_tools("[\"!!str\", Bash]"),
+            vec!["!!str".to_string(), "Bash".to_string()]
+        );
+        assert_eq!(parse_allowed_tools("!!str"), vec!["!!str".to_string()]);
         // Quoted inline list and block list (indented and column
         // zero) all raise the bare-Bash warning like the plain
         // spelling does.
@@ -4419,6 +4524,16 @@ mod tests {
             (
                 "fm-squoted-key-tools",
                 format!("{}'allowed-tools': Bash Read\n", GOOD_FM),
+            ),
+            // A node property before a list item: the item is
+            // still the bare `Bash` grant the host loads.
+            (
+                "fm-tagged-item-tools",
+                format!("{}allowed-tools:\n  - !!str Bash\n  - Read\n", GOOD_FM),
+            ),
+            (
+                "fm-anchored-item-tools",
+                format!("{}allowed-tools: [&a Bash, Read]\n", GOOD_FM),
             ),
         ] {
             let dir = skill_with(tag, &fm, GOOD_BODY);
