@@ -9,6 +9,41 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.70] - 2027-01-01
+
+### Fixed / 修复
+
+- A YAML null in `allowed-tools` is no longer recorded as a
+  granted tool, and a lone quoted flow item reads the same
+  as the same entry in a block list. `allowed-tools: ~`,
+  `- null`, and `[NULL, Read]` recorded `~`/`null`/`NULL`
+  itself in `skill.lock` — a permission surface the skill
+  never declared — while an empty item recorded nothing;
+  null spellings now record nothing, and a null scalar
+  warns present-but-empty like `[]`. A quoted `"~"`/`"null"`
+  list item is a string the author wrote and stays. And
+  `allowed-tools: ["Bash # x"]` was decoded as a scalar and
+  split into `Bash`, `#`, `x` with a false
+  unrestricted-shell warning, while `- "Bash # x"` in a
+  block list stayed one entry; one YAML value now records
+  one permission surface in every spelling. How to use:
+  nothing changes in invocation; re-run
+  `pipefit skill lock` once if your skill writes a null or
+  a single quoted flow item in `allowed-tools`.
+  `allowed-tools` 里的 YAML null 不再被记成授予的工具，
+  单项引号 flow 条目与块列表里的同一条目读法一致。
+  `allowed-tools: ~`、`- null`、`[NULL, Read]` 此前把
+  `~`/`null`/`NULL` 本身记进 skill.lock——一份 skill 从未
+  声明的权限面——而空条目什么都不记；现在 null 写法
+  什么都不记，null 标量像 `[]` 一样报「存在但为空」。
+  带引号的 `"~"`/`"null"` 列表项是作者写的字符串，
+  原样保留。`allowed-tools: ["Bash # x"]` 此前被当标量
+  解码、拆成 `Bash`、`#`、`x` 并误报不受限 shell 警告，
+  而块列表里的 `- "Bash # x"` 是一条；现在同一 YAML 值
+  在各种写法下只记同一份权限面。怎么用：调用方式不变；
+  如果你的 skill 在 `allowed-tools` 里写了 null 或单项
+  引号 flow 条目，重新跑一次 `pipefit skill lock`。
+
 ## [0.2.69] - 2027-01-01
 
 ### Fixed / 修复

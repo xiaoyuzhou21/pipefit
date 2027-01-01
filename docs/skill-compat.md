@@ -153,6 +153,12 @@ files:
   的读法处理，注释里的词不会被记成授予的工具，改注释
   也不算权限漂移；引号内与块标量正文里的 `#` 仍是字面
   内容。
+  YAML null 也不是工具：`allowed-tools: ~`、`- null`、
+  `[NULL, Read]` 什么都不记（null 标量报「存在但为空」，
+  同 `[]`），带引号的 `"~"`/`"null"` 列表项是字符串、
+  原样保留；单项引号 flow 条目（`["Bash # x"]`）与
+  块列表里的同一条目一样只记一条，不拆开、不误报
+  不受限 shell。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -188,6 +194,13 @@ files:
   granted tools and editing a comment is not permission
   drift; a `#` inside quotes or block-scalar content stays
   literal.
+  A YAML null is not a tool either: `allowed-tools: ~`,
+  `- null`, and `[NULL, Read]` record nothing (a null
+  scalar warns present-but-empty, like `[]`), while a
+  quoted `"~"`/`"null"` list item is a string and stays;
+  a lone quoted flow item (`["Bash # x"]`) records the
+  same single entry as the block-list spelling, never
+  split apart with a false unrestricted-shell warning.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

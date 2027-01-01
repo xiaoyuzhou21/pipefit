@@ -686,15 +686,22 @@ impl Frontmatter {
 /// property itself (`!!str`, `&a`) as a granted tool in
 /// `skill.lock`, so the lock pinned a permission surface the
 /// skill never declared and drift checks compared fiction.
+/// The same goes for a YAML null (`~`, `null`, `Null`,
+/// `NULL`): the host reads no value there, but the spelling
+/// was recorded as a granted tool named `~`/`null` — an empty
+/// item (`-` alone) already recorded nothing, so the null
+/// spellings now agree with it. A quoted `"~"`/`"null"` is a
+/// string the author wrote and stays as written.
 pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
     let cleaned = strip_entry_properties(value);
     let value = cleaned.as_str();
     let mut entries: Vec<String> = Vec::new();
     let mut cur = String::new();
+    let mut cur_quoted = false;
     let mut depth = 0usize;
     let mut quote: Option<char> = None;
     let mut chars = value.chars().peekable();
-    let flush = |cur: &mut String, entries: &mut Vec<String>| {
+    let flush = |cur: &mut String, quoted: &mut bool, entries: &mut Vec<String>| {
         let entry = cur
             .trim()
             .trim_matches(|c| c == '[' || c == ']')
@@ -703,8 +710,12 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
             .trim()
             .to_string();
         cur.clear();
-        // A bare `-` is a YAML block-list marker, not a tool.
-        if !entry.is_empty() && entry != "-" {
+        let was_quoted = *quoted;
+        *quoted = false;
+        // A bare `-` is a YAML block-list marker, not a tool,
+        // and an unquoted YAML null is no value at all.
+        let is_null = !was_quoted && matches!(entry.as_str(), "~" | "null" | "Null" | "NULL");
+        if !entry.is_empty() && entry != "-" && !is_null {
             entries.push(entry);
         }
     };
@@ -722,7 +733,15 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
                 }
             }
             None => match c {
-                '"' | '\'' => quote = Some(c),
+                '"' | '\'' => {
+                    // A quote that opens the entry makes it a
+                    // quoted string (`"~"` is not a YAML null);
+                    // a mid-word apostrophe does not.
+                    if cur.trim().trim_matches('[').trim().is_empty() {
+                        cur_quoted = true;
+                    }
+                    quote = Some(c);
+                }
                 '(' => {
                     depth += 1;
                     cur.push(c);
@@ -731,13 +750,15 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
                     depth = depth.saturating_sub(1);
                     cur.push(c);
                 }
-                ',' if depth == 0 => flush(&mut cur, &mut entries),
-                c if c.is_whitespace() && depth == 0 => flush(&mut cur, &mut entries),
+                ',' if depth == 0 => flush(&mut cur, &mut cur_quoted, &mut entries),
+                c if c.is_whitespace() && depth == 0 => {
+                    flush(&mut cur, &mut cur_quoted, &mut entries)
+                }
                 _ => cur.push(c),
             },
         }
     }
-    flush(&mut cur, &mut entries);
+    flush(&mut cur, &mut cur_quoted, &mut entries);
     entries
 }
 
@@ -814,11 +835,29 @@ fn unquote(value: &str) -> String {
     let v = value.trim();
     // Inline list `[a, b]` (allowed-tools / tags in some ecosystems)
     // normalizes to the space/comma form the field checks expect.
-    let v = if v.starts_with('[') && v.ends_with(']') {
-        v[1..v.len() - 1].trim()
-    } else {
-        v
-    };
+    if v.starts_with('[') && v.ends_with(']') {
+        let inner = v[1..v.len() - 1].trim();
+        // A lone quoted item (`["Bash # x"]`) is one list entry,
+        // not a scalar: decoding it here split it into `Bash`,
+        // `#`, `x` with a false unrestricted-shell warning,
+        // while the same entry in a block list or a multi-item
+        // flow list stayed one entry — the same YAML value
+        // recorded two different permission surfaces. Keep the
+        // quotes so every spelling reads the same downstream.
+        let single_quoted = match inner.strip_prefix('"') {
+            Some(rest) => scan_double_quoted(rest).is_some_and(|(_, tail)| is_comment_tail(tail)),
+            None => match inner.strip_prefix('\'') {
+                Some(rest) => {
+                    scan_single_quoted(rest).is_some_and(|(_, tail)| is_comment_tail(tail))
+                }
+                None => false,
+            },
+        };
+        if single_quoted {
+            return inner.to_string();
+        }
+        return decode_yaml_scalar(inner);
+    }
     decode_yaml_scalar(v)
 }
 
@@ -2474,7 +2513,9 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
         }
     }
     if let Some(v) = fm.get("allowed-tools") {
-        if v.trim().is_empty() {
+        // Present but granting nothing: an empty value, `[]`,
+        // or a YAML null (`~`/`null`) all read the same.
+        if parse_allowed_tools(v).is_empty() {
             warn_field(
                 findings,
                 "allowed-tools is present but empty".to_string(),
@@ -4873,6 +4914,85 @@ mod tests {
         for header in ["|0", "|x", "|--", "|22", "|-x", "Bash"] {
             assert!(!is_block_scalar_header(header), "{header}");
         }
+    }
+
+    #[test]
+    fn allowed_tools_null_and_single_quoted_flow_item_are_not_tools() {
+        // A YAML null is no value on the host, but `~`/`null`
+        // was recorded as a granted tool in skill.lock, while
+        // an empty item recorded nothing. And a lone quoted
+        // flow item (`["Bash # x"]`) was decoded as a scalar
+        // and split into `Bash`, `#`, `x` with a false
+        // unrestricted-shell warning, while the same entry in
+        // a block list stayed one entry — one YAML value, two
+        // recorded permission surfaces.
+        let tools_of = |fm: &str| {
+            let text = format!("---\n{fm}---\n{GOOD_BODY}");
+            let fields = frontmatter_fields(&text);
+            let value = fields
+                .iter()
+                .find(|(k, _)| k == "allowed-tools")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            parse_allowed_tools(&value)
+        };
+        let read = vec!["Read".to_string()];
+        for fm in [
+            format!("{GOOD_FM}allowed-tools:\n  - ~\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - null\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - Null\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools: [NULL, Read]\n"),
+            format!("{GOOD_FM}allowed-tools: [~, Read]\n"),
+        ] {
+            assert_eq!(tools_of(&fm), read, "{fm}");
+        }
+        // A null scalar is present-but-empty, like `[]`.
+        for fm in [
+            format!("{GOOD_FM}allowed-tools: ~\n"),
+            format!("{GOOD_FM}allowed-tools: null\n"),
+        ] {
+            assert!(tools_of(&fm).is_empty(), "{fm}");
+            let dir = skill_with("fm-null-tools", &fm, GOOD_BODY);
+            assert!(
+                codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"),
+                "{fm}: {:?}",
+                validate_skill(&dir).findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // A quoted null is a string the author wrote; it stays.
+        assert_eq!(
+            tools_of(&format!("{GOOD_FM}allowed-tools:\n  - \"~\"\n  - Read\n")),
+            vec!["~".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!("{GOOD_FM}allowed-tools: ['null', Read]\n")),
+            vec!["null".to_string(), "Read".to_string()]
+        );
+        // One quoted entry reads the same in every list spelling.
+        let one = vec!["Bash # x".to_string()];
+        for fm in [
+            format!("{GOOD_FM}allowed-tools: [\"Bash # x\"]\n"),
+            format!("{GOOD_FM}allowed-tools: ['Bash # x']\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - \"Bash # x\"\n"),
+        ] {
+            assert_eq!(tools_of(&fm), one, "{fm}");
+            let dir = skill_with("fm-single-quoted-flow", &fm, GOOD_BODY);
+            assert!(
+                !codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"),
+                "{fm}: {:?}",
+                validate_skill(&dir).findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // A lone quoted bare grant is still the bare grant.
+        let dir = skill_with(
+            "fm-single-quoted-bash",
+            &format!("{GOOD_FM}allowed-tools: [\"Bash\"]\n"),
+            GOOD_BODY,
+        );
+        assert!(codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"));
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
