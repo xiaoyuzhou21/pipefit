@@ -100,7 +100,7 @@ runs:
         if [ -z "${ver}" ]; then
           case "${PIPEFIT_ACTION_REF}" in
             v[0-9]*) ver="${PIPEFIT_ACTION_REF}" ;;
-            *) ver="v0.2.70" ;;
+            *) ver="v0.2.71" ;;
           esac
         fi
         ver="${ver#v}"

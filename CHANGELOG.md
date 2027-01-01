@@ -9,6 +9,46 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.71] - 2027-01-01
+
+### Fixed / 修复
+
+- A mapping or nested list in `allowed-tools` is no longer
+  split into invented tools. The hosts expect a string or a
+  list of strings, but `allowed-tools: {Bash: true}`
+  recorded `{Bash:` and `true` in `skill.lock`, a block
+  mapping under the key and `- name: Bash` recorded `name:`
+  and `Bash` (with a false unrestricted-shell warning), and
+  `[[Bash]]` / `- - Bash` recorded the inner `Bash` as a
+  granted entry — a permission surface the skill never
+  declared. Such a declaration now records nothing, and
+  `skill validate` warns that it is a mapping or nested
+  list, not a tool list (PF-SKILL-W029), telling the author
+  to write a string or a list of strings. Legitimate
+  spellings are untouched: the plain flow list, a scoped
+  `Bash(git:*)`, a quoted `"name: Bash"` item, and an empty
+  item before a real one all record as before. How to use:
+  nothing changes in invocation; if your skill writes
+  `allowed-tools` as a mapping or nested list, rewrite it
+  as e.g. `allowed-tools: [Read]` and re-run
+  `pipefit skill lock` once.
+  `allowed-tools` 里的映射或嵌套列表不再被拆成虚构的
+  工具。宿主期望的是字符串或字符串列表，但
+  `allowed-tools: {Bash: true}` 此前把 `{Bash:` 和
+  `true` 记进 skill.lock，键下的块映射与 `- name: Bash`
+  记成 `name:` 和 `Bash`（还误报不受限 shell 警告），
+  `[[Bash]]` / `- - Bash` 把内层 `Bash` 记成授予的
+  条目——一份 skill 从未声明的权限面。现在这类声明
+  什么都不记，`skill validate` 会警告它是映射或嵌套
+  列表、不是工具列表（PF-SKILL-W029），并提示改写成
+  字符串或字符串列表。合法写法不受影响：普通 flow
+  列表、带范围的 `Bash(git:*)`、带引号的
+  `"name: Bash"` 条目、真实条目前的空条目，记录都和
+  以前一样。怎么用：调用方式不变；如果你的 skill 把
+  `allowed-tools` 写成了映射或嵌套列表，改成如
+  `allowed-tools: [Read]` 后重新跑一次
+  `pipefit skill lock`。
+
 ## [0.2.70] - 2027-01-01
 
 ### Fixed / 修复

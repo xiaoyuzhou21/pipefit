@@ -158,7 +158,12 @@ files:
   同 `[]`），带引号的 `"~"`/`"null"` 列表项是字符串、
   原样保留；单项引号 flow 条目（`["Bash # x"]`）与
   块列表里的同一条目一样只记一条，不拆开、不误报
-  不受限 shell。
+  不受限 shell。映射或嵌套列表不是工具列表：
+  `allowed-tools: {Bash: true}`、键下的块映射、
+  `- name: Bash`、`[[Bash]]`、`- - Bash` 什么都不记，
+  校验会警告其形状（PF-SKILL-W029）并提示改写成
+  字符串或字符串列表，不会把标点拆成虚构的工具记进
+  lock，也不会误报不受限 shell。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -201,6 +206,13 @@ files:
   a lone quoted flow item (`["Bash # x"]`) records the
   same single entry as the block-list spelling, never
   split apart with a false unrestricted-shell warning.
+  A mapping or nested list is not a tool list either:
+  `allowed-tools: {Bash: true}`, a block mapping under
+  the key, `- name: Bash`, `[[Bash]]` and `- - Bash`
+  record nothing, and validate warns about the shape
+  (PF-SKILL-W029) instead of splitting its punctuation
+  into invented tools in the lock or raising a false
+  unrestricted-shell warning.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

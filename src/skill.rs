@@ -692,7 +692,20 @@ impl Frontmatter {
 /// item (`-` alone) already recorded nothing, so the null
 /// spellings now agree with it. A quoted `"~"`/`"null"` is a
 /// string the author wrote and stays as written.
+/// A mapping or nested sequence is not a tool list at all:
+/// `allowed-tools: {Bash: true}`, a block mapping under the
+/// key, `- name: Bash`, `[[Bash]]` and `- - Bash` are
+/// collections where the hosts expect a string or a list of
+/// strings, but splitting their punctuation recorded
+/// invented tools (`{Bash:`, `true`, `name:`) in
+/// `skill.lock` and raised a false unrestricted-shell
+/// warning for a `Bash` that was never a granted entry.
+/// Such a declaration records nothing and validate warns
+/// about its shape instead of guessing at its intent.
 pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
+    if allowed_tools_is_collection(value) {
+        return Vec::new();
+    }
     let cleaned = strip_entry_properties(value);
     let value = cleaned.as_str();
     let mut entries: Vec<String> = Vec::new();
@@ -760,6 +773,144 @@ pub(crate) fn parse_allowed_tools(value: &str) -> Vec<String> {
     }
     flush(&mut cur, &mut cur_quoted, &mut entries);
     entries
+}
+
+/// Whether an `allowed-tools` value is a YAML mapping or a
+/// nested sequence rather than a string / list of strings:
+/// a flow mapping (`{Bash: true}`, also as a list item), a
+/// nested flow sequence (`[[Bash]]`, `- [Bash]`), or a
+/// mapping entry (`- name: Bash`, a block mapping folded to
+/// `Bash: true Read: true`, the flow item `[name: Bash]`).
+/// Quote- and scope-aware, so a quoted `"name: Bash"` item
+/// and a scoped `Bash(git: *)` stay entries as written, and
+/// the outer brackets of a plain flow list (`[Bash, Read]`,
+/// the lock file's own spelling) are not nesting. A nested
+/// block sequence (`- - Bash`) is rewritten by the
+/// frontmatter folder into `- [- Bash]` first, because
+/// folded plainly it is indistinguishable from an empty
+/// item followed by `- Bash`.
+pub(crate) fn allowed_tools_is_collection(value: &str) -> bool {
+    let cleaned = strip_entry_properties(value);
+    let value = cleaned.trim();
+    // The outer flow list, when the whole value is one: its
+    // opening bracket is the list itself, not a nested item.
+    let outer_list = value.starts_with('[') && flow_seq_end(value) == Some(value.len());
+    let mut quote: Option<char> = None;
+    let mut paren_depth = 0usize;
+    let mut prev: Option<char> = None;
+    let mut chars = value.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    prev = chars.next().map(|(_, n)| n);
+                    continue;
+                }
+                if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some((_, '\''))) {
+                        chars.next();
+                        prev = Some('\'');
+                        continue;
+                    }
+                    quote = None;
+                }
+            }
+            _ => {
+                // A quote opens a quoted scalar only at a
+                // scalar boundary; mid-word it is content.
+                if matches!(c, '"' | '\'')
+                    && (prev.is_none()
+                        || prev.is_some_and(|p| {
+                            p.is_whitespace() || matches!(p, '[' | '{' | ',' | ':')
+                        }))
+                {
+                    quote = Some(c);
+                    prev = Some(c);
+                    continue;
+                }
+                match c {
+                    '(' => paren_depth += 1,
+                    ')' => paren_depth = paren_depth.saturating_sub(1),
+                    '{' if paren_depth == 0
+                        && (prev.is_none()
+                            || prev
+                                .is_some_and(|p| p.is_whitespace() || matches!(p, '[' | ','))) =>
+                    {
+                        return true;
+                    }
+                    '[' if paren_depth == 0
+                        && !(outer_list && i == 0)
+                        && (prev.is_none()
+                            || prev
+                                .is_some_and(|p| p.is_whitespace() || matches!(p, '[' | ','))) =>
+                    {
+                        return true;
+                    }
+                    // A mapping entry: `name: Bash`. The colon
+                    // needs a following space (or the end) —
+                    // `Bash(git:*)`, a URL, `mcp__x:y` are
+                    // plain scalars — and sits outside any
+                    // scope parentheses.
+                    ':' if paren_depth == 0
+                        && prev.is_some_and(|p| {
+                            !p.is_whitespace() && !matches!(p, '[' | '{' | ',')
+                        })
+                        && matches!(chars.peek(), None | Some((_, ' ' | '\t'))) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        prev = Some(c);
+    }
+    false
+}
+
+/// Byte index just past the `]` closing the flow sequence
+/// that opens `text`, quote-aware; None while it is open.
+fn flow_seq_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some((_, '\''))) {
+                        chars.next();
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ => match c {
+                '"' | '\'' => quote = Some(c),
+                '[' => depth += 1,
+                ']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    None
 }
 
 /// Remove YAML node properties (`!!str`, `&a`, `!<tag>`, both in
@@ -855,6 +1006,14 @@ fn unquote(value: &str) -> String {
         };
         if single_quoted {
             return inner.to_string();
+        }
+        // A nested collection (`[[Bash]]`, `[{Bash: true}]`)
+        // keeps its outer brackets: stripping them made
+        // `[[Bash]]` read as the plain list `[Bash]`, so a
+        // nested sequence recorded the inner `Bash` as a
+        // granted tool the host never loads as an entry.
+        if inner.starts_with(['[', '{']) {
+            return v.to_string();
         }
         return decode_yaml_scalar(inner);
     }
@@ -1668,11 +1827,28 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 }
             }
             match fields.last_mut() {
-                Some((_, value)) => {
+                Some((key, value)) => {
                     if !value.is_empty() {
                         value.push(' ');
                     }
-                    value.push_str(folded);
+                    // A nested block sequence item (`- - Bash`)
+                    // folds with its inner marker bracketed:
+                    // folded plainly it reads exactly like an
+                    // empty item followed by `- Bash`, but the
+                    // host loads a list inside the list, not a
+                    // `Bash` entry. Only `allowed-tools` reads
+                    // the bracket, as a collection shape.
+                    if key == "allowed-tools"
+                        && !block_scalar_continuation
+                        && quoted_continuation.is_none()
+                        && (folded == "- -" || folded.starts_with("- - "))
+                    {
+                        value.push_str("- [");
+                        value.push_str(folded[2..].trim_start());
+                        value.push(']');
+                    } else {
+                        value.push_str(folded);
+                    }
                 }
                 None => findings.push(efind(
                     "PF-SKILL-E020",
@@ -2513,9 +2689,20 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
         }
     }
     if let Some(v) = fm.get("allowed-tools") {
-        // Present but granting nothing: an empty value, `[]`,
-        // or a YAML null (`~`/`null`) all read the same.
-        if parse_allowed_tools(v).is_empty() {
+        // A mapping or nested sequence is not a tool list:
+        // the hosts expect a string or a list of strings, so
+        // say so instead of recording invented tools from
+        // its punctuation (`{Bash:`, `name:`) in the lock.
+        if allowed_tools_is_collection(v) {
+            warn_field(
+                findings,
+                "allowed-tools is a mapping or nested list, not a tool list; write it as a string or a list of strings, e.g. `allowed-tools: [Read]`".to_string(),
+                "allowed-tools 是映射或嵌套列表，不是工具列表；请写成字符串或字符串列表，如 `allowed-tools: [Read]`".to_string(),
+            );
+        } else if parse_allowed_tools(v).is_empty() {
+            // Present but granting nothing: an empty value,
+            // `[]`, or a YAML null (`~`/`null`) all read
+            // the same.
             warn_field(
                 findings,
                 "allowed-tools is present but empty".to_string(),
@@ -4993,6 +5180,90 @@ mod tests {
         );
         assert!(codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"));
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn allowed_tools_mapping_or_nested_list_is_not_a_tool_list() {
+        // A mapping or nested sequence where the hosts expect
+        // a string / list of strings used to be split on its
+        // punctuation: `{Bash: true}` recorded `{Bash:` and
+        // `true`, `- name: Bash` recorded `name:` and `Bash`
+        // (with a false unrestricted-shell warning), and
+        // `[[Bash]]` / `- - Bash` recorded the inner `Bash`
+        // as a granted entry — a permission surface the skill
+        // never declared, pinned in skill.lock. Such a
+        // declaration now records nothing and warns about its
+        // shape; legitimate spellings are untouched.
+        let tools_of = |fm: &str| {
+            let text = format!("---\n{fm}---\n{GOOD_BODY}");
+            let fields = frontmatter_fields(&text);
+            let value = fields
+                .iter()
+                .find(|(k, _)| k == "allowed-tools")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            parse_allowed_tools(&value)
+        };
+        for fm in [
+            format!("{GOOD_FM}allowed-tools: {{Bash: true, Read: true}}\n"),
+            format!("{GOOD_FM}allowed-tools:\n  Bash: true\n  Read: true\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - name: Bash\n"),
+            format!("{GOOD_FM}allowed-tools: [name: Bash]\n"),
+            format!("{GOOD_FM}allowed-tools: [{{Bash: true}}, Read]\n"),
+            format!("{GOOD_FM}allowed-tools: [[Bash]]\n"),
+            format!("{GOOD_FM}allowed-tools: [[Bash], Read]\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - - Bash\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - [Bash]\n"),
+            format!("{GOOD_FM}allowed-tools:\n  - !!seq [Bash]\n"),
+            format!("{{name: demo-skill, description: Does a demo thing. Use when the user asks for a demo., allowed-tools: {{Bash: true}}}}\n"),
+        ] {
+            assert!(tools_of(&fm).is_empty(), "{fm}");
+            let dir = skill_with("fm-collection-tools", &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings.iter().any(|f| f.code == "PF-SKILL-W029"
+                    && f.message.contains("mapping or nested list")),
+                "{fm}: {:?}",
+                v.findings
+            );
+            assert!(
+                !v.findings
+                    .iter()
+                    .any(|f| f.message.contains("unrestricted shell")),
+                "{fm}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Legitimate spellings still record their entries: the
+        // plain flow list (the lock file's own spelling), a
+        // scoped entry with a colon in its scope, a quoted
+        // entry containing a colon, and an empty item before
+        // a real one (not a nested list).
+        assert_eq!(
+            parse_allowed_tools("[Bash, Read]"),
+            vec!["Bash".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!("{GOOD_FM}allowed-tools: [Bash(git:*), Read]\n")),
+            vec!["Bash(git:*)".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!(
+                "{GOOD_FM}allowed-tools:\n  - \"name: Bash\"\n  - Read\n"
+            )),
+            vec!["name: Bash".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!("{GOOD_FM}allowed-tools:\n  -\n  - Read\n")),
+            vec!["Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!(
+                "{GOOD_FM}allowed-tools:\n  - Bash(git *)\n  - Read\n"
+            )),
+            vec!["Bash(git *)".to_string(), "Read".to_string()]
+        );
     }
 
     #[test]
