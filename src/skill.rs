@@ -5215,7 +5215,7 @@ mod tests {
             format!("{GOOD_FM}allowed-tools:\n  - - Bash\n"),
             format!("{GOOD_FM}allowed-tools:\n  - [Bash]\n"),
             format!("{GOOD_FM}allowed-tools:\n  - !!seq [Bash]\n"),
-            format!("{{name: demo-skill, description: Does a demo thing. Use when the user asks for a demo., allowed-tools: {{Bash: true}}}}\n"),
+            "{name: demo-skill, description: Does a demo thing. Use when the user asks for a demo., allowed-tools: {Bash: true}}\n".to_string(),
         ] {
             assert!(tools_of(&fm).is_empty(), "{fm}");
             let dir = skill_with("fm-collection-tools", &fm, GOOD_BODY);
