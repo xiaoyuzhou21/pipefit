@@ -83,10 +83,10 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 | <a id="pf-skill-w020"></a>`PF-SKILL-W020` | W | frontmatter 超过 128 行（元数据会对每个已装 skill 加载）/ frontmatter over 128 lines |
 | <a id="pf-skill-e021"></a>`PF-SKILL-E021` | E | frontmatter 重复键 / duplicate frontmatter key |
 | <a id="pf-skill-w022"></a>`PF-SKILL-W022` | W | 未知字段（已知字段集见下；拼写错误如 `descripton:` 不会静默通过）/ unknown field |
-| <a id="pf-skill-e023"></a>`PF-SKILL-E023` | E | `name` 缺失或非法：1–64 字符、小写 kebab-case、无首尾/连续连字符 / missing or invalid `name` |
+| <a id="pf-skill-e023"></a>`PF-SKILL-E023` | E | `name` 缺失、不是 YAML 字符串（布尔/数字/null/列表/映射，如 `name: true`、`name: [demo]`）或非法：1–64 字符、小写 kebab-case、无首尾/连续连字符 / missing, non-string or invalid `name` |
 | <a id="pf-skill-w023"></a>`PF-SKILL-W023` | W | `name` 含 `claude` / `anthropic`（宿主可能拒绝）/ reserved vendor word in `name` |
 | <a id="pf-skill-w024"></a>`PF-SKILL-W024` | W | `name` 与文件夹名不一致（有些宿主拒绝加载）/ `name` differs from folder name |
-| <a id="pf-skill-e025"></a>`PF-SKILL-E025` | E | `description` 缺失、为空、超过 1024 字符或与 `name` 相同 / missing, empty, over-long or name-identical `description` |
+| <a id="pf-skill-e025"></a>`PF-SKILL-E025` | E | `description` 缺失、不是 YAML 字符串（布尔/数字/null/列表/映射）、为空、超过 1024 字符或与 `name` 相同 / missing, non-string, empty, over-long or name-identical `description` |
 | <a id="pf-skill-w025"></a>`PF-SKILL-W025` | W | `description` 触发质量不足：太短、只说做什么没说何时用（无触发语且无 `when_to_use`）、含尖括号 / weak trigger description |
 | <a id="pf-skill-e026"></a>`PF-SKILL-E026` | E | 正文为空 / empty body |
 | <a id="pf-skill-w027"></a>`PF-SKILL-W027` | W | 正文不足 3 行 / body under 3 lines |

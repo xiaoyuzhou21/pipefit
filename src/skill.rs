@@ -654,6 +654,12 @@ fn collect_files(root: &Path, findings: &mut Vec<Finding>) -> Collected {
 /// subset, not a YAML parser — anchors/aliases are reported, not guessed.
 struct Frontmatter {
     fields: Vec<(String, String)>,
+    /// Fields whose YAML value is not a string (boolean, number,
+    /// null, list or mapping), with the kind the host reads.
+    /// `fields` keeps the decoded spelling either way, so
+    /// without this a quoted `"true"` and a bare `true` would
+    /// be indistinguishable after parsing.
+    non_string: Vec<(String, &'static str)>,
     body: String,
     line_count: usize,
 }
@@ -664,6 +670,13 @@ impl Frontmatter {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    fn non_string_kind(&self, key: &str) -> Option<&'static str> {
+        self.non_string
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, kind)| *kind)
     }
 }
 
@@ -815,11 +828,15 @@ fn parse_allowed_tools_flagged(value: &str) -> (Vec<String>, bool) {
 /// `.inf`/`.nan`). `yes`/`no`/`on`/`off` are strings under
 /// YAML 1.2 and a version-like `1.2.3` is a string too, so
 /// neither counts; the hosts read those as written.
-fn is_yaml_bool_or_number(entry: &str) -> bool {
-    if matches!(
+fn is_yaml_bool(entry: &str) -> bool {
+    matches!(
         entry,
         "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
-    ) {
+    )
+}
+
+fn is_yaml_bool_or_number(entry: &str) -> bool {
+    if is_yaml_bool(entry) {
         return true;
     }
     let unsigned = entry.strip_prefix(['+', '-']).unwrap_or(entry);
@@ -864,6 +881,62 @@ fn is_yaml_bool_or_number(entry: &str) -> bool {
         }
         None => digits(mantissa, 10),
     }
+}
+
+/// The YAML kind a frontmatter value reads as on the host when
+/// it is not a string: `boolean`, `number`, `null`, `list` or
+/// `mapping`. None for a string however it is spelled — plain
+/// text, a quoted scalar, a block scalar, or an explicit
+/// `!!str` tag. The required `name`/`description` fields are
+/// strings in the spec, but the decoded spelling alone hid
+/// the type: `name: true` in a folder named `true`,
+/// `name: [demo]` and a list/mapping `description:` whose
+/// folded text contains a trigger phrase all validated with
+/// zero findings, while the host loads a boolean/list/
+/// mapping where it expects a string and may refuse the
+/// skill or never trigger it.
+fn non_string_kind_of_value(raw_value: &str, allow_block_scalar: bool) -> Option<&'static str> {
+    let raw = raw_value.trim();
+    // Node properties before the value: an explicit type tag
+    // decides the kind (`!!str true` is a string, `!!int 42`
+    // a number) whatever the spelling resembles.
+    for token in raw.split_whitespace().take(2) {
+        match token {
+            "!!str" | "!<tag:yaml.org,2002:str>" => return None,
+            "!!bool" => return Some("boolean"),
+            "!!int" | "!!float" => return Some("number"),
+            "!!null" => return Some("null"),
+            "!!seq" => return Some("list"),
+            "!!map" => return Some("mapping"),
+            t if t.starts_with('&') || t.starts_with('!') => continue,
+            _ => break,
+        }
+    }
+    let value = strip_node_properties(raw, false).trim();
+    if allow_block_scalar && is_block_scalar_header(value) {
+        return None;
+    }
+    if value.starts_with(['"', '\'']) {
+        return None;
+    }
+    if value.starts_with('[') {
+        return Some("list");
+    }
+    if value.starts_with('{') {
+        return Some("mapping");
+    }
+    let decoded = decode_yaml_scalar(value);
+    let text = decoded.trim();
+    if matches!(text, "~" | "null" | "Null" | "NULL") {
+        return Some("null");
+    }
+    if is_yaml_bool(text) {
+        return Some("boolean");
+    }
+    if is_yaml_bool_or_number(text) {
+        return Some("number");
+    }
+    None
 }
 
 /// Whether an `allowed-tools` value is a YAML mapping or a
@@ -1533,6 +1606,7 @@ pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
 /// and the value decodes through `unquote`.
 fn push_field(
     fields: &mut Vec<(String, String)>,
+    non_string: &mut Vec<(String, &'static str)>,
     findings: &mut Vec<Finding>,
     key: &str,
     raw_value: &str,
@@ -1597,6 +1671,9 @@ fn push_field(
     } else {
         decoded
     };
+    if let Some(kind) = non_string_kind_of_value(raw_value, allow_block_scalar) {
+        non_string.push((key.clone(), kind));
+    }
     fields.push((key, value));
 }
 
@@ -1724,6 +1801,7 @@ fn split_flow_entries(inner: &str) -> Vec<String> {
 /// the description and any shell grant inside it.
 fn push_flow_map(
     fields: &mut Vec<(String, String)>,
+    non_string: &mut Vec<(String, &'static str)>,
     findings: &mut Vec<Finding>,
     text: &str,
     line_count: usize,
@@ -1760,7 +1838,7 @@ fn push_flow_map(
         };
         match parsed {
             Some((key, value)) if !key.trim().is_empty() => {
-                push_field(fields, findings, &key, value, false)
+                push_field(fields, non_string, findings, &key, value, false)
             }
             _ => findings.push(efind(
                 "PF-SKILL-E020",
@@ -1818,6 +1896,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         return None;
     }
     let mut fields: Vec<(String, String)> = Vec::new();
+    let mut non_string: Vec<(String, &'static str)> = Vec::new();
     let mut line_count = 1usize;
     let mut body_start: Option<usize> = None;
     // A `? key` line waiting for its `: value` line, and a flow
@@ -1858,7 +1937,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             buf.push(' ');
             buf.push_str(strip_yaml_comment_from(trimmed, true, open));
             if flow_map_end(&buf).is_some() {
-                push_flow_map(&mut fields, findings, &buf, start);
+                push_flow_map(&mut fields, &mut non_string, findings, &buf, start);
                 block_scalar_continuation = false;
                 quoted_continuation = None;
             } else {
@@ -1892,7 +1971,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         if let Some((key, start)) = pending_key.take() {
             if let Some(value) = trimmed.strip_prefix(':') {
                 (block_scalar_continuation, quoted_continuation) = continuation_kind(value);
-                push_field(&mut fields, findings, &key, value, true);
+                push_field(&mut fields, &mut non_string, findings, &key, value, true);
                 continue;
             }
             findings.push(efind(
@@ -1925,7 +2004,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 // not close a mapping the host reads as open.
                 let bare = strip_yaml_comment(bare, true);
                 if flow_map_end(bare).is_some() {
-                    push_flow_map(&mut fields, findings, bare, line_count);
+                    push_flow_map(&mut fields, &mut non_string, findings, bare, line_count);
                     block_scalar_continuation = false;
                     quoted_continuation = None;
                 } else {
@@ -1958,6 +2037,30 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 };
                 if closes {
                     quoted_continuation = None;
+                }
+            }
+            // A field left empty on its own line takes the
+            // shape of its first continuation: `- item` is a
+            // block list and `key: value` a block mapping on
+            // the host, however string-like the folded text
+            // reads (`description:` over `- Use when ...`
+            // validated clean). A plain folded scalar line is
+            // still a string, and block-scalar/quoted content
+            // never reaches here as a shape.
+            if !block_scalar_continuation && quoted_continuation.is_none() {
+                if let Some((key, value)) = fields.last() {
+                    if value.is_empty() && !non_string.iter().any(|(k, _)| k == key) {
+                        let kind = if folded == "-" || folded.starts_with("- ") {
+                            Some("list")
+                        } else if folded.contains(": ") || folded.ends_with(':') {
+                            Some("mapping")
+                        } else {
+                            None
+                        };
+                        if let Some(kind) = kind {
+                            non_string.push((key.clone(), kind));
+                        }
+                    }
                 }
             }
             match fields.last_mut() {
@@ -2012,7 +2115,14 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             continue;
         };
         (block_scalar_continuation, quoted_continuation) = continuation_kind(raw_value);
-        push_field(&mut fields, findings, &key, raw_value, true);
+        push_field(
+            &mut fields,
+            &mut non_string,
+            findings,
+            &key,
+            raw_value,
+            true,
+        );
     }
     if let Some((key, start)) = pending_key {
         findings.push(efind(
@@ -2045,6 +2155,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
     let body_start = body_start?;
     Some(Frontmatter {
         fields,
+        non_string,
         body: text[body_start..].to_string(),
         line_count,
     })
@@ -3336,6 +3447,39 @@ pub fn validate_skill(root: &Path) -> Validation {
             }
             name = fm.get("name").map(str::to_string);
             description = fm.get("description").map(str::to_string);
+            // `name`/`description` are strings in the spec; a
+            // YAML boolean/number/null/list/mapping there is
+            // not the text it spells, and checking the spelling
+            // let `name: true` (folder `true`) and a list
+            // `description:` validate with zero findings.
+            let non_string_message = |field: &str, value: &str, kind: &str| {
+                let kind_zh = match kind {
+                    "boolean" => "布尔",
+                    "number" => "数字",
+                    "null" => "null",
+                    "list" => "列表",
+                    _ => "映射",
+                };
+                if matches!(kind, "list" | "mapping") {
+                    (
+                        format!(
+                            "{field} must be a YAML string, but its value is a {kind} on the host; write it as plain text"
+                        ),
+                        format!(
+                            "{field} 须为 YAML 字符串，但其值在宿主读到的是{kind_zh}；请写成纯文本"
+                        ),
+                    )
+                } else {
+                    (
+                        format!(
+                            "{field} must be a YAML string, but `{value}` reads as a {kind} on the host; quote it ({field}: \"{value}\") if that is really the text"
+                        ),
+                        format!(
+                            "{field} 须为 YAML 字符串，但 `{value}` 在宿主读到的是{kind_zh}；若这真是要写的文本，请加引号（{field}: \"{value}\"）"
+                        ),
+                    )
+                }
+            };
             match &name {
                 None => findings.push(efind(
                     "PF-SKILL-E023",
@@ -3343,6 +3487,11 @@ pub fn validate_skill(root: &Path) -> Validation {
                     "frontmatter missing required field: name",
                     "frontmatter 缺少必填字段：name",
                 )),
+                Some(n) if fm.non_string_kind("name").is_some() => {
+                    let (en, zh) =
+                        non_string_message("name", n, fm.non_string_kind("name").unwrap_or(""));
+                    findings.push(efind("PF-SKILL-E023", "SKILL.md", en, zh));
+                }
                 Some(n) => {
                     let valid = (1..=MAX_NAME_CHARS).contains(&n.chars().count())
                         && n.chars()
@@ -3406,6 +3555,14 @@ pub fn validate_skill(root: &Path) -> Validation {
                     "frontmatter missing required field: description",
                     "frontmatter 缺少必填字段：description",
                 )),
+                Some(d) if fm.non_string_kind("description").is_some() => {
+                    let (en, zh) = non_string_message(
+                        "description",
+                        d,
+                        fm.non_string_kind("description").unwrap_or(""),
+                    );
+                    findings.push(efind("PF-SKILL-E025", "SKILL.md", en, zh));
+                }
                 Some(d) => {
                     let n = d.chars().count();
                     if n == 0 || n > MAX_DESCRIPTION_CHARS {
@@ -5499,6 +5656,135 @@ mod tests {
                 "{fm}: {:?}",
                 validate_skill(&dir).findings
             );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn name_and_description_must_be_yaml_strings() {
+        // `name`/`description` are strings in the spec, but
+        // only the decoded spelling was checked: `name: true`
+        // in a folder named `true`, `name: [demo-skill]`, and
+        // a list/mapping `description:` whose folded text
+        // contains a trigger phrase all validated with zero
+        // findings, while the host loads a boolean/list/
+        // mapping where it expects a string. A non-string
+        // shape now reports the type error (E023/E025) and
+        // skips the spelling checks; quoted, `!!str`-tagged,
+        // block-scalar and folded-plain spellings are strings
+        // and stay clean.
+        let good_desc = "description: Does a demo thing. Use when the user asks for a demo.\n";
+        for (tag, fm, code) in [
+            (
+                "fm-name-bool",
+                format!("name: true\n{good_desc}"),
+                "PF-SKILL-E023",
+            ),
+            (
+                "fm-name-number",
+                format!("name: 42\n{good_desc}"),
+                "PF-SKILL-E023",
+            ),
+            (
+                "fm-name-null",
+                format!("name: ~\n{good_desc}"),
+                "PF-SKILL-E023",
+            ),
+            (
+                "fm-name-flow-list",
+                format!("name: [demo-skill]\n{good_desc}"),
+                "PF-SKILL-E023",
+            ),
+            (
+                "fm-name-block-list",
+                format!("name:\n  - demo-skill\n{good_desc}"),
+                "PF-SKILL-E023",
+            ),
+            (
+                "fm-desc-bool",
+                "name: demo-skill\ndescription: true\n".to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-null",
+                "name: demo-skill\ndescription: ~\n".to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-flow-list",
+                "name: demo-skill\ndescription: [Does a demo thing. Use when the user asks.]\n"
+                    .to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-flow-map",
+                "name: demo-skill\ndescription: {when: Use when the user asks for a demo thing}\n"
+                    .to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-block-list",
+                "name: demo-skill\ndescription:\n  - Does a demo thing. Use when the user asks.\n"
+                    .to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-block-map",
+                "name: demo-skill\ndescription:\n  when: Use when the user asks for a demo\n"
+                    .to_string(),
+                "PF-SKILL-E025",
+            ),
+            (
+                "fm-desc-tagged-int",
+                "name: demo-skill\ndescription: !!int 42\n".to_string(),
+                "PF-SKILL-E025",
+            ),
+        ] {
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings
+                    .iter()
+                    .any(|f| f.code == code && f.message.contains("must be a YAML string")),
+                "{fm}: {:?}",
+                v.findings
+            );
+            // No spelling-fiction findings next to the type
+            // error (folder mismatch, trigger phrase, ...).
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-W024") && !codes(&v).contains(&"PF-SKILL-W025"),
+                "{fm}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        for (tag, fm) in [
+            ("fm-name-quoted", format!("name: \"demo-skill\"\n{good_desc}")),
+            ("fm-name-tagged", format!("name: !!str demo-skill\n{good_desc}")),
+            (
+                "fm-desc-quoted-list",
+                "name: demo-skill\ndescription: \"[Does a demo thing. Use when the user asks.]\"\n"
+                    .to_string(),
+            ),
+            (
+                "fm-desc-block-scalar",
+                "name: demo-skill\ndescription: >-\n  Does a demo thing.\n  Use when the user asks for a demo.\n"
+                    .to_string(),
+            ),
+            (
+                "fm-desc-folded",
+                "name: demo-skill\ndescription: Does a demo thing.\n  Use when the user asks for a demo.\n"
+                    .to_string(),
+            ),
+            (
+                "fm-desc-plain-cont",
+                "name: demo-skill\ndescription:\n  Does a demo thing. Use when the user asks.\n"
+                    .to_string(),
+            ),
+        ] {
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{fm}: {:?}", v.findings);
             let _ = fs::remove_dir_all(dir.parent().unwrap());
         }
     }

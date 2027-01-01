@@ -168,7 +168,13 @@ files:
   里的布尔/数字什么都不记，校验会警告（PF-SKILL-W029）
   并提示工具名写成字符串；带引号的 `"true"`/`"42"` 或
   显式 `!!str` 标签是字符串、原样保留，`yes`/`no` 在
-  YAML 1.2 里也是字符串，同样保留。
+  YAML 1.2 里也是字符串，同样保留。必填的 `name`/
+  `description` 同样必须是 YAML 字符串：`name: true`
+  （哪怕文件夹就叫 `true`）、`name: [demo]`、列表或
+  映射形态的 `description:`（哪怕折叠文本里有触发语）
+  此前零发现通过，现在报 PF-SKILL-E023/E025 并提示
+  改成纯文本或加引号；带引号、`!!str`、块标量与折叠
+  纯文本写法是字符串，不受影响。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -223,7 +229,15 @@ files:
   nothing and validate warns (PF-SKILL-W029) to write tool
   names as strings; a quoted `"true"`/`"42"` or an
   explicit `!!str` tag is a string and stays, and so do
-  `yes`/`no`, which are strings under YAML 1.2.
+  `yes`/`no`, which are strings under YAML 1.2. The required
+  `name`/`description` must be YAML strings too:
+  `name: true` (even in a folder named `true`),
+  `name: [demo]`, and a list/mapping `description:` (even
+  when its folded text contains a trigger phrase) used to
+  validate with zero findings and now report
+  PF-SKILL-E023/E025, telling the author to write plain
+  text or quote it; quoted, `!!str`-tagged, block-scalar
+  and folded-plain spellings are strings and stay clean.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

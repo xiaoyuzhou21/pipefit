@@ -9,6 +9,48 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.73] - 2027-01-02
+
+### Fixed / 修复
+
+- `name` and `description` must now be YAML strings, not
+  just spellings that look like text. Both are strings in
+  the Agent Skills spec, but only the decoded spelling was
+  checked: `name: true` in a folder named `true`,
+  `name: 42`, `name: [demo]`, and a list or mapping
+  `description:` whose folded text contains a trigger
+  phrase all validated with zero findings, while the host
+  loads a boolean/number/list/mapping where it expects a
+  string and may refuse the skill or never trigger it.
+  `skill validate` now reports PF-SKILL-E023/E025 for a
+  boolean, number, null, list or mapping in either field
+  and skips the spelling checks (folder match, trigger
+  phrase) that were judging fiction. Legitimate spellings
+  are untouched: quoted (`name: "true"`), `!!str`-tagged,
+  block-scalar and folded-plain values are strings and
+  stay clean, and `yes`/`no` are strings under YAML 1.2.
+  How to use: nothing changes in invocation; if your
+  skill writes a non-string `name`/`description`, write
+  it as plain text (or quote it) and re-run
+  `pipefit skill validate`.
+  `name` 与 `description` 现在必须是 YAML 字符串，
+  不能只是看起来像文本的拼写。两者在 Agent Skills
+  规范里都是字符串，但此前只查解码后的拼写：
+  文件夹就叫 `true` 时的 `name: true`、`name: 42`、
+  `name: [demo]`，以及折叠文本里带触发语的列表/映射
+  形态 `description:`，全都零发现通过，而宿主在期望
+  字符串的位置读到的是布尔/数字/列表/映射，可能拒绝
+  加载或永不触发。现在 `skill validate` 对两个字段
+  里的布尔、数字、null、列表或映射报
+  PF-SKILL-E023/E025，并跳过那些在评判虚构文本的
+  拼写检查（文件夹匹配、触发语）。合法写法不受影响：
+  带引号（`name: "true"`）、`!!str` 标签、块标量与
+  折叠纯文本都是字符串、照常通过，`yes`/`no` 在
+  YAML 1.2 里也是字符串。怎么用：调用方式不变；
+  如果你的 skill 把 `name`/`description` 写成了非
+  字符串，改成纯文本（或加引号）后重新跑
+  `pipefit skill validate`。
+
 ## [0.2.72] - 2027-01-01
 
 ### Fixed / 修复
