@@ -867,6 +867,160 @@ fn is_comment_tail(tail: &str) -> bool {
     tail.is_empty() || tail.starts_with('#')
 }
 
+/// Cut a YAML comment off one line, quote-aware: a ` #` outside
+/// quotes starts the comment (`- Bash # shell` is the item
+/// `Bash`), a `#` inside a quoted entry is content
+/// (`- "Bash # x" # real` keeps the first, drops the second),
+/// and a `#` glued to a word is content too (`Bash#x`,
+/// `don't # note` — the apostrophe opens no quote). In flow
+/// context a comment may also follow a separator directly
+/// (`[Bash,#note` then `Read]` on the next line). Without
+/// this, continuation lines were folded into the field with
+/// their comments attached, so a block list recorded `#` and
+/// the comment's words as granted tools in `skill.lock` — a
+/// permission surface the skill never declared, and editing a
+/// comment read as permission drift.
+fn strip_yaml_comment(text: &str, flow: bool) -> &str {
+    strip_yaml_comment_from(text, flow, None)
+}
+
+fn strip_yaml_comment_from(text: &str, flow: bool, mut quote: Option<char>) -> &str {
+    let mut prev: Option<char> = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    if let Some((_, next)) = chars.next() {
+                        prev = Some(next);
+                        continue;
+                    }
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some((_, '\''))) {
+                        chars.next();
+                        prev = Some('\'');
+                        continue;
+                    }
+                    quote = None;
+                }
+            }
+            _ => match c {
+                // A quote opens a quoted scalar only at a scalar
+                // boundary; mid-word it is plain content.
+                '"' | '\''
+                    if prev.is_none()
+                        || prev.is_some_and(|p| {
+                            p.is_whitespace() || matches!(p, '[' | '{' | ',' | ':')
+                        }) =>
+                {
+                    quote = Some(c);
+                }
+                '#' if prev.is_none()
+                    || prev.is_some_and(|p| {
+                        p.is_whitespace() || (flow && matches!(p, ',' | '[' | '{'))
+                    }) =>
+                {
+                    return text[..i].trim_end();
+                }
+                _ => {}
+            },
+        }
+        prev = Some(c);
+    }
+    text.trim_end()
+}
+
+/// The quote still open at the end of `text`, if any, under the
+/// same boundary rule as `strip_yaml_comment` — so a comment
+/// strip on the next line of a multi-line flow mapping knows a
+/// `#` there is still inside the quoted scalar.
+fn open_quote(text: &str) -> Option<char> {
+    let mut quote: Option<char> = None;
+    let mut prev: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    prev = chars.next();
+                    continue;
+                }
+                if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some('\'')) {
+                        chars.next();
+                        prev = Some('\'');
+                        continue;
+                    }
+                    quote = None;
+                }
+            }
+            _ => {
+                if matches!(c, '"' | '\'')
+                    && (prev.is_none()
+                        || prev.is_some_and(|p| {
+                            p.is_whitespace() || matches!(p, '[' | '{' | ',' | ':')
+                        }))
+                {
+                    quote = Some(c);
+                }
+            }
+        }
+        prev = Some(c);
+    }
+    quote
+}
+
+/// A YAML block-scalar header: `|`/`>` with an optional
+/// chomping (`+`/`-`) and indentation (`1`-`9`) indicator in
+/// either order, then an optional comment — `| # tools`,
+/// `|2`, `>-2`. Only the bare six spellings used to count, so
+/// `allowed-tools: | # tools` recorded `|` itself as a
+/// granted tool next to the real `Bash`, and `|2`/`>-2`
+/// likewise. `|0` is not a header (YAML rejects it) and stays
+/// a plain value that reports as written.
+fn is_block_scalar_header(value: &str) -> bool {
+    let v = value.trim();
+    let Some(rest) = v.strip_prefix(['|', '>']) else {
+        return false;
+    };
+    let mut chomping = false;
+    let mut indent = false;
+    let mut rest = rest;
+    for _ in 0..2 {
+        match rest.chars().next() {
+            Some('+' | '-') if !chomping => {
+                chomping = true;
+                rest = &rest[1..];
+            }
+            Some('1'..='9') if !indent => {
+                indent = true;
+                rest = &rest[1..];
+            }
+            _ => break,
+        }
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    // After the indicators only separation spaces and a
+    // comment may follow.
+    if !rest.starts_with([' ', '\t']) {
+        return false;
+    }
+    let tail = rest.trim_start();
+    tail.is_empty() || tail.starts_with('#')
+}
+
 /// Scan the body of a double-quoted scalar (opening quote already
 /// stripped). Returns the decoded text and what follows the
 /// closing quote, or None when unterminated.
@@ -1092,8 +1246,15 @@ fn push_field(
     }
     // Block scalar: value is the marker, content is indented lines.
     // Inside a flow mapping `>` is a plain character, not a marker.
-    if allow_block_scalar && matches!(value.as_str(), ">" | "|" | ">-" | "|-" | ">+" | "|+") {
+    if allow_block_scalar && is_block_scalar_header(&value) {
         value = String::new();
+    }
+    // A flow sequence may carry a comment after a separator
+    // with no space (`[Bash,#note` continuing next line); the
+    // plain-scalar comment rule in `decode_yaml_scalar` only
+    // cuts at ` #`, which left `#note` recorded as a tool.
+    if value.starts_with('[') {
+        value = strip_yaml_comment(&value, true).to_string();
     }
     if fields.iter().any(|(k, _)| *k == key) {
         findings.push(efind(
@@ -1294,6 +1455,27 @@ pub(crate) fn frontmatter_fields(text: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// How a field value's continuation lines read: block-scalar
+/// content, a multi-line quoted scalar (the opening quote has
+/// no close on the first line), or neither.
+fn continuation_kind(raw_value: &str) -> (bool, Option<char>) {
+    let value = strip_node_properties(raw_value.trim(), false).trim();
+    if is_block_scalar_header(value) {
+        return (true, None);
+    }
+    if let Some(rest) = value.strip_prefix('"') {
+        if scan_double_quoted(rest).is_none() {
+            return (false, Some('"'));
+        }
+    }
+    if let Some(rest) = value.strip_prefix('\'') {
+        if scan_single_quoted(rest).is_none() {
+            return (false, Some('\''));
+        }
+    }
+    (false, None)
+}
+
 /// Returns None when there is no terminated frontmatter block at the
 /// very start of the file (a UTF-8 BOM from Windows editors is not
 /// content). Parse problems are pushed to `findings`.
@@ -1310,6 +1492,13 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
     // mapping still collecting lines, each with its start line.
     let mut pending_key: Option<(String, usize)> = None;
     let mut flow: Option<(String, usize)> = None;
+    // What the last field's continuation lines are: block-scalar
+    // content and multi-line quoted scalars keep their `#`
+    // characters (they are content, not comments); every other
+    // continuation line has its trailing comment cut before it
+    // folds into the field.
+    let mut block_scalar_continuation = false;
+    let mut quoted_continuation: Option<char> = None;
     // Byte offset tracking so `body` is the exact remainder.
     let mut offset = text.find('\n').map(|i| i + 1).unwrap_or(text.len());
     for line in lines {
@@ -1327,10 +1516,19 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         }
         offset = next_offset;
         if let Some((mut buf, start)) = flow.take() {
+            // A comment line inside a multi-line flow mapping is
+            // a comment, not an entry: folded in verbatim it
+            // swallowed the next field's key (`# note` +
+            // `allowed-tools: Bash` read as one unknown field),
+            // hiding the grant the host loads. A `#` still
+            // inside a quoted scalar spanning lines is content.
+            let open = open_quote(&buf);
             buf.push(' ');
-            buf.push_str(trimmed);
+            buf.push_str(strip_yaml_comment_from(trimmed, true, open));
             if flow_map_end(&buf).is_some() {
                 push_flow_map(&mut fields, findings, &buf, start);
+                block_scalar_continuation = false;
+                quoted_continuation = None;
             } else {
                 flow = Some((buf, start));
             }
@@ -1361,6 +1559,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         // saw no declaration at all.
         if let Some((key, start)) = pending_key.take() {
             if let Some(value) = trimmed.strip_prefix(':') {
+                (block_scalar_continuation, quoted_continuation) = continuation_kind(value);
                 push_field(&mut fields, findings, &key, value, true);
                 continue;
             }
@@ -1381,14 +1580,22 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         if !line.starts_with(' ') {
             if let Some(key) = explicit_key_of(line) {
                 pending_key = Some((key, line_count));
+                block_scalar_continuation = false;
+                quoted_continuation = None;
                 continue;
             }
             // `&a {allowed-tools: Bash}` / `!!map {...}`: the
             // property precedes the whole mapping node.
             let bare = strip_node_properties(trimmed, true);
             if bare.starts_with('{') {
+                // Cut a trailing comment before looking for the
+                // closing brace, so a `}` inside a comment does
+                // not close a mapping the host reads as open.
+                let bare = strip_yaml_comment(bare, true);
                 if flow_map_end(bare).is_some() {
                     push_flow_map(&mut fields, findings, bare, line_count);
+                    block_scalar_continuation = false;
+                    quoted_continuation = None;
                 } else {
                     flow = Some((bare.to_string(), line_count));
                 }
@@ -1403,12 +1610,30 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         if indented {
             // Continuation / nested mapping line: fold into the
             // previous field instead of inventing a top-level key.
+            // A trailing comment is not content (`- Bash # shell`
+            // is the item `Bash`), except inside block-scalar
+            // content and a multi-line quoted scalar, where `#`
+            // is literal text the host loads.
+            let folded = if block_scalar_continuation || quoted_continuation.is_some() {
+                trimmed
+            } else {
+                strip_yaml_comment(trimmed, false)
+            };
+            if let Some(q) = quoted_continuation {
+                let closes = match q {
+                    '"' => scan_double_quoted(trimmed).is_some(),
+                    _ => scan_single_quoted(trimmed).is_some(),
+                };
+                if closes {
+                    quoted_continuation = None;
+                }
+            }
             match fields.last_mut() {
                 Some((_, value)) => {
                     if !value.is_empty() {
                         value.push(' ');
                     }
-                    value.push_str(trimmed);
+                    value.push_str(folded);
                 }
                 None => findings.push(efind(
                     "PF-SKILL-E020",
@@ -1437,6 +1662,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             ));
             continue;
         };
+        (block_scalar_continuation, quoted_continuation) = continuation_kind(raw_value);
         push_field(&mut fields, findings, &key, raw_value, true);
     }
     if let Some((key, start)) = pending_key {
@@ -4544,6 +4770,108 @@ mod tests {
                 v.findings
             );
             let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn frontmatter_comments_are_not_content() {
+        // A YAML comment is not a tool: `- Bash # shell` used to
+        // record `#` and `shell` as granted tools in skill.lock,
+        // `allowed-tools: | # tools` recorded `|` itself, and a
+        // comment line inside a multi-line flow mapping swallowed
+        // the next field's key. The host reads none of that as
+        // content, so neither does pipefit — while a `#` inside
+        // quotes or block-scalar content stays literal.
+        let tools_of = |fm: &str| {
+            let text = format!("---\n{fm}---\n{GOOD_BODY}");
+            let fields = frontmatter_fields(&text);
+            let value = fields
+                .iter()
+                .find(|(k, _)| k == "allowed-tools")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            parse_allowed_tools(&value)
+        };
+        let want = vec!["Bash".to_string(), "Read".to_string()];
+        for fm in [
+            format!("{GOOD_FM}allowed-tools:\n  - Bash # shell\n  - Read # files\n"),
+            format!("{GOOD_FM}allowed-tools:\n- Bash # shell\n- Read\n"),
+            format!("{GOOD_FM}? allowed-tools\n:\n  - Bash # shell\n  - Read\n"),
+            format!("{GOOD_FM}allowed-tools: [Bash,#note\n  Read]\n"),
+            format!("{GOOD_FM}allowed-tools: | # tools\n  Bash Read\n"),
+            format!("{GOOD_FM}allowed-tools: |2\n   Bash Read\n"),
+            format!("{GOOD_FM}allowed-tools: >-2\n   Bash Read\n"),
+            format!("{GOOD_FM}allowed-tools: >+ # tools\n  Bash Read\n"),
+        ] {
+            assert_eq!(tools_of(&fm), want, "{fm}");
+        }
+        // Scoped entry with a comment, quoted `#` content, and a
+        // comment-only item (a null item on the host).
+        assert_eq!(
+            tools_of(&format!(
+                "{GOOD_FM}allowed-tools:\n  - Bash(git *) # shell\n  - Read\n"
+            )),
+            vec!["Bash(git *)".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!(
+                "{GOOD_FM}allowed-tools:\n  - \"Bash # x\" # real\n  - Read\n"
+            )),
+            vec!["Bash # x".to_string(), "Read".to_string()]
+        );
+        assert_eq!(
+            tools_of(&format!(
+                "{GOOD_FM}allowed-tools:\n  - # just a note\n  - Read\n"
+            )),
+            vec!["Read".to_string()]
+        );
+        // A `#` glued to a word is content, not a comment.
+        assert_eq!(
+            tools_of(&format!("{GOOD_FM}allowed-tools:\n  - Bash#x\n")),
+            vec!["Bash#x".to_string()]
+        );
+        // The bare-Bash warning still fires through a comment.
+        let fm = format!("{GOOD_FM}allowed-tools:\n  - Bash # shell\n");
+        let dir = skill_with("fm-comment-tools", &fm, GOOD_BODY);
+        assert!(
+            codes(&validate_skill(&dir)).contains(&"PF-SKILL-W029"),
+            "{:?}",
+            validate_skill(&dir).findings
+        );
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // A comment line inside a multi-line flow mapping does
+        // not swallow the field after it.
+        let fm = "{name: demo-skill, # note\n description: Does a demo thing. Use when the user asks for a demo.,\n allowed-tools: Bash}\n";
+        let dir = skill_with("fm-flow-comment", fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert_eq!(v.name.as_deref(), Some("demo-skill"), "{:?}", v.findings);
+        assert!(codes(&v).contains(&"PF-SKILL-W029"), "{:?}", v.findings);
+        assert!(!codes(&v).contains(&"PF-SKILL-E020"), "{:?}", v.findings);
+        assert!(!codes(&v).contains(&"PF-SKILL-E025"), "{:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+        // Block-scalar content keeps its `#` lines verbatim, and
+        // a plain continuation drops its trailing comment (an
+        // apostrophe opens no quote).
+        let text = format!(
+            "---\nname: demo-skill\ndescription: |\n  Use when demoing.\n  - step # note\nallowed-tools: Read\n---\n{GOOD_BODY}"
+        );
+        let fields = frontmatter_fields(&text);
+        let desc = &fields.iter().find(|(k, _)| k == "description").unwrap().1;
+        assert!(desc.contains("- step # note"), "{desc}");
+        let text = format!(
+            "---\nname: demo-skill\ndescription: Use when demoing,\n  don't panic # internal note\nallowed-tools: Read\n---\n{GOOD_BODY}"
+        );
+        let fields = frontmatter_fields(&text);
+        let desc = &fields.iter().find(|(k, _)| k == "description").unwrap().1;
+        assert!(desc.contains("don't panic"), "{desc}");
+        assert!(!desc.contains("internal"), "{desc}");
+        // Header shapes: indicators in either order with a
+        // comment count; `|0` and junk after the marker do not.
+        for header in ["|", ">", "|-", ">+", "|2", ">-2", "|2-", "| # c", ">+ # c"] {
+            assert!(is_block_scalar_header(header), "{header}");
+        }
+        for header in ["|0", "|x", "|--", "|22", "|-x", "Bash"] {
+            assert!(!is_block_scalar_header(header), "{header}");
         }
     }
 

@@ -146,7 +146,13 @@ files:
   不算值的一部分。锚点/别名作值仍报 PF-SKILL-E020——
   别名引用的内容不在支持子集内，不猜测。列表项前的属性
   同理不算工具：`- !!str Bash`、`[&a Bash]` 记录的都是
-  `Bash`，属性本身不会被记进 lock 冒充授予的工具。
+  `Bash`，属性本身不会被记进 lock 冒充授予的工具。YAML
+  注释也不是内容：块列表项后的注释（`- Bash # shell`）、
+  块标量头后的注释与缩进指示符（`allowed-tools: | # tools`、
+  `|2`、`>-2`）、多行 flow mapping 里的注释行，都按宿主
+  的读法处理，注释里的词不会被记成授予的工具，改注释
+  也不算权限漂移；引号内与块标量正文里的 `#` 仍是字面
+  内容。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -173,6 +179,15 @@ files:
   never a guess. A property before a list item is not a tool
   either: `- !!str Bash` and `[&a Bash]` both record `Bash`,
   never the property itself as a granted tool in the lock.
+  A YAML comment is not content either: a comment after a
+  block-list item (`- Bash # shell`), a comment or
+  indentation indicator on a block-scalar header
+  (`allowed-tools: | # tools`, `|2`, `>-2`), and a comment
+  line inside a multi-line flow mapping all read the way the
+  host reads them — comment words are never recorded as
+  granted tools and editing a comment is not permission
+  drift; a `#` inside quotes or block-scalar content stays
+  literal.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

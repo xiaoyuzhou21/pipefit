@@ -9,6 +9,44 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.69] - 2027-01-01
+
+### Fixed / 修复
+
+- A YAML comment in frontmatter is no longer recorded as
+  content. A comment after a block-list item
+  (`- Bash # shell`) recorded `#` and `shell` as granted
+  tools in `skill.lock`; a comment or indentation indicator
+  on a block-scalar header (`allowed-tools: | # tools`,
+  `|2`, `>-2`) recorded `|`/`|2`/`>-2` itself as a tool; a
+  comment line inside a multi-line flow mapping swallowed
+  the next field's key, so the description read as missing;
+  and `[Bash,#note` continuing on the next line recorded
+  `#note` as a tool. All of these now read the way the host
+  YAML parser reads them, in validate, the permission/body
+  cross-check, the lock record and skill test alike, so
+  editing a comment is no longer permission drift. A `#`
+  inside quotes (`- "Bash # x" # real`), glued to a word
+  (`Bash#x`), or in block-scalar content stays literal.
+  How to use: nothing changes in invocation; re-run
+  `pipefit skill lock` once if your skill comments its
+  `allowed-tools` list or block-scalar header so the lock
+  records only the real tools.
+  frontmatter 里的 YAML 注释不再被记成内容。块列表项后
+  的注释（`- Bash # shell`）此前把 `#` 和 `shell` 记成
+  skill.lock 里授予的工具；块标量头后的注释或缩进指示符
+  （`allowed-tools: | # tools`、`|2`、`>-2`）把 `|`/`|2`/
+  `>-2` 本身记成工具；多行 flow mapping 里的注释行会吞掉
+  下一字段的键，让 description 读成缺失；`[Bash,#note`
+  跨行续写把 `#note` 记成工具。现在这些写法在校验、
+  权限/正文交叉检查、lock 记录、skill test 里都按宿主
+  YAML 解析器的读法处理，改注释不再算权限漂移。引号内
+  （`- "Bash # x" # real`）、粘在词上（`Bash#x`）、块标量
+  正文里的 `#` 仍是字面内容。怎么用：调用方式不变；
+  如果你的 skill 给 `allowed-tools` 列表或块标量头写了
+  注释，重新跑一次 `pipefit skill lock`，让 lock 只记
+  真实工具。
+
 ## [0.2.68] - 2027-01-01
 
 ### Fixed / 修复
