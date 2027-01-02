@@ -9,6 +9,41 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.76] - 2027-01-02
+
+### Fixed / 修复
+
+- Empty `homepage`/`repository`/`shell` no longer validate
+  silently, and an empty source no longer silences the
+  official-claim warning. Those three fields got the
+  YAML-shape check but not the present-but-empty check
+  every other known string field has, so
+  `repository: ""`, a bare `homepage:` and `shell: ''`
+  all passed with zero findings. Worse, the empty value
+  counted as a declared source for PF-SKILL-W046: a skill
+  whose description claims to be official silenced the
+  impersonation warning with a source nobody can verify
+  against (a boolean `repository: true` did the same).
+  `skill validate` now warns PF-SKILL-W029
+  present-but-empty for the three fields, and W046 only
+  accepts a non-empty string `repository`/`homepage` as a
+  declared source. How to use: nothing changes in
+  invocation; if validate flags an empty field, fill it
+  in or remove it, and re-run `pipefit skill validate`.
+  空的 `homepage`/`repository`/`shell` 不再静默通过，
+  空来源也不再让「声称官方」警告闭嘴。这三个字段此前
+  只有 YAML 形状检查、没有其他已知字符串字段都有的
+  「存在但为空」检查，所以 `repository: ""`、光秃秃的
+  `homepage:` 和 `shell: ''` 全都零发现通过。更糟的是
+  空值还被算作 PF-SKILL-W046 的已声明来源：description
+  声称官方的 skill 用一个谁都核实不了的来源就把仿冒
+  警告堵住了（布尔值 `repository: true` 同样可以）。
+  现在 `skill validate` 对这三个字段的空值报
+  PF-SKILL-W029「存在但为空」，W046 也只认非空字符串
+  的 `repository`/`homepage` 为已声明来源。怎么用：
+  调用方式不变；如果 validate 指出空字段，填上或删掉
+  后重新跑 `pipefit skill validate`。
+
 ## [0.2.75] - 2027-01-02
 
 ### Fixed / 修复

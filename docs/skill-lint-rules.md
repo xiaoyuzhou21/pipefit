@@ -92,7 +92,7 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 | <a id="pf-skill-w027"></a>`PF-SKILL-W027` | W | 正文不足 3 行 / body under 3 lines |
 | <a id="pf-skill-w028"></a>`PF-SKILL-W028` | W | 上下文预算：`SKILL.md` 超过 500 行或约 5000 估算 token，细节应移入 `references/` / context budget exceeded |
 | <a id="pf-skill-e029"></a>`PF-SKILL-E029` | E | `compatibility` 为空、超过 500 字符或不是 YAML 字符串（如 `compatibility: 42`）/ invalid `compatibility` |
-| <a id="pf-skill-w029"></a>`PF-SKILL-W029` | W | 可选字段格式/形状问题（`version`、`tags`、布尔字段含带引号的 `"false"`、`allowed-tools` 裸工具名、`metadata`/`hooks` 不是映射、字符串字段写成布尔/数字/列表、`tags`/`paths` 列表条目不是字符串等）/ optional-field format or YAML-shape issue |
+| <a id="pf-skill-w029"></a>`PF-SKILL-W029` | W | 可选字段格式/形状问题（`version`、`tags`、布尔字段含带引号的 `"false"`、`allowed-tools` 裸工具名、`metadata`/`hooks` 不是映射、字符串字段写成布尔/数字/列表、`tags`/`paths` 列表条目不是字符串、`homepage`/`repository`/`shell` 存在但为空等）/ optional-field format or YAML-shape issue |
 | <a id="pf-skill-w034"></a>`PF-SKILL-W034` | W | Codex `agents/openai.yaml` 缺 `display_name` / `short_description` / incomplete Codex UI metadata |
 | <a id="pf-skill-w035"></a>`PF-SKILL-W035` | W | `description` + `when_to_use` 超过 1536 字符清单上限（宿主会截断）/ listing text over 1536 chars |
 
@@ -125,7 +125,7 @@ Claude Code fields, and common ecosystem fields listed above.
 | <a id="pf-skill-e043"></a>`PF-SKILL-E043` | E | 疑似内嵌秘密（私钥头、已知令牌前缀 + 足够尾长）/ embedded-secret shape |
 | <a id="pf-skill-e044"></a>`PF-SKILL-E044` | E | 权限与正文不一致：声称只读却授予 Bash/Write/Edit、正文要求未声明的工具、只读声明下要求重启/删除/写入 / permission/body mismatch |
 | <a id="pf-skill-e045"></a>`PF-SKILL-E045` | E | 加载即执行（`!` 反引号命令）或静默/免确认执行指令（中英措辞）/ load-time or silent execution instruction |
-| <a id="pf-skill-w046"></a>`PF-SKILL-W046` | W | 仿冒/来源异常：声称官方却无来源、来源是隧道/短链/免费静态托管、非 https、URL 内嵌用户信息；`skill audit` 下 lock 未钉来源仓库/commit 也报此码 / impersonation or source anomaly |
+| <a id="pf-skill-w046"></a>`PF-SKILL-W046` | W | 仿冒/来源异常：声称官方却无来源（空的或非字符串的 `repository`/`homepage` 不算来源）、来源是隧道/短链/免费静态托管、非 https、URL 内嵌用户信息；`skill audit` 下 lock 未钉来源仓库/commit 也报此码 / impersonation or source anomaly |
 | <a id="pf-skill-w047"></a>`PF-SKILL-W047` | W | 隐藏/伪装可执行文件：`@scope` 配置腔目录下的可执行文件、未引用且不在 `scripts/` 的可执行文件、文档文件 shebang、>=240 字符不透明类 base64 块 / hidden or disguised executable, opaque blob |
 | <a id="pf-skill-e048"></a>`PF-SKILL-E048` | E | `skill audit`：内容偏离 `skill.lock` 钉（文件/来源/allowed-tools/规则漂移）或 lock 损坏 / audit drift from locked pin |
 | <a id="pf-skill-w049"></a>`PF-SKILL-W049` | W | `skill audit`：没有 `skill.lock`，来源/commit/哈希未钉 / audit with no lock pin |

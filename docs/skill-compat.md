@@ -186,7 +186,11 @@ files:
   布尔字段带引号（`user-invocable: "false"`）是字符串
   不是布尔值，同样警告——宿主可能忽略它、也可能把
   非空字符串当真。列表形态的 `license` 不再顺带误报
-  「引用的文件不在包里」。
+  「引用的文件不在包里」。`homepage`/`repository`/
+  `shell` 写成空值（`repository: ""`、光秃秃的
+  `homepage:`）同样警告「存在但为空」，空值或非字符串
+  的来源也不算已声明来源——声称官方的 skill 不能靠
+  一个空 `repository` 把仿冒警告（PF-SKILL-W046）堵住。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -263,7 +267,13 @@ files:
   (`user-invocable: "false"`) is a string, not a boolean,
   and warns too — a host may ignore it or read a non-empty
   string as truthy. A list-shaped `license` no longer also
-  reports a missing license file.
+  reports a missing license file. An empty
+  `homepage`/`repository`/`shell` (`repository: ""`, a bare
+  `homepage:`) warns present-but-empty too, and an empty
+  or non-string source does not count as a declared
+  source — a skill claiming to be official cannot silence
+  the impersonation warning (PF-SKILL-W046) with an empty
+  `repository`.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

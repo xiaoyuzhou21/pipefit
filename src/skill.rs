@@ -3201,7 +3201,23 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
             );
         }
     }
-    for field in ["model", "agent", "argument-hint", "license", "when_to_use"] {
+    // Every known string field, homepage/repository/shell
+    // included: those three used to get the shape check but
+    // not the empty check, so `repository: ""` and a bare
+    // `homepage:` validated with zero findings — and an empty
+    // repository also counted as a declared source for the
+    // W046 official-claim check below, which is exactly the
+    // check an impersonating skill wants to slip past.
+    for field in [
+        "model",
+        "agent",
+        "argument-hint",
+        "license",
+        "when_to_use",
+        "homepage",
+        "repository",
+        "shell",
+    ] {
         if let Some(v) = fm.get(field) {
             if let Some(kind) = fm.non_string_kind(field) {
                 warn_field_shape(findings, field, kind, "a string", "字符串");
@@ -3214,13 +3230,6 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                     ),
                     format!("{} 存在但为空；请删除或填值", field),
                 );
-            }
-        }
-    }
-    for field in ["homepage", "repository", "shell"] {
-        if fm.get(field).is_some() {
-            if let Some(kind) = fm.non_string_kind(field) {
-                warn_field_shape(findings, field, kind, "a string", "字符串");
             }
         }
     }
@@ -3501,7 +3510,14 @@ fn check_supply_chain(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     }
     // ---- W046 impersonation / source anomaly ---------------------
     let official_claim = desc_lower.contains("official") || desc.contains("官方");
-    let source = fm.get("repository").or_else(|| fm.get("homepage"));
+    // Only a non-empty string is a declared source: an empty
+    // `repository: ""` (or a boolean `repository: true`, whose
+    // spelling is not a URL anyone can verify) used to count
+    // as one and silence the official-claim warning below.
+    let source = ["repository", "homepage"].iter().find_map(|field| {
+        fm.get(field)
+            .filter(|v| !v.trim().is_empty() && fm.non_string_kind(field).is_none())
+    });
     if official_claim && source.is_none() {
         findings.push(wfind(
             "PF-SKILL-W046",
@@ -6441,6 +6457,74 @@ mod tests {
             assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
             let _ = fs::remove_dir_all(dir.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn empty_source_fields_warn_and_do_not_silence_official_claim() {
+        // homepage/repository/shell got the YAML-shape check
+        // but not the present-but-empty check every other
+        // known string field has: `repository: ""` and a bare
+        // `homepage:` validated with zero findings. Worse, an
+        // empty (or boolean) repository counted as a declared
+        // source for W046, so a skill claiming to be official
+        // silenced the impersonation warning with a value
+        // nobody can verify against.
+        for (tag, extra, needle) in [
+            (
+                "fm-empty-repository",
+                "repository: \"\"\n",
+                "repository is present but empty",
+            ),
+            (
+                "fm-empty-homepage",
+                "homepage:\n",
+                "homepage is present but empty",
+            ),
+            (
+                "fm-empty-shell",
+                "shell: ''\n",
+                "shell is present but empty",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings
+                    .iter()
+                    .any(|f| f.code == "PF-SKILL-W029" && f.message.contains(needle)),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // An official claim needs a real source: empty and
+        // non-string values do not count, a verifiable https
+        // repository does.
+        let official = "name: demo-skill\ndescription: The official demo skill. Use when the user asks for a demo.\n";
+        for (tag, extra) in [
+            ("fm-official-empty-repo", "repository: \"\"\n"),
+            ("fm-official-empty-home", "homepage:\n"),
+            ("fm-official-bool-repo", "repository: true\n"),
+        ] {
+            let fm = format!("{}{}", official, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-W046"),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        let fm = format!(
+            "{}repository: https://github.com/example/demo-skill\n",
+            official
+        );
+        let dir = skill_with("fm-official-real-repo", &fm, GOOD_BODY);
+        let v = validate_skill(&dir);
+        assert!(v.findings.is_empty(), "{:?}", v.findings);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
