@@ -2138,9 +2138,9 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                     // folded plainly it reads exactly like an
                     // empty item followed by `- Bash`, but the
                     // host loads a list inside the list, not a
-                    // `Bash` entry. Only `allowed-tools` reads
-                    // the bracket, as a collection shape.
-                    if key == "allowed-tools"
+                    // `Bash` entry. Only the string-list fields
+                    // read the bracket, as a collection shape.
+                    if matches!(key.as_str(), "allowed-tools" | "tags" | "paths")
                         && !block_scalar_continuation
                         && quoted_continuation.is_none()
                         && (folded == "- -" || folded.starts_with("- - "))
@@ -2934,6 +2934,118 @@ fn warn_field_shape(
     ));
 }
 
+/// Entries of a string-list field (`tags`, `paths`) written as
+/// a YAML list, plus whether any entry is not a string on the
+/// host. The field-level shape check only saw "a list":
+/// `tags: [42, true]` and `paths: [42, true]` validated with
+/// zero findings because their decoded spellings look like a
+/// valid tag and a plausible glob, while the host loads a
+/// number and a boolean where it expects strings — the same
+/// hole `allowed-tools` entries closed earlier, left open on
+/// the other two list fields. A nested list or mapping entry
+/// (`paths: [[src]]`, `- name: demo`) is not a string either,
+/// and neither is a null (`[~, demo]`), an alias (`- *.md`
+/// unquoted is a YAML alias node, not a glob), or an entry
+/// carrying an explicit non-string tag (`- !!int 42`). Quoted
+/// and `!!str`-tagged entries are strings the author wrote
+/// and decode before any spelling check, so `tags: ["42"]`
+/// is the tag `42`, not a tag spelled `"42"`.
+fn string_list_entries(value: &str) -> (Vec<String>, bool) {
+    if allowed_tools_is_collection(value) {
+        return (Vec::new(), true);
+    }
+    let (entries, has_bool_or_number) = parse_allowed_tools_flagged(value);
+    // Null, alias and explicit-tag entries record nothing (or
+    // a decoded spelling) in the entry parser, so scan the
+    // raw tokens for them, quote-aware: a quoted `"~"` or
+    // `"*.md"` is a string, a bare one is not.
+    let mut bad = has_bool_or_number;
+    for kind in ["bool", "int", "float", "null", "seq", "map"] {
+        if value.contains(&format!("!<tag:yaml.org,2002:{kind}>")) {
+            bad = true;
+        }
+    }
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut tokens: Vec<String> = Vec::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                token.push(c);
+                if c == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        token.push(next);
+                    }
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' if token.trim().trim_matches('[').is_empty() => {
+                    quote = Some(c);
+                    token.push(c);
+                }
+                ',' | ' ' | '\t' => tokens.push(std::mem::take(&mut token)),
+                _ => token.push(c),
+            },
+        }
+    }
+    tokens.push(token);
+    for token in &tokens {
+        let token = token.trim().trim_matches(['[', ']']).trim();
+        if token.is_empty() || token == "-" || token.starts_with(['"', '\'']) {
+            continue;
+        }
+        if matches!(
+            token,
+            "~" | "null"
+                | "Null"
+                | "NULL"
+                | "!!bool"
+                | "!!int"
+                | "!!float"
+                | "!!null"
+                | "!!seq"
+                | "!!map"
+        ) || token.starts_with('*')
+        {
+            bad = true;
+        }
+    }
+    (entries, bad)
+}
+
+/// Tag count and spelling, judged on decoded entries only:
+/// a quoted `"42"` is the tag `42`, and a non-string entry
+/// never reaches here at all.
+fn check_tag_spellings(tags: &[String], findings: &mut Vec<Finding>) {
+    if tags.len() > 10 {
+        findings.push(wfind(
+            "PF-SKILL-W029",
+            "SKILL.md",
+            format!("tags has {} entries (max 10)", tags.len()),
+            format!("tags 有 {} 项（最多 10 项）", tags.len()),
+        ));
+    }
+    for tag in tags {
+        if !tag
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            findings.push(wfind(
+                "PF-SKILL-W029",
+                "SKILL.md",
+                format!(
+                    "tag `{}` should be lowercase letters, digits and hyphens",
+                    tag
+                ),
+                format!("标签 `{}` 应为小写字母、数字和连字符", tag),
+            ));
+        }
+    }
+}
+
 fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     let warn_field = |findings: &mut Vec<Finding>, en: String, zh: String| {
         findings.push(wfind("PF-SKILL-W029", "SKILL.md", en, zh));
@@ -3020,34 +3132,32 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                     "字符串或字符串列表",
                 );
             }
-            _ => {
-                let tags: Vec<&str> = v
+            Some(_) => {
+                // A list shape is not enough: its entries
+                // must be strings too (`tags: [42, true]`
+                // passed on spelling alone). A non-string
+                // entry warns once and the spelling checks
+                // that judged fiction are skipped; quoted
+                // entries decode first (`["42"]` is `42`).
+                let (tags, bad_entry) = string_list_entries(v);
+                if bad_entry {
+                    warn_field(
+                        findings,
+                        "tags contains a non-string entry (a boolean, number, null, nested list or mapping), which is not a tag; write tags as strings, e.g. `tags: [demo]` (quote it if you really meant the string)".to_string(),
+                        "tags 里有非字符串条目（布尔、数字、空值、嵌套列表或映射），那不是标签；标签请写成字符串，如 `tags: [demo]`（真要字符串就加引号）".to_string(),
+                    );
+                } else {
+                    check_tag_spellings(&tags, findings);
+                }
+            }
+            None => {
+                let tags: Vec<String> = v
                     .split([',', ' '])
                     .map(str::trim)
                     .filter(|t| !t.is_empty())
+                    .map(str::to_string)
                     .collect();
-                if tags.len() > 10 {
-                    warn_field(
-                        findings,
-                        format!("tags has {} entries (max 10)", tags.len()),
-                        format!("tags 有 {} 项（最多 10 项）", tags.len()),
-                    );
-                }
-                for tag in &tags {
-                    if !tag
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-                    {
-                        warn_field(
-                            findings,
-                            format!(
-                                "tag `{}` should be lowercase letters, digits and hyphens",
-                                tag
-                            ),
-                            format!("标签 `{}` 应为小写字母、数字和连字符", tag),
-                        );
-                    }
-                }
+                check_tag_spellings(&tags, findings);
             }
         }
     }
@@ -3114,10 +3224,14 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
             }
         }
     }
-    if fm.get("paths").is_some() {
-        // Glob patterns: a string or a list of strings.
-        if let Some(kind) = fm.non_string_kind("paths") {
-            if kind != "list" {
+    if let Some(v) = fm.get("paths") {
+        // Glob patterns: a string or a list of strings. A
+        // list shape is not enough either: `paths: [42,
+        // true]`, `[[src]]` and `[~]` all passed while the
+        // host loads a number, a boolean, a list or a null
+        // where it expects a glob string.
+        match fm.non_string_kind("paths") {
+            Some(kind) if kind != "list" => {
                 warn_field_shape(
                     findings,
                     "paths",
@@ -3126,6 +3240,14 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                     "字符串或字符串列表",
                 );
             }
+            Some(_) if string_list_entries(v).1 => {
+                warn_field(
+                        findings,
+                        "paths contains a non-string entry (a boolean, number, null, nested list or mapping), which is not a glob pattern; write paths as strings, e.g. `paths: [\"src/**\"]` (quote it if you really meant the string)".to_string(),
+                        "paths 里有非字符串条目（布尔、数字、空值、嵌套列表或映射），那不是 glob 模式；paths 请写成字符串，如 `paths: [\"src/**\"]`（真要字符串就加引号）".to_string(),
+                    );
+            }
+            _ => {}
         }
     }
     if let Some(v) = fm.get("allowed-tools") {
@@ -6192,6 +6314,126 @@ mod tests {
             ("fm-opt-clean-flow-map", "metadata: {author: someone}\n"),
             ("fm-opt-clean-bools", "disable-model-invocation: true\nuser-invocable: false\n"),
             ("fm-opt-clean-folded-bool", "disable-model-invocation:\n  true\n"),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn string_list_entries_must_be_strings() {
+        // The field-level shape check saw "a list" and
+        // stopped: `tags: [42, true]` and `paths: [42, true]`
+        // validated with zero findings on their decoded
+        // spellings, while the host loads a number and a
+        // boolean where it expects strings — the entry-level
+        // hole allowed-tools closed earlier, left open on
+        // the other two list fields. Nested/mapping/null/
+        // alias/tagged entries are not strings either, and
+        // a quoted entry decodes before spelling checks, so
+        // `tags: ["42"]` is the tag `42` (it used to warn
+        // about a tag spelled `"42"`).
+        for (tag, extra, needle) in [
+            (
+                "fm-tags-flow-nonstring",
+                "tags: [42, true, demo]\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-block-nonstring",
+                "tags:\n  - 42\n  - true\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-nested",
+                "tags: [[demo]]\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-nested-block",
+                "tags:\n  - - demo\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-mapping-item",
+                "tags:\n  - name: demo\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-null-item",
+                "tags: [~, demo]\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-tags-tagged-int",
+                "tags:\n  - !!int 42\n",
+                "tags contains a non-string entry",
+            ),
+            (
+                "fm-paths-flow-nonstring",
+                "paths: [42, true, \"src/**\"]\n",
+                "paths contains a non-string entry",
+            ),
+            (
+                "fm-paths-block-nonstring",
+                "paths:\n  - 42\n",
+                "paths contains a non-string entry",
+            ),
+            (
+                "fm-paths-nested",
+                "paths: [[src]]\n",
+                "paths contains a non-string entry",
+            ),
+            (
+                "fm-paths-null-item",
+                "paths: [~, \"src/**\"]\n",
+                "paths contains a non-string entry",
+            ),
+            (
+                "fm-paths-alias-item",
+                "paths:\n  - *.md\n",
+                "paths contains a non-string entry",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert_eq!(
+                v.findings
+                    .iter()
+                    .filter(|f| f.code == "PF-SKILL-W029" && f.message.contains(needle))
+                    .count(),
+                1,
+                "{extra}: {:?}",
+                v.findings
+            );
+            // No spelling warning judging the fiction.
+            assert!(
+                !v.findings
+                    .iter()
+                    .any(|f| f.message.contains("should be lowercase")),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Legitimate entries stay clean: quoted numbers and
+        // booleans are strings, `!!str` entries are strings,
+        // quoted globs keep their `*`, and the plain-string
+        // forms are strings however they spell.
+        for (tag, extra) in [
+            ("fm-tags-quoted", "tags: [\"42\", \"true\", 'demo-tag']\n"),
+            ("fm-tags-tagged-str", "tags:\n  - !!str 42\n  - demo\n"),
+            ("fm-tags-plain", "tags: demo, 42\n"),
+            ("fm-paths-quoted", "paths: [\"42\", \"*.md\", \"src/**\"]\n"),
+            (
+                "fm-paths-block-quoted",
+                "paths:\n  - \"*.md\"\n  - src/**\n",
+            ),
+            ("fm-paths-plain", "paths: src/**\n"),
         ] {
             let fm = format!("{}{}", GOOD_FM, extra);
             let dir = skill_with(tag, &fm, GOOD_BODY);

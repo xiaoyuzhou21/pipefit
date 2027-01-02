@@ -179,7 +179,10 @@ files:
   `model: 42`）报 PF-SKILL-W029，规范字符串字段
   `compatibility` 写成非字符串报 PF-SKILL-E029；
   `metadata`/`hooks` 必须是映射（写成列表或纯字符串
-  会警告），`tags`/`paths` 可为字符串或字符串列表；
+  会警告），`tags`/`paths` 可为字符串或字符串列表，
+  且列表条目也必须是字符串（`tags: [42, true]`、
+  `paths: [[src]]`、`[~]` 会警告；引号条目按解码后
+  的字符串判，`tags: ["42"]` 是标签 `42`）；
   布尔字段带引号（`user-invocable: "false"`）是字符串
   不是布尔值，同样警告——宿主可能忽略它、也可能把
   非空字符串当真。列表形态的 `license` 不再顺带误报
@@ -253,7 +256,10 @@ files:
   field `compatibility` written as a non-string reports
   PF-SKILL-E029; `metadata`/`hooks` must be mappings (a
   list or plain string warns), `tags`/`paths` may be a
-  string or a list of strings, and a quoted boolean field
+  string or a list of strings whose entries are strings
+  too (`tags: [42, true]`, `paths: [[src]]` and `[~]`
+  warn; a quoted entry is judged decoded, so
+  `tags: ["42"]` is the tag `42`), and a quoted boolean field
   (`user-invocable: "false"`) is a string, not a boolean,
   and warns too — a host may ignore it or read a non-empty
   string as truthy. A list-shaped `license` no longer also

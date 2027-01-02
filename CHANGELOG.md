@@ -9,6 +9,46 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.75] - 2027-01-02
+
+### Fixed / 修复
+
+- `tags`/`paths` list entries must now be strings, not
+  just the field a list. `tags: [42, true]`,
+  `paths: [42, true]`, `paths: [[src]]` and `[~]` all
+  validated with zero findings on their decoded spellings
+  (a valid-looking tag, a plausible glob), while the host
+  loads a number, a boolean, a nested list or a null where
+  it expects strings — the entry-level hole `allowed-tools`
+  closed earlier, left open on the other two list fields.
+  `skill validate` now warns PF-SKILL-W029 once per field
+  for a non-string entry (boolean, number, null, nested
+  list, mapping, alias or explicit non-string tag, in flow
+  or block form) and skips the spelling checks that judged
+  fiction. Quoted and `!!str` entries are strings and are
+  judged decoded, so `tags: ["42"]` is the tag `42` (it
+  used to warn about a tag spelled `"42"`); the
+  plain-string forms stay as they were. How to use:
+  nothing changes in invocation; if validate flags an
+  entry, write it as a string (quote it if you really
+  meant the string) and re-run `pipefit skill validate`.
+  `tags`/`paths` 的列表条目现在也必须是字符串，不再
+  只查字段本身是列表。`tags: [42, true]`、
+  `paths: [42, true]`、`paths: [[src]]` 和 `[~]` 此前
+  全凭解码后的拼写（像合法标签、像 glob）零发现通过，
+  而宿主在期望字符串的位置读到的是数字、布尔、嵌套
+  列表或空值——就是 `allowed-tools` 条目早已堵上、
+  却在这两个列表字段上留着的那个洞。现在
+  `skill validate` 对非字符串条目（布尔、数字、空值、
+  嵌套列表、映射、别名或显式非字符串标签，流式或
+  块式都算）每字段报一次 PF-SKILL-W029，并跳过评判
+  虚构文本的拼写检查。带引号和 `!!str` 的条目是
+  字符串、按解码后判，所以 `tags: ["42"]` 是标签
+  `42`（此前会警告一个拼成 `"42"` 的标签）；纯字符串
+  形态保持不变。怎么用：调用方式不变；如果 validate
+  指出某条目，把它写成字符串（真要字符串就加引号）
+  后重新跑 `pipefit skill validate`。
+
 ## [0.2.74] - 2027-01-02
 
 ### Fixed / 修复
