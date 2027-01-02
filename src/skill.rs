@@ -3109,6 +3109,15 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     if let Some(v) = fm.get("author") {
         if let Some(kind) = fm.non_string_kind("author") {
             warn_field_shape(findings, "author", kind, "a string", "字符串");
+        } else if v.trim().is_empty() {
+            // Present-but-empty, like every other known
+            // string field: `author: ""` and a bare
+            // `author:` used to pass with zero findings.
+            warn_field(
+                findings,
+                "author is present but empty; remove it or give it a value".to_string(),
+                "author 存在但为空；请删除或填值".to_string(),
+            );
         } else if v.chars().count() > 128 {
             warn_field(
                 findings,
@@ -3140,7 +3149,17 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                 // that judged fiction are skipped; quoted
                 // entries decode first (`["42"]` is `42`).
                 let (tags, bad_entry) = string_list_entries(v);
-                if bad_entry {
+                if !bad_entry && (tags.is_empty() || tags.iter().any(|t| t.trim().is_empty())) {
+                    // `tags: []`, `[""]` and a bare `-` item
+                    // declare no tag at all, yet passed with
+                    // zero findings while `allowed-tools: []`
+                    // warns present-but-empty.
+                    warn_field(
+                        findings,
+                        "tags is present but empty or contains an empty entry; give it real tags or remove it".to_string(),
+                        "tags 存在但为空或含空条目；请填真实标签或删除".to_string(),
+                    );
+                } else if bad_entry {
                     warn_field(
                         findings,
                         "tags contains a non-string entry (a boolean, number, null, nested list or mapping), which is not a tag; write tags as strings, e.g. `tags: [demo]` (quote it if you really meant the string)".to_string(),
@@ -3157,7 +3176,17 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                     .filter(|t| !t.is_empty())
                     .map(str::to_string)
                     .collect();
-                check_tag_spellings(&tags, findings);
+                if tags.is_empty() {
+                    // `tags: ""`, a bare `tags:` and even
+                    // `tags: ","` declare no tag.
+                    warn_field(
+                        findings,
+                        "tags is present but empty; give it real tags or remove it".to_string(),
+                        "tags 存在但为空；请填真实标签或删除".to_string(),
+                    );
+                } else {
+                    check_tag_spellings(&tags, findings);
+                }
             }
         }
     }
@@ -3256,7 +3285,27 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                         "paths 里有非字符串条目（布尔、数字、空值、嵌套列表或映射），那不是 glob 模式；paths 请写成字符串，如 `paths: [\"src/**\"]`（真要字符串就加引号）".to_string(),
                     );
             }
-            _ => {}
+            Some(_) => {
+                let (entries, _) = string_list_entries(v);
+                if entries.is_empty() || entries.iter().any(|e| e.trim().is_empty()) {
+                    // `paths: []` and `[""]` scope the skill
+                    // to nothing, yet passed silently.
+                    warn_field(
+                        findings,
+                        "paths is present but empty or contains an empty entry; give it real glob patterns or remove it".to_string(),
+                        "paths 存在但为空或含空条目；请填真实 glob 模式或删除".to_string(),
+                    );
+                }
+            }
+            None if v.trim().is_empty() => {
+                warn_field(
+                    findings,
+                    "paths is present but empty; give it real glob patterns or remove it"
+                        .to_string(),
+                    "paths 存在但为空；请填真实 glob 模式或删除".to_string(),
+                );
+            }
+            None => {}
         }
     }
     if let Some(v) = fm.get("allowed-tools") {
@@ -3315,6 +3364,22 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
             // and neither is a plain string (`metadata:
             // hello` used to pass as a non-empty value).
             match fm.non_string_kind(field) {
+                Some("mapping")
+                    if v.chars().filter(|c| !c.is_whitespace()).collect::<String>() == "{}" =>
+                {
+                    // An empty flow mapping is the same
+                    // present-but-empty the bare spelling
+                    // already warns for: `metadata: {}`
+                    // passed while `metadata:` warned.
+                    warn_field(
+                        findings,
+                        format!(
+                            "{} is present but empty; give it key: value pairs or remove it",
+                            field
+                        ),
+                        format!("{} 存在但为空；请填键值对或删除", field),
+                    );
+                }
                 Some("mapping") => {}
                 Some(kind) => {
                     warn_field_shape(findings, field, kind, "a mapping", "映射");
@@ -6525,6 +6590,110 @@ mod tests {
         let v = validate_skill(&dir);
         assert!(v.findings.is_empty(), "{:?}", v.findings);
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn empty_optional_fields_warn_present_but_empty() {
+        // The present-but-empty check covered the plain
+        // string fields, but author/tags/paths and the
+        // mapping fields slipped through in their empty
+        // spellings: `author: ""`, `tags: []`, `paths: [""]`
+        // and `metadata: {}` all validated with zero
+        // findings while `allowed-tools: []` and a bare
+        // `metadata:` warned. Close the class, not one
+        // spelling per release.
+        for (tag, extra, needle) in [
+            (
+                "fm-empty-author",
+                "author: \"\"\n",
+                "author is present but empty",
+            ),
+            ("fm-bare-author", "author:\n", "author is present but empty"),
+            (
+                "fm-blank-author",
+                "author: \"   \"\n",
+                "author is present but empty",
+            ),
+            ("fm-empty-tags", "tags: \"\"\n", "tags is present but empty"),
+            ("fm-bare-tags", "tags:\n", "tags is present but empty"),
+            (
+                "fm-empty-list-tags",
+                "tags: []\n",
+                "tags is present but empty",
+            ),
+            (
+                "fm-empty-entry-tags",
+                "tags: [\"\"]\n",
+                "tags is present but empty",
+            ),
+            (
+                "fm-block-empty-tags",
+                "tags:\n  - \"\"\n",
+                "tags is present but empty",
+            ),
+            (
+                "fm-comma-tags",
+                "tags: \",\"\n",
+                "tags is present but empty",
+            ),
+            (
+                "fm-empty-paths",
+                "paths: \"\"\n",
+                "paths is present but empty",
+            ),
+            ("fm-bare-paths", "paths:\n", "paths is present but empty"),
+            (
+                "fm-empty-list-paths",
+                "paths: []\n",
+                "paths is present but empty",
+            ),
+            (
+                "fm-empty-entry-paths",
+                "paths: [\" \"]\n",
+                "paths is present but empty",
+            ),
+            (
+                "fm-empty-metadata",
+                "metadata: {}\n",
+                "metadata is present but empty",
+            ),
+            (
+                "fm-spaced-empty-hooks",
+                "hooks: { }\n",
+                "hooks is present but empty",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert_eq!(
+                v.findings
+                    .iter()
+                    .filter(|f| f.code == "PF-SKILL-W029" && f.message.contains(needle))
+                    .count(),
+                1,
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Real values in every one of those fields stay clean.
+        for (tag, extra) in [
+            ("fm-real-author", "author: xiaoyuzhou21\n"),
+            ("fm-real-tags", "tags: [demo]\n"),
+            ("fm-real-paths", "paths: [\"src/**\"]\n"),
+            ("fm-real-metadata", "metadata: {version: \"1\"}\n"),
+            (
+                "fm-real-hooks",
+                "hooks:\n  PreToolUse:\n    - matcher: Bash\n",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
     }
 
     #[test]

@@ -191,6 +191,10 @@ files:
   `homepage:`）同样警告「存在但为空」，空值或非字符串
   的来源也不算已声明来源——声称官方的 skill 不能靠
   一个空 `repository` 把仿冒警告（PF-SKILL-W046）堵住。
+  「存在但为空」现覆盖全部已知可选字段：`author: ""`、
+  `tags: []`/`[""]`、光秃秃的 `tags:`、`paths: []`/`[""]`、
+  `metadata: {}`/`hooks: {}` 同样警告（PF-SKILL-W029），
+  不再零发现通过。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -273,7 +277,10 @@ files:
   or non-string source does not count as a declared
   source — a skill claiming to be official cannot silence
   the impersonation warning (PF-SKILL-W046) with an empty
-  `repository`.
+  `repository`. Present-but-empty now covers every known
+  optional field: `author: ""`, `tags: []`/`[""]`, a bare
+  `tags:`, `paths: []`/`[""]` and `metadata: {}`/`hooks: {}`
+  warn too (PF-SKILL-W029) instead of passing silently.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

@@ -92,7 +92,7 @@ pipefit skill validate skills/*              # 一次 lint 多个技能包
 | <a id="pf-skill-w027"></a>`PF-SKILL-W027` | W | 正文不足 3 行 / body under 3 lines |
 | <a id="pf-skill-w028"></a>`PF-SKILL-W028` | W | 上下文预算：`SKILL.md` 超过 500 行或约 5000 估算 token，细节应移入 `references/` / context budget exceeded |
 | <a id="pf-skill-e029"></a>`PF-SKILL-E029` | E | `compatibility` 为空、超过 500 字符或不是 YAML 字符串（如 `compatibility: 42`）/ invalid `compatibility` |
-| <a id="pf-skill-w029"></a>`PF-SKILL-W029` | W | 可选字段格式/形状问题（`version`、`tags`、布尔字段含带引号的 `"false"`、`allowed-tools` 裸工具名、`metadata`/`hooks` 不是映射、字符串字段写成布尔/数字/列表、`tags`/`paths` 列表条目不是字符串、`homepage`/`repository`/`shell` 存在但为空等）/ optional-field format or YAML-shape issue |
+| <a id="pf-skill-w029"></a>`PF-SKILL-W029` | W | 可选字段格式/形状问题（`version`、`tags`、布尔字段含带引号的 `"false"`、`allowed-tools` 裸工具名、`metadata`/`hooks` 不是映射、字符串字段写成布尔/数字/列表、`tags`/`paths` 列表条目不是字符串、任一已知可选字段存在但为空如 `author: ""`/`tags: []`/`paths: [""]`/`metadata: {}` 等）/ optional-field format or YAML-shape issue |
 | <a id="pf-skill-w034"></a>`PF-SKILL-W034` | W | Codex `agents/openai.yaml` 缺 `display_name` / `short_description` / incomplete Codex UI metadata |
 | <a id="pf-skill-w035"></a>`PF-SKILL-W035` | W | `description` + `when_to_use` 超过 1536 字符清单上限（宿主会截断）/ listing text over 1536 chars |
 

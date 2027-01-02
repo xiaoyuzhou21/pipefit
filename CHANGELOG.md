@@ -9,6 +9,34 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.77] - 2027-01-02
+
+### Fixed / 修复
+
+- Present-but-empty now covers every known optional
+  frontmatter field. The check covered the plain string
+  fields, but `author: ""` (or a bare `author:`),
+  `tags: ""`/`[]`/`[""]`/a bare `tags:`, `paths: ""`/`[]`/
+  `[""]` and `metadata: {}`/`hooks: {}` all validated with
+  zero findings, while `allowed-tools: []` and a bare
+  `metadata:` already warned — the same empty declaration
+  passed or warned depending on spelling. `skill validate`
+  now warns PF-SKILL-W029 present-but-empty for all of
+  them, including an empty entry inside `tags`/`paths`.
+  How to use: nothing changes in invocation; if validate
+  flags an empty field, fill it in or remove it, and
+  re-run `pipefit skill validate`.
+  「存在但为空」现覆盖全部已知可选 frontmatter 字段。
+  此前该检查只覆盖普通字符串字段，`author: ""`（或光秃
+  秃的 `author:`）、`tags: ""`/`[]`/`[""]`/光秃秃的
+  `tags:`、`paths: ""`/`[]`/`[""]`、`metadata: {}`/
+  `hooks: {}` 全都零发现通过，而 `allowed-tools: []` 和
+  光秃秃的 `metadata:` 早已警告——同一个空声明换个拼写
+  就能过。现在 `skill validate` 对这些全部警告
+  PF-SKILL-W029「存在但为空」，`tags`/`paths` 里的空
+  条目也算。用法不变：被标出的空字段填上或删掉，再跑
+  `pipefit skill validate`。
+
 ## [0.2.76] - 2027-01-02
 
 ### Fixed / 修复
