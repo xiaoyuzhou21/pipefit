@@ -9,6 +9,38 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.78] - 2027-01-02
+
+### Fixed / 修复
+
+- A source field must be shaped like a source.
+  `repository: x` and `homepage: notaurl` validated with
+  zero findings, and the garbage value counted as a
+  declared source for PF-SKILL-W046, so a skill claiming
+  to be official silenced the impersonation warning with
+  a value nobody can verify against — the same hole the
+  empty and boolean spellings closed in 0.2.76, one
+  spelling further along. `skill validate` now warns
+  PF-SKILL-W029 when `homepage`/`repository` is not an
+  https URL (repository also accepts a
+  `git@host:owner/repo` remote or `owner/repo`
+  shorthand), and only a verifiably-shaped value counts
+  as a declared source. How to use: invocation is
+  unchanged; if validate flags a source field, write the
+  real URL or remove the field, and re-run
+  `pipefit skill validate`.
+  来源字段必须长得像来源。此前 `repository: x`、
+  `homepage: notaurl` 零发现通过，且这个垃圾值还算作
+  PF-SKILL-W046 的已声明来源——声称官方的 skill 能靠
+  一个没人能核实的值把仿冒警告堵住，正是 0.2.76 关掉
+  的空值/布尔拼写漏洞的下一拼写。现在 `skill validate`
+  对不是 https URL 的 `homepage`/`repository` 警告
+  PF-SKILL-W029（repository 也接受
+  `git@host:owner/repo` 远程与 `owner/repo` 简写），
+  且只有长得像来源的值才算已声明来源。用法不变：
+  被标出的来源字段改成真实 URL 或删掉，再跑
+  `pipefit skill validate`。
+
 ## [0.2.77] - 2027-01-02
 
 ### Fixed / 修复

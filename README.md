@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: xiaoyuzhou21/pipefit@v0.2.77
+      - uses: xiaoyuzhou21/pipefit@v0.2.78
         with:
           skill-dir: ./my-skill
           # fail-on-warning: "true"   # warnings fail too

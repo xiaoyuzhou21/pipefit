@@ -194,7 +194,10 @@ files:
   「存在但为空」现覆盖全部已知可选字段：`author: ""`、
   `tags: []`/`[""]`、光秃秃的 `tags:`、`paths: []`/`[""]`、
   `metadata: {}`/`hooks: {}` 同样警告（PF-SKILL-W029），
-  不再零发现通过。
+  不再零发现通过。来源字段还要长得像来源：
+  `repository: x`、`homepage: notaurl` 这类裸词同样警告，
+  也不算已声明来源（https URL、`git@host:owner/repo`、
+  `owner/repo` 简写才算）。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -281,6 +284,11 @@ files:
   optional field: `author: ""`, `tags: []`/`[""]`, a bare
   `tags:`, `paths: []`/`[""]` and `metadata: {}`/`hooks: {}`
   warn too (PF-SKILL-W029) instead of passing silently.
+  A source field must also be shaped like a source: a bare
+  word (`repository: x`, `homepage: notaurl`) warns and does
+  not count as a declared source either — an https URL, a
+  `git@host:owner/repo` remote or `owner/repo` shorthand
+  does.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

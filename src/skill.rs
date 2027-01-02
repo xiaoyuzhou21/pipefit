@@ -3046,6 +3046,74 @@ fn check_tag_spellings(tags: &[String], findings: &mut Vec<Finding>) {
     }
 }
 
+/// Whether a `homepage`/`repository` value is shaped like a
+/// source someone can actually verify against: an http(s)
+/// URL with a host for either field, plus the git spellings
+/// for `repository` (scp-like `git@host:owner/repo`,
+/// `ssh://`/`git://`/`git+https://` URLs, and the
+/// `owner/repo` shorthand). A bare word (`repository: x`,
+/// `homepage: notaurl`) is none of those: it used to pass
+/// with zero findings and, worse, counted as a declared
+/// source that silenced the W046 official-claim warning —
+/// the same impersonation hole the empty and boolean
+/// spellings closed earlier, one spelling further along.
+/// Shape only: whether the source is https, a tunnel host
+/// or embeds userinfo stays W046's call, so those still
+/// count as declared here and get flagged there.
+fn is_verifiable_source(field: &str, value: &str) -> bool {
+    let v = value.trim();
+    if v.is_empty() || v.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = v.to_lowercase();
+    for scheme in ["https://", "http://"] {
+        if let Some(rest) = lower.strip_prefix(scheme) {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            // Strip any userinfo/port before judging the host;
+            // W046 flags userinfo separately.
+            let host = host.rsplit('@').next().unwrap_or("");
+            let host = host.split(':').next().unwrap_or("");
+            return !host.is_empty() && (host.contains('.') || host == "localhost");
+        }
+    }
+    if field != "repository" {
+        return false;
+    }
+    if let Some(rest) = lower
+        .strip_prefix("git+https://")
+        .or_else(|| lower.strip_prefix("ssh://"))
+        .or_else(|| lower.strip_prefix("git://"))
+    {
+        let host = rest.split('/').next().unwrap_or("");
+        let host = host.rsplit('@').next().unwrap_or("");
+        return host.contains('.');
+    }
+    // Scp-like git remote: `git@github.com:owner/repo(.git)`.
+    if let Some((user_host, path)) = v.split_once(':') {
+        if let Some((_, host)) = user_host.split_once('@') {
+            return host.contains('.') && path.contains('/');
+        }
+    }
+    // `owner/repo` shorthand (optionally `github:owner/repo`):
+    // exactly one slash, both sides plain name characters.
+    let shorthand = ["github:", "gitlab:", "bitbucket:"]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))
+        .unwrap_or(&lower);
+    let mut parts = shorthand.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(repo), None) => {
+            !owner.is_empty()
+                && !repo.is_empty()
+                && [owner, repo].iter().all(|p| {
+                    p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                })
+        }
+        _ => false,
+    }
+}
+
 fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     let warn_field = |findings: &mut Vec<Finding>, en: String, zh: String| {
         findings.push(wfind("PF-SKILL-W029", "SKILL.md", en, zh));
@@ -3258,6 +3326,36 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                         field
                     ),
                     format!("{} 存在但为空；请删除或填值", field),
+                );
+            } else if matches!(field, "homepage" | "repository") && !is_verifiable_source(field, v)
+            {
+                // Non-empty is not enough for a source field:
+                // `repository: x` and `homepage: notaurl`
+                // passed with zero findings, and the garbage
+                // value counted as a declared source for the
+                // W046 official-claim check.
+                warn_field(
+                    findings,
+                    format!(
+                        "{} `{}` is not a verifiable source; write an https URL{} or remove it",
+                        field,
+                        v.trim(),
+                        if field == "repository" {
+                            ", a git remote (git@host:owner/repo) or owner/repo shorthand"
+                        } else {
+                            ""
+                        }
+                    ),
+                    format!(
+                        "{} `{}` 不是可核实的来源；请写 https URL{}，或删除它",
+                        field,
+                        v.trim(),
+                        if field == "repository" {
+                            "、git 远程（git@host:owner/repo）或 owner/repo 简写"
+                        } else {
+                            ""
+                        }
+                    ),
                 );
             }
         }
@@ -3575,13 +3673,15 @@ fn check_supply_chain(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     }
     // ---- W046 impersonation / source anomaly ---------------------
     let official_claim = desc_lower.contains("official") || desc.contains("官方");
-    // Only a non-empty string is a declared source: an empty
-    // `repository: ""` (or a boolean `repository: true`, whose
-    // spelling is not a URL anyone can verify) used to count
-    // as one and silence the official-claim warning below.
+    // Only a verifiably-shaped string is a declared source:
+    // an empty `repository: ""`, a boolean
+    // `repository: true`, and a bare word `repository: x`
+    // all used to count as one and silence the
+    // official-claim warning below, though none of them is
+    // a source anyone can verify against.
     let source = ["repository", "homepage"].iter().find_map(|field| {
         fm.get(field)
-            .filter(|v| !v.trim().is_empty() && fm.non_string_kind(field).is_none())
+            .filter(|v| fm.non_string_kind(field).is_none() && is_verifiable_source(field, v))
     });
     if official_claim && source.is_none() {
         findings.push(wfind(
@@ -6590,6 +6690,89 @@ mod tests {
         let v = validate_skill(&dir);
         assert!(v.findings.is_empty(), "{:?}", v.findings);
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn garbage_source_fields_warn_and_do_not_silence_official_claim() {
+        // The empty and boolean spellings were closed, but a
+        // bare word was not: `repository: x` and
+        // `homepage: notaurl` validated with zero findings,
+        // and the garbage value counted as a declared source
+        // for W046, so an official claim silenced the
+        // impersonation warning with a source nobody can
+        // verify against.
+        for (tag, extra, needle) in [
+            (
+                "fm-garbage-repository",
+                "repository: x\n",
+                "repository `x` is not a verifiable source",
+            ),
+            (
+                "fm-garbage-homepage",
+                "homepage: notaurl\n",
+                "homepage `notaurl` is not a verifiable source",
+            ),
+            (
+                "fm-hostless-repository",
+                "repository: https://\n",
+                "is not a verifiable source",
+            ),
+            (
+                "fm-spaced-homepage",
+                "homepage: 'https://exa mple.com'\n",
+                "is not a verifiable source",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings
+                    .iter()
+                    .any(|f| f.code == "PF-SKILL-W029" && f.message.contains(needle)),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        let official = "name: demo-skill\ndescription: The official demo skill. Use when the user asks for a demo.\n";
+        for (tag, extra) in [
+            ("fm-official-garbage-repo", "repository: x\n"),
+            ("fm-official-garbage-home", "homepage: notaurl\n"),
+        ] {
+            let fm = format!("{}{}", official, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                codes(&v).contains(&"PF-SKILL-W046"),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Every real source spelling stays clean, including
+        // under an official claim.
+        for (tag, extra) in [
+            (
+                "fm-real-repo-https",
+                "repository: https://github.com/example/demo-skill\n",
+            ),
+            (
+                "fm-real-repo-scp",
+                "repository: git@github.com:example/demo-skill.git\n",
+            ),
+            ("fm-real-repo-shorthand", "repository: example/demo-skill\n"),
+            (
+                "fm-real-homepage",
+                "homepage: https://example.com/demo-skill\n",
+            ),
+        ] {
+            let fm = format!("{}{}", official, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
     }
 
     #[test]
