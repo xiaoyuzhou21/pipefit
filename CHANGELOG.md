@@ -9,6 +9,67 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.74] - 2027-01-02
+
+### Fixed / 修复
+
+- Optional frontmatter fields are now checked for the YAML
+  shape hosts actually load, not just their decoded
+  spelling — the same hole v0.2.73 closed for the required
+  `name`/`description`. `license: true`,
+  `compatibility: 42`, `model: 42`, `metadata: [a, b]`,
+  `tags: true`, `hooks: hello` and a quoted
+  `user-invocable: "false"` all validated with zero
+  findings, while the host loads a boolean/number/list (or
+  the string "false") where it expects a string, a mapping
+  or a boolean. `skill validate` now warns PF-SKILL-W029
+  for a string field written as a boolean/number/null/
+  list/mapping (`license`, `version`, `author`, `model`,
+  `agent`, `argument-hint`, `when_to_use`, `homepage`,
+  `repository`, `shell`, `context`), for `tags`/`paths`
+  written as anything but a string or list of strings, for
+  `metadata`/`hooks` that are not mappings, and for a
+  quoted/`!!str`/block-scalar boolean field
+  (`disable-model-invocation`, `user-invocable`) whose
+  string value a host may ignore or read as truthy; the
+  spec string field `compatibility` written as a
+  non-string reports PF-SKILL-E029 like the length cap.
+  Spelling checks that judged fiction are skipped, so a
+  list-shaped `license: [docs/LICENSE.md]` no longer also
+  reports a missing license file (E030). Legitimate shapes
+  stay clean: quoted strings, list `tags`/`paths`,
+  block/flow `metadata`/`hooks` mappings, bare and
+  folded-plain booleans. How to use: nothing changes in
+  invocation; if validate flags a field's shape, rewrite
+  it in the expected shape (drop the quotes on boolean
+  fields) and re-run `pipefit skill validate`.
+  可选 frontmatter 字段现在按宿主实际加载的 YAML 形状
+  检查，不再只看解码后的拼写——就是 v0.2.73 为必填的
+  `name`/`description` 堵上的那个洞。`license: true`、
+  `compatibility: 42`、`model: 42`、`metadata: [a, b]`、
+  `tags: true`、`hooks: hello` 和带引号的
+  `user-invocable: "false"` 此前全都零发现通过，而宿主
+  在期望字符串、映射或布尔值的位置读到的是布尔/数字/
+  列表（或字符串 "false"）。现在 `skill validate` 对
+  写成布尔/数字/null/列表/映射的字符串字段
+  （`license`、`version`、`author`、`model`、`agent`、
+  `argument-hint`、`when_to_use`、`homepage`、
+  `repository`、`shell`、`context`）、写成字符串或
+  字符串列表以外形状的 `tags`/`paths`、不是映射的
+  `metadata`/`hooks`，以及带引号/`!!str`/块标量的
+  布尔字段（`disable-model-invocation`、
+  `user-invocable`，其字符串值可能被宿主忽略或当真）
+  报 PF-SKILL-W029；规范字符串字段 `compatibility`
+  写成非字符串报 PF-SKILL-E029，与长度上限同级。
+  评判虚构文本的拼写检查会跳过，所以列表形态的
+  `license: [docs/LICENSE.md]` 不再顺带误报「引用的
+  文件不在包里」（E030）。合法形状照常通过：带引号的
+  字符串、列表形态的 `tags`/`paths`、块/流式
+  `metadata`/`hooks` 映射、裸布尔与折叠纯文本布尔。
+  怎么用：调用方式不变；如果 validate 指出某字段形状
+  不对，按期望形状改写（布尔字段去掉引号）后重新跑
+  `pipefit skill validate`。
+
 ## [0.2.73] - 2027-01-02
 
 ### Fixed / 修复

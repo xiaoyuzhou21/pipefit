@@ -660,6 +660,14 @@ struct Frontmatter {
     /// without this a quoted `"true"` and a bare `true` would
     /// be indistinguishable after parsing.
     non_string: Vec<(String, &'static str)>,
+    /// Fields whose value is explicitly string-typed however
+    /// boolean it spells: a quoted scalar (`"true"`), an
+    /// explicit `!!str` tag, or a block scalar. The boolean
+    /// fields (`disable-model-invocation`, `user-invocable`)
+    /// need the mirror image of `non_string`: their decoded
+    /// spelling `true`/`false` passes the value check, but
+    /// the host loads a string where it expects a boolean.
+    string_typed: Vec<String>,
     body: String,
     line_count: usize,
 }
@@ -677,6 +685,10 @@ impl Frontmatter {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, kind)| *kind)
+    }
+
+    fn is_string_typed(&self, key: &str) -> bool {
+        self.string_typed.iter().any(|k| k == key)
     }
 }
 
@@ -895,6 +907,25 @@ fn is_yaml_bool_or_number(entry: &str) -> bool {
 /// zero findings, while the host loads a boolean/list/
 /// mapping where it expects a string and may refuse the
 /// skill or never trigger it.
+/// Whether a frontmatter value is explicitly string-typed:
+/// a quoted scalar, an explicit `!!str` tag, or a block
+/// scalar. A plain `true` is a YAML boolean, but `"true"`,
+/// `!!str true` and a block scalar holding `true` are the
+/// string "true" on the host — the mirror image of
+/// `non_string_kind_of_value`, for the boolean fields.
+fn value_is_string_typed(raw_value: &str, allow_block_scalar: bool) -> bool {
+    let raw = raw_value.trim();
+    for token in raw.split_whitespace().take(2) {
+        match token {
+            "!!str" | "!<tag:yaml.org,2002:str>" => return true,
+            t if t.starts_with('&') || t.starts_with('!') => continue,
+            _ => break,
+        }
+    }
+    let value = strip_node_properties(raw, false).trim();
+    value.starts_with(['"', '\'']) || (allow_block_scalar && is_block_scalar_header(value))
+}
+
 fn non_string_kind_of_value(raw_value: &str, allow_block_scalar: bool) -> Option<&'static str> {
     let raw = raw_value.trim();
     // Node properties before the value: an explicit type tag
@@ -1607,6 +1638,7 @@ pub(crate) fn split_yaml_kv(line: &str) -> Option<(String, &str)> {
 fn push_field(
     fields: &mut Vec<(String, String)>,
     non_string: &mut Vec<(String, &'static str)>,
+    string_typed: &mut Vec<String>,
     findings: &mut Vec<Finding>,
     key: &str,
     raw_value: &str,
@@ -1673,6 +1705,9 @@ fn push_field(
     };
     if let Some(kind) = non_string_kind_of_value(raw_value, allow_block_scalar) {
         non_string.push((key.clone(), kind));
+    }
+    if value_is_string_typed(raw_value, allow_block_scalar) {
+        string_typed.push(key.clone());
     }
     fields.push((key, value));
 }
@@ -1802,6 +1837,7 @@ fn split_flow_entries(inner: &str) -> Vec<String> {
 fn push_flow_map(
     fields: &mut Vec<(String, String)>,
     non_string: &mut Vec<(String, &'static str)>,
+    string_typed: &mut Vec<String>,
     findings: &mut Vec<Finding>,
     text: &str,
     line_count: usize,
@@ -1837,9 +1873,15 @@ fn push_flow_map(
             None => split_yaml_kv(entry),
         };
         match parsed {
-            Some((key, value)) if !key.trim().is_empty() => {
-                push_field(fields, non_string, findings, &key, value, false)
-            }
+            Some((key, value)) if !key.trim().is_empty() => push_field(
+                fields,
+                non_string,
+                string_typed,
+                findings,
+                &key,
+                value,
+                false,
+            ),
             _ => findings.push(efind(
                 "PF-SKILL-E020",
                 "SKILL.md",
@@ -1897,6 +1939,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
     }
     let mut fields: Vec<(String, String)> = Vec::new();
     let mut non_string: Vec<(String, &'static str)> = Vec::new();
+    let mut string_typed: Vec<String> = Vec::new();
     let mut line_count = 1usize;
     let mut body_start: Option<usize> = None;
     // A `? key` line waiting for its `: value` line, and a flow
@@ -1937,7 +1980,14 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
             buf.push(' ');
             buf.push_str(strip_yaml_comment_from(trimmed, true, open));
             if flow_map_end(&buf).is_some() {
-                push_flow_map(&mut fields, &mut non_string, findings, &buf, start);
+                push_flow_map(
+                    &mut fields,
+                    &mut non_string,
+                    &mut string_typed,
+                    findings,
+                    &buf,
+                    start,
+                );
                 block_scalar_continuation = false;
                 quoted_continuation = None;
             } else {
@@ -1971,7 +2021,15 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         if let Some((key, start)) = pending_key.take() {
             if let Some(value) = trimmed.strip_prefix(':') {
                 (block_scalar_continuation, quoted_continuation) = continuation_kind(value);
-                push_field(&mut fields, &mut non_string, findings, &key, value, true);
+                push_field(
+                    &mut fields,
+                    &mut non_string,
+                    &mut string_typed,
+                    findings,
+                    &key,
+                    value,
+                    true,
+                );
                 continue;
             }
             findings.push(efind(
@@ -2004,7 +2062,14 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
                 // not close a mapping the host reads as open.
                 let bare = strip_yaml_comment(bare, true);
                 if flow_map_end(bare).is_some() {
-                    push_flow_map(&mut fields, &mut non_string, findings, bare, line_count);
+                    push_flow_map(
+                        &mut fields,
+                        &mut non_string,
+                        &mut string_typed,
+                        findings,
+                        bare,
+                        line_count,
+                    );
                     block_scalar_continuation = false;
                     quoted_continuation = None;
                 } else {
@@ -2118,6 +2183,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
         push_field(
             &mut fields,
             &mut non_string,
+            &mut string_typed,
             findings,
             &key,
             raw_value,
@@ -2156,6 +2222,7 @@ fn parse_frontmatter(text: &str, findings: &mut Vec<Finding>) -> Option<Frontmat
     Some(Frontmatter {
         fields,
         non_string,
+        string_typed,
         body: text[body_start..].to_string(),
         line_count,
     })
@@ -2825,44 +2892,112 @@ fn est_tokens(text: &str) -> usize {
     tokens + ascii_run.div_ceil(4)
 }
 
+fn yaml_kind_zh(kind: &str) -> &'static str {
+    match kind {
+        "boolean" => "布尔值",
+        "number" => "数字",
+        "null" => "空值（null）",
+        "list" => "列表",
+        "mapping" => "映射",
+        _ => "非字符串",
+    }
+}
+
+/// One W029 for an optional field whose YAML shape is not
+/// the shape hosts load: `license: true`, `model: 42`,
+/// `metadata: [a, b]` and friends used to pass on their
+/// decoded spelling alone, exactly like `name: true` did
+/// before E023 — the spelling checks were judging text the
+/// host never reads as that field's value.
+fn warn_field_shape(
+    findings: &mut Vec<Finding>,
+    field: &str,
+    kind: &str,
+    expected_en: &str,
+    expected_zh: &str,
+) {
+    findings.push(wfind(
+        "PF-SKILL-W029",
+        "SKILL.md",
+        format!(
+            "{} is a YAML {}, not {}; the host loads a {} where {} is expected — rewrite it in the expected shape",
+            field, kind, expected_en, kind, expected_en
+        ),
+        format!(
+            "{} 是 YAML {}，不是{}；宿主在期望{}的位置读到的是{}——请改写成期望的形状",
+            field,
+            yaml_kind_zh(kind),
+            expected_zh,
+            expected_zh,
+            yaml_kind_zh(kind)
+        ),
+    ));
+}
+
 fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     let warn_field = |findings: &mut Vec<Finding>, en: String, zh: String| {
         findings.push(wfind("PF-SKILL-W029", "SKILL.md", en, zh));
     };
     if let Some(v) = fm.get("compatibility") {
-        let n = v.chars().count();
-        if n == 0 || n > MAX_COMPATIBILITY_CHARS {
+        // A spec string field: `compatibility: 42`, `~` or
+        // `[a, b]` is not a short string, it is not a string
+        // at all — same E029 as the length cap, and the
+        // length of its spelling is fiction.
+        if let Some(kind) = fm.non_string_kind("compatibility") {
             findings.push(efind(
                 "PF-SKILL-E029",
                 "SKILL.md",
                 format!(
-                    "compatibility must be 1-{} characters (got {})",
-                    MAX_COMPATIBILITY_CHARS, n
+                    "compatibility is a YAML {}, not a string; the spec requires a string of 1-{} characters — write it as plain text or quote it",
+                    kind, MAX_COMPATIBILITY_CHARS
                 ),
                 format!(
-                    "compatibility 须为 1-{} 字符（现在 {}）",
-                    MAX_COMPATIBILITY_CHARS, n
+                    "compatibility 是 YAML {}，不是字符串；规范要求 1-{} 字符的字符串——请写成纯文本或加引号",
+                    yaml_kind_zh(kind),
+                    MAX_COMPATIBILITY_CHARS
                 ),
             ));
+        } else {
+            let n = v.chars().count();
+            if n == 0 || n > MAX_COMPATIBILITY_CHARS {
+                findings.push(efind(
+                    "PF-SKILL-E029",
+                    "SKILL.md",
+                    format!(
+                        "compatibility must be 1-{} characters (got {})",
+                        MAX_COMPATIBILITY_CHARS, n
+                    ),
+                    format!(
+                        "compatibility 须为 1-{} 字符（现在 {}）",
+                        MAX_COMPATIBILITY_CHARS, n
+                    ),
+                ));
+            }
         }
     }
     if let Some(v) = fm.get("version") {
-        let core = v.split(['-', '+']).next().unwrap_or("");
-        let parts: Vec<&str> = core.split('.').collect();
-        let semverish = parts.len() == 3
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-        if !semverish {
-            warn_field(
-                findings,
-                format!("version `{}` is not MAJOR.MINOR.PATCH semver", v),
-                format!("version `{}` 不是 MAJOR.MINOR.PATCH 语义化版本", v),
-            );
+        if let Some(kind) = fm.non_string_kind("version") {
+            warn_field_shape(findings, "version", kind, "a string", "字符串");
+        } else {
+            let core = v.split(['-', '+']).next().unwrap_or("");
+            let parts: Vec<&str> = core.split('.').collect();
+            let semverish = parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+            if !semverish {
+                warn_field(
+                    findings,
+                    format!("version `{}` is not MAJOR.MINOR.PATCH semver", v),
+                    format!("version `{}` 不是 MAJOR.MINOR.PATCH 语义化版本", v),
+                );
+            }
         }
     }
     if let Some(v) = fm.get("author") {
-        if v.chars().count() > 128 {
+        if let Some(kind) = fm.non_string_kind("author") {
+            warn_field_shape(findings, "author", kind, "a string", "字符串");
+        } else if v.chars().count() > 128 {
             warn_field(
                 findings,
                 "author is longer than 128 characters".to_string(),
@@ -2871,31 +3006,48 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
         }
     }
     if let Some(v) = fm.get("tags") {
-        let tags: Vec<&str> = v
-            .split([',', ' '])
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .collect();
-        if tags.len() > 10 {
-            warn_field(
-                findings,
-                format!("tags has {} entries (max 10)", tags.len()),
-                format!("tags 有 {} 项（最多 10 项）", tags.len()),
-            );
-        }
-        for tag in &tags {
-            if !tag
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            {
-                warn_field(
+        // A list of strings is a legitimate tags shape and
+        // its entries are checked below; a boolean, number,
+        // null or mapping is not a tag list at all
+        // (`tags: true` used to pass as one valid tag).
+        match fm.non_string_kind("tags") {
+            Some(kind) if kind != "list" => {
+                warn_field_shape(
                     findings,
-                    format!(
-                        "tag `{}` should be lowercase letters, digits and hyphens",
-                        tag
-                    ),
-                    format!("标签 `{}` 应为小写字母、数字和连字符", tag),
+                    "tags",
+                    kind,
+                    "a string or a list of strings",
+                    "字符串或字符串列表",
                 );
+            }
+            _ => {
+                let tags: Vec<&str> = v
+                    .split([',', ' '])
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if tags.len() > 10 {
+                    warn_field(
+                        findings,
+                        format!("tags has {} entries (max 10)", tags.len()),
+                        format!("tags 有 {} 项（最多 10 项）", tags.len()),
+                    );
+                }
+                for tag in &tags {
+                    if !tag
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                    {
+                        warn_field(
+                            findings,
+                            format!(
+                                "tag `{}` should be lowercase letters, digits and hyphens",
+                                tag
+                            ),
+                            format!("标签 `{}` 应为小写字母、数字和连字符", tag),
+                        );
+                    }
+                }
             }
         }
     }
@@ -2907,11 +3059,31 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                     format!("{} must be true or false (got `{}`)", field, v),
                     format!("{} 只能是 true 或 false（现在 `{}`）", field, v),
                 );
+            } else if fm.is_string_typed(field) {
+                // `"false"` / `!!str false` spells the right
+                // word in the wrong type: the host loads the
+                // string "false" where it expects a boolean,
+                // so it may ignore the field or read a
+                // non-empty string as truthy — either way not
+                // what the author declared.
+                warn_field(
+                    findings,
+                    format!(
+                        "{} is the string `\"{}\"`, not the boolean {}; hosts expecting a boolean may ignore it or read it as truthy — drop the quotes",
+                        field, v, v
+                    ),
+                    format!(
+                        "{} 是字符串 `\"{}\"`，不是布尔值 {}；期望布尔值的宿主可能忽略它、也可能把非空字符串当真——请去掉引号",
+                        field, v, v
+                    ),
+                );
             }
         }
     }
     if let Some(v) = fm.get("context") {
-        if v != "fork" {
+        if let Some(kind) = fm.non_string_kind("context") {
+            warn_field_shape(findings, "context", kind, "a string", "字符串");
+        } else if v != "fork" {
             warn_field(
                 findings,
                 format!("context `{}` is not a known value (only `fork`)", v),
@@ -2921,7 +3093,9 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     }
     for field in ["model", "agent", "argument-hint", "license", "when_to_use"] {
         if let Some(v) = fm.get(field) {
-            if v.trim().is_empty() {
+            if let Some(kind) = fm.non_string_kind(field) {
+                warn_field_shape(findings, field, kind, "a string", "字符串");
+            } else if v.trim().is_empty() {
                 warn_field(
                     findings,
                     format!(
@@ -2929,6 +3103,27 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                         field
                     ),
                     format!("{} 存在但为空；请删除或填值", field),
+                );
+            }
+        }
+    }
+    for field in ["homepage", "repository", "shell"] {
+        if fm.get(field).is_some() {
+            if let Some(kind) = fm.non_string_kind(field) {
+                warn_field_shape(findings, field, kind, "a string", "字符串");
+            }
+        }
+    }
+    if fm.get("paths").is_some() {
+        // Glob patterns: a string or a list of strings.
+        if let Some(kind) = fm.non_string_kind("paths") {
+            if kind != "list" {
+                warn_field_shape(
+                    findings,
+                    "paths",
+                    kind,
+                    "a string or a list of strings",
+                    "字符串或字符串列表",
                 );
             }
         }
@@ -2981,13 +3176,39 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
             }
         }
     }
-    if let Some(v) = fm.get("metadata") {
-        if v.trim().is_empty() {
-            warn_field(
-                findings,
-                "metadata is present but empty; give it key: value pairs or remove it".to_string(),
-                "metadata 存在但为空；请填键值对或删除".to_string(),
-            );
+    for field in ["metadata", "hooks"] {
+        if let Some(v) = fm.get(field) {
+            // Both are mappings on the host (spec metadata,
+            // Claude Code hooks). A block/flow mapping is the
+            // right shape; a list, boolean or number is not,
+            // and neither is a plain string (`metadata:
+            // hello` used to pass as a non-empty value).
+            match fm.non_string_kind(field) {
+                Some("mapping") => {}
+                Some(kind) => {
+                    warn_field_shape(findings, field, kind, "a mapping", "映射");
+                }
+                None if v.trim().is_empty() => {
+                    warn_field(
+                        findings,
+                        format!(
+                            "{} is present but empty; give it key: value pairs or remove it",
+                            field
+                        ),
+                        format!("{} 存在但为空；请填键值对或删除", field),
+                    );
+                }
+                None => {
+                    warn_field(
+                        findings,
+                        format!(
+                            "{} is a string, not a mapping; give it key: value pairs or remove it",
+                            field
+                        ),
+                        format!("{} 是字符串，不是映射；请填键值对或删除", field),
+                    );
+                }
+            }
         }
     }
 }
@@ -3638,7 +3859,14 @@ pub fn validate_skill(root: &Path) -> Validation {
             // LICENSE.txt" or "Apache-2.0 / MIT" is a license
             // statement, not a path (the 2026-12-28 benchmark found
             // 9 anthropics/skills packages failing only on this).
-            if let Some(license) = fm.get("license") {
+            // A non-string license (`[docs/LICENSE.md]`) is a
+            // shape warning in check_optional_fields, not a
+            // file reference: its decoded spelling naming a
+            // missing file was fiction judged as fact.
+            if let Some(license) = fm
+                .get("license")
+                .filter(|_| fm.non_string_kind("license").is_none())
+            {
                 let license = license.trim();
                 let looks_like_file = !license.is_empty()
                     && !license.chars().any(char::is_whitespace)
@@ -5785,6 +6013,190 @@ mod tests {
             let dir = skill_with(tag, &fm, GOOD_BODY);
             let v = validate_skill(&dir);
             assert!(v.findings.is_empty(), "{fm}: {:?}", v.findings);
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn optional_fields_must_have_the_yaml_shape_hosts_load() {
+        // The name/description type check (E023/E025) left the
+        // optional fields judging decoded spellings:
+        // `license: true`, `compatibility: 42`,
+        // `metadata: [a, b]`, `tags: true` and a quoted
+        // `user-invocable: "false"` all validated with zero
+        // findings while the host loads a boolean/number/list
+        // (or the string "false") where it expects a string,
+        // a mapping or a boolean. Each wrong shape now warns
+        // once (E029 for the spec `compatibility` string),
+        // and the spelling checks that judged fiction are
+        // skipped — a list license no longer also reports a
+        // missing license file (E030).
+        for (tag, extra, code, needle) in [
+            (
+                "fm-opt-compat-number",
+                "compatibility: 42\n",
+                "PF-SKILL-E029",
+                "compatibility is a YAML number",
+            ),
+            (
+                "fm-opt-compat-null",
+                "compatibility: ~\n",
+                "PF-SKILL-E029",
+                "compatibility is a YAML null",
+            ),
+            (
+                "fm-opt-license-bool",
+                "license: true\n",
+                "PF-SKILL-W029",
+                "license is a YAML boolean",
+            ),
+            (
+                "fm-opt-license-list",
+                "license: [docs/LICENSE.md]\n",
+                "PF-SKILL-W029",
+                "license is a YAML list",
+            ),
+            (
+                "fm-opt-version-bool",
+                "version: true\n",
+                "PF-SKILL-W029",
+                "version is a YAML boolean",
+            ),
+            (
+                "fm-opt-author-list",
+                "author: [someone]\n",
+                "PF-SKILL-W029",
+                "author is a YAML list",
+            ),
+            (
+                "fm-opt-model-number",
+                "model: 42\n",
+                "PF-SKILL-W029",
+                "model is a YAML number",
+            ),
+            (
+                "fm-opt-context-bool",
+                "context: true\n",
+                "PF-SKILL-W029",
+                "context is a YAML boolean",
+            ),
+            (
+                "fm-opt-hint-list",
+                "argument-hint: [file]\n",
+                "PF-SKILL-W029",
+                "argument-hint is a YAML list",
+            ),
+            (
+                "fm-opt-when-number",
+                "when_to_use: 42\n",
+                "PF-SKILL-W029",
+                "when_to_use is a YAML number",
+            ),
+            (
+                "fm-opt-homepage-list",
+                "homepage: [example]\n",
+                "PF-SKILL-W029",
+                "homepage is a YAML list",
+            ),
+            (
+                "fm-opt-repo-bool",
+                "repository: true\n",
+                "PF-SKILL-W029",
+                "repository is a YAML boolean",
+            ),
+            (
+                "fm-opt-shell-number",
+                "shell: 42\n",
+                "PF-SKILL-W029",
+                "shell is a YAML number",
+            ),
+            (
+                "fm-opt-paths-number",
+                "paths: 42\n",
+                "PF-SKILL-W029",
+                "paths is a YAML number",
+            ),
+            (
+                "fm-opt-tags-bool",
+                "tags: true\n",
+                "PF-SKILL-W029",
+                "tags is a YAML boolean",
+            ),
+            (
+                "fm-opt-metadata-list",
+                "metadata: [a, b]\n",
+                "PF-SKILL-W029",
+                "metadata is a YAML list",
+            ),
+            (
+                "fm-opt-metadata-string",
+                "metadata: hello\n",
+                "PF-SKILL-W029",
+                "metadata is a string",
+            ),
+            (
+                "fm-opt-hooks-string",
+                "hooks: hello\n",
+                "PF-SKILL-W029",
+                "hooks is a string",
+            ),
+            (
+                "fm-opt-hooks-bool",
+                "hooks: true\n",
+                "PF-SKILL-W029",
+                "hooks is a YAML boolean",
+            ),
+            (
+                "fm-opt-invocable-quoted",
+                "user-invocable: \"false\"\n",
+                "PF-SKILL-W029",
+                "not the boolean false",
+            ),
+            (
+                "fm-opt-disable-tagged",
+                "disable-model-invocation: !!str true\n",
+                "PF-SKILL-W029",
+                "not the boolean true",
+            ),
+            (
+                "fm-opt-disable-block",
+                "disable-model-invocation: >-\n  true\n",
+                "PF-SKILL-W029",
+                "not the boolean true",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(
+                v.findings
+                    .iter()
+                    .any(|f| f.code == code && f.message.contains(needle)),
+                "{extra}: {:?}",
+                v.findings
+            );
+            assert!(
+                !codes(&v).contains(&"PF-SKILL-E030"),
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // Legitimate shapes stay clean: quoted strings,
+        // list tags/paths, block/flow mappings, bare
+        // booleans and a folded-plain boolean.
+        for (tag, extra) in [
+            ("fm-opt-clean-strings", "license: MIT\ncompatibility: \"42\"\nversion: \"1.2.3\"\nmodel: opus\ncontext: fork\nargument-hint: \"[file]\"\nshell: bash\n"),
+            ("fm-opt-clean-lists", "tags: [demo, test]\npaths: [\"src/**\"]\n"),
+            ("fm-opt-clean-maps", "metadata:\n  author: someone\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"),
+            ("fm-opt-clean-flow-map", "metadata: {author: someone}\n"),
+            ("fm-opt-clean-bools", "disable-model-invocation: true\nuser-invocable: false\n"),
+            ("fm-opt-clean-folded-bool", "disable-model-invocation:\n  true\n"),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
             let _ = fs::remove_dir_all(dir.parent().unwrap());
         }
     }

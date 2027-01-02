@@ -174,7 +174,16 @@ files:
   映射形态的 `description:`（哪怕折叠文本里有触发语）
   此前零发现通过，现在报 PF-SKILL-E023/E025 并提示
   改成纯文本或加引号；带引号、`!!str`、块标量与折叠
-  纯文本写法是字符串，不受影响。
+  纯文本写法是字符串，不受影响。可选字段同理按形状查：
+  字符串字段写成布尔/数字/列表（`license: true`、
+  `model: 42`）报 PF-SKILL-W029，规范字符串字段
+  `compatibility` 写成非字符串报 PF-SKILL-E029；
+  `metadata`/`hooks` 必须是映射（写成列表或纯字符串
+  会警告），`tags`/`paths` 可为字符串或字符串列表；
+  布尔字段带引号（`user-invocable: "false"`）是字符串
+  不是布尔值，同样警告——宿主可能忽略它、也可能把
+  非空字符串当真。列表形态的 `license` 不再顺带误报
+  「引用的文件不在包里」。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -238,6 +247,17 @@ files:
   PF-SKILL-E023/E025, telling the author to write plain
   text or quote it; quoted, `!!str`-tagged, block-scalar
   and folded-plain spellings are strings and stay clean.
+  Optional fields are shape-checked the same way: a string
+  field written as a boolean/number/list (`license: true`,
+  `model: 42`) warns PF-SKILL-W029, and the spec string
+  field `compatibility` written as a non-string reports
+  PF-SKILL-E029; `metadata`/`hooks` must be mappings (a
+  list or plain string warns), `tags`/`paths` may be a
+  string or a list of strings, and a quoted boolean field
+  (`user-invocable: "false"`) is a string, not a boolean,
+  and warns too — a host may ignore it or read a non-empty
+  string as truthy. A list-shaped `license` no longer also
+  reports a missing license file.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`
