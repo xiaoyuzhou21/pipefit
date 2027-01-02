@@ -9,6 +9,45 @@ Rubric changes that move scores are called out explicitly under
 `### Changed`, since a score is only comparable within the same rubric
 version.
 
+## [0.2.79] - 2027-01-02
+
+### Fixed / 修复
+
+- `metadata` entries must be strings, not just the field a
+  mapping. The spec defines `metadata` as a
+  string-to-string map, but the shape check stopped at
+  "a mapping": `count: 42`, `flag: true`, a bare
+  `empty:`, a list or nested-mapping value and a numeric
+  key all validated with zero findings while the host
+  loads a number, boolean, null, list or mapping where
+  it expects strings — the same hole the `tags`/`paths`
+  list entries closed in 0.2.75, one level inside the
+  mapping field. `skill validate` now warns
+  PF-SKILL-W029 for a non-string `metadata` entry in
+  both the block and flow spellings; quoted or
+  `!!str`-tagged values and multi-word plain text
+  (`note: 42 things`) are strings and stay clean, and
+  `hooks` values (mappings/lists by design) are not
+  entry-checked. How to use: invocation is unchanged;
+  if validate flags a `metadata` entry, quote the value
+  (e.g. `metadata: {version: "1.0"}`) and re-run
+  `pipefit skill validate`.
+  `metadata` 条目必须是字符串，不只是字段是映射。
+  规范把 `metadata` 定义为字符串到字符串的映射，但
+  此前形状检查只查到「是映射」：`count: 42`、
+  `flag: true`、光秃秃的 `empty:`、列表或嵌套映射的
+  值、数字键全部零发现通过，宿主却在期望字符串的
+  位置读到数字、布尔、空值、列表或映射——正是
+  0.2.75 关掉的 `tags`/`paths` 列表条目漏洞，深入
+  映射字段一层。现在 `skill validate` 对块与 flow
+  两种写法的非字符串 `metadata` 条目警告
+  PF-SKILL-W029；带引号或 `!!str` 的值、多词纯文本
+  （`note: 42 things`）是字符串，不受影响；`hooks`
+  的值本就是映射与列表，不查条目。用法不变：被标出
+  的 `metadata` 条目给值加引号（如
+  `metadata: {version: "1.0"}`），再跑
+  `pipefit skill validate`。
+
 ## [0.2.78] - 2027-01-02
 
 ### Fixed / 修复

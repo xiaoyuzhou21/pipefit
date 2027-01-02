@@ -3114,6 +3114,292 @@ fn is_verifiable_source(field: &str, value: &str) -> bool {
     }
 }
 
+/// Whether one scalar, read whole, is not a YAML string: a
+/// boolean, number or null spelling, a list/mapping, an
+/// alias, or an explicit non-string tag. Quoted, `!!str`-
+/// tagged and block-scalar spellings are strings, and so is
+/// a multi-word plain scalar even when it starts with a
+/// number (`note: 42 things` is the string "42 things").
+fn metadata_scalar_is_non_string(raw: &str) -> bool {
+    let mut rest = raw.trim();
+    // Node properties before the scalar: an explicit tag
+    // decides the kind, an anchor does not change it.
+    loop {
+        let (first, tail) = match rest.split_once(char::is_whitespace) {
+            Some((f, t)) => (f, t.trim_start()),
+            None => (rest, ""),
+        };
+        match first {
+            "!!str" | "!<tag:yaml.org,2002:str>" => return false,
+            "!!bool" | "!!int" | "!!float" | "!!null" | "!!seq" | "!!map" => return true,
+            t if t.starts_with('&') && !tail.is_empty() => rest = tail,
+            t if t.starts_with('!') && !tail.is_empty() => return true,
+            _ => break,
+        }
+    }
+    if rest.is_empty() || is_block_scalar_header(rest) {
+        // An empty flow value (`{empty:}`) is a YAML null;
+        // a block scalar is a string.
+        return rest.is_empty();
+    }
+    if rest.starts_with(['[', '{', '*', '&']) {
+        return true;
+    }
+    if rest.starts_with(['"', '\'']) {
+        return false;
+    }
+    let decoded = decode_yaml_scalar(rest);
+    let text = decoded.trim();
+    matches!(text, "~" | "null" | "Null" | "NULL") || is_yaml_bool_or_number(text)
+}
+
+/// Whether one `metadata` flow entry (`count: 42`) is not a
+/// string key with a string value. An entry with no `: `
+/// separator is a key with a null value on the host.
+fn metadata_flow_entry_is_non_string(entry: &str) -> bool {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return false;
+    }
+    if let Some(rest) = entry.strip_prefix("? ") {
+        return match rest.split_once(" : ") {
+            Some((key, value)) => {
+                metadata_scalar_is_non_string(key) || metadata_scalar_is_non_string(value)
+            }
+            None => true,
+        };
+    }
+    // The key/value colon: outside quotes and nested
+    // collections, followed by a space or the entry's end
+    // (`{count:42}` is one plain-scalar key, not a pair).
+    let mut quote: Option<char> = None;
+    let mut depth = 0usize;
+    let mut chars = entry.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some('"') => {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if c == '\'' {
+                    if matches!(chars.peek(), Some((_, '\''))) {
+                        chars.next();
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            _ => match c {
+                '"' | '\'' => quote = Some(c),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth = depth.saturating_sub(1),
+                ':' if depth == 0 && matches!(chars.peek(), None | Some((_, ' ' | '\t'))) => {
+                    return metadata_scalar_is_non_string(&entry[..i])
+                        || metadata_scalar_is_non_string(&entry[i + 1..]);
+                }
+                _ => {}
+            },
+        }
+    }
+    true
+}
+
+/// Split a folded block mapping into whitespace tokens,
+/// keeping a quoted scalar (which may contain spaces and
+/// colons) as one token. A quote only opens at a token
+/// start, so a mid-word apostrophe stays content.
+fn metadata_block_tokens(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                token.push(c);
+                if c == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        token.push(next);
+                    }
+                } else if c == q {
+                    if q == '\'' && matches!(chars.peek(), Some('\'')) {
+                        if let Some(next) = chars.next() {
+                            token.push(next);
+                        }
+                    } else {
+                        quote = None;
+                    }
+                }
+            }
+            None if c.is_whitespace() => {
+                if !token.is_empty() {
+                    tokens.push(std::mem::take(&mut token));
+                }
+            }
+            None => {
+                if matches!(c, '"' | '\'') && token.is_empty() {
+                    quote = Some(c);
+                }
+                token.push(c);
+            }
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+}
+
+/// The raw key of a folded block-mapping token (`count:`),
+/// or None when the token is value content. A URL token
+/// ending in a colon is content, not an entry.
+fn metadata_block_key(token: &str) -> Option<&str> {
+    let key = token.strip_suffix(':')?;
+    if key.is_empty() || key.contains("://") {
+        return None;
+    }
+    Some(key)
+}
+
+/// Whether a `metadata` mapping carries an entry that is
+/// not string -> string. The spec defines `metadata` as a
+/// map of string keys to string values, but the field-level
+/// shape check only saw "a mapping": `count: 42`,
+/// `flag: true`, a bare `empty:`, `list: [a, b]`, a nested
+/// mapping and a numeric key all validated with zero
+/// findings while the host loads a number, a boolean, a
+/// null, a list or a mapping where it expects strings —
+/// the same hole the `tags`/`paths` list entries closed,
+/// left open inside the one mapping field. `hooks` is not
+/// checked here: its values are mappings and lists by
+/// design. A block-scalar value ends the scan: its folded
+/// content is indistinguishable from further entries, and
+/// guessing would flag string content as entries.
+fn metadata_has_non_string_entry(value: &str) -> bool {
+    let value = value.trim();
+    if let Some(inner) = value
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        return split_flow_entries(inner)
+            .iter()
+            .any(|entry| metadata_flow_entry_is_non_string(entry));
+    }
+    let tokens = metadata_block_tokens(value);
+    let mut bad = false;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        // Node properties before the key (`!!str 42: x`,
+        // `&a count: x`) are not part of the key.
+        let mut key_string_typed = false;
+        let mut key_bad_tag = false;
+        while i + 1 < tokens.len()
+            && (tokens[i].starts_with('&') || tokens[i].starts_with('!'))
+            && (metadata_block_key(&tokens[i + 1]).is_some() || tokens[i + 1] == "?")
+        {
+            match tokens[i].as_str() {
+                "!!str" | "!<tag:yaml.org,2002:str>" => key_string_typed = true,
+                t if t.starts_with('!') => key_bad_tag = true,
+                _ => {}
+            }
+            i += 1;
+        }
+        if i >= tokens.len() {
+            break;
+        }
+        // One entry: `key: value...` or the explicit-key
+        // spelling `? key : value...`.
+        let (key, mut j) = if tokens[i] == "?" {
+            let mut j = i + 1;
+            while j + 1 < tokens.len() && (tokens[j].starts_with('&') || tokens[j].starts_with('!'))
+            {
+                match tokens[j].as_str() {
+                    "!!str" | "!<tag:yaml.org,2002:str>" => key_string_typed = true,
+                    t if t.starts_with('!') => key_bad_tag = true,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if j >= tokens.len() {
+                break;
+            }
+            let key = tokens[j].clone();
+            j += 1;
+            if j < tokens.len() && tokens[j] == ":" {
+                j += 1;
+            }
+            (key, j)
+        } else if let Some(key) = metadata_block_key(&tokens[i]) {
+            (key.to_string(), i + 1)
+        } else {
+            i += 1;
+            continue;
+        };
+        if key_bad_tag || (!key_string_typed && metadata_scalar_is_non_string(&key)) {
+            bad = true;
+        }
+        // The value runs until the next entry's key token:
+        // a plain scalar cannot contain `: `, so a key token
+        // inside the folded text is the next entry (or a
+        // nested mapping's first entry).
+        let start = j;
+        while j < tokens.len() && metadata_block_key(&tokens[j]).is_none() && tokens[j] != "?" {
+            j += 1;
+        }
+        let value_tokens = &tokens[start..j];
+        if value_tokens.is_empty() {
+            // A bare `empty:` is a null value; `nested:`
+            // over indented entries is a nested mapping.
+            bad = true;
+        } else if is_block_scalar_header(&value_tokens[0]) {
+            return bad;
+        } else if value_tokens[0] == "-" {
+            bad = true;
+        } else {
+            // Node properties before the value, as separate
+            // folded tokens (`count: !!int 42`).
+            let mut k = 0usize;
+            let mut decided: Option<bool> = None;
+            while k < value_tokens.len() {
+                match value_tokens[k].as_str() {
+                    "!!str" | "!<tag:yaml.org,2002:str>" => {
+                        decided = Some(false);
+                        break;
+                    }
+                    "!!bool" | "!!int" | "!!float" | "!!null" | "!!seq" | "!!map" => {
+                        decided = Some(true);
+                        break;
+                    }
+                    t if t.starts_with('&') && t.len() > 1 => k += 1,
+                    t if t.starts_with('!') => {
+                        decided = Some(true);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            match decided {
+                Some(d) => bad |= d,
+                None if k >= value_tokens.len() => bad = true,
+                None => {
+                    let first = &value_tokens[k];
+                    if first.starts_with(['[', '{', '*'])
+                        || (value_tokens.len() - k == 1 && metadata_scalar_is_non_string(first))
+                    {
+                        bad = true;
+                    }
+                }
+            }
+        }
+        i = j;
+    }
+    bad
+}
+
 fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
     let warn_field = |findings: &mut Vec<Finding>, en: String, zh: String| {
         findings.push(wfind("PF-SKILL-W029", "SKILL.md", en, zh));
@@ -3478,7 +3764,22 @@ fn check_optional_fields(fm: &Frontmatter, findings: &mut Vec<Finding>) {
                         format!("{} 存在但为空；请填键值对或删除", field),
                     );
                 }
-                Some("mapping") => {}
+                Some("mapping") => {
+                    // A mapping shape is not enough for
+                    // `metadata`: the spec defines it as a
+                    // string-to-string map, so its entries
+                    // must be strings too (`count: 42`
+                    // passed while the host loads a number).
+                    // `hooks` values are mappings/lists by
+                    // design and stay unchecked.
+                    if field == "metadata" && metadata_has_non_string_entry(v) {
+                        warn_field(
+                            findings,
+                            "metadata contains a non-string entry (a boolean, number, null, list or nested mapping as a key or value), but the spec defines metadata as a string-to-string map; quote the value, e.g. `metadata: {version: \"1.0\"}`".to_string(),
+                            "metadata 里有非字符串条目（布尔、数字、空值、列表或嵌套映射作键或值），但规范把 metadata 定义为字符串到字符串的映射；请给值加引号，如 `metadata: {version: \"1.0\"}`".to_string(),
+                        );
+                    }
+                }
                 Some(kind) => {
                     warn_field_shape(findings, field, kind, "a mapping", "映射");
                 }
@@ -6869,6 +7170,95 @@ mod tests {
             (
                 "fm-real-hooks",
                 "hooks:\n  PreToolUse:\n    - matcher: Bash\n",
+            ),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert!(v.findings.is_empty(), "{extra}: {:?}", v.findings);
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn metadata_entries_must_be_strings() {
+        // The spec defines `metadata` as a string-to-string
+        // map, but the shape check stopped at "a mapping":
+        // `count: 42`, `flag: true`, a bare `empty:`, a list
+        // or nested mapping value and a numeric key all
+        // validated with zero findings while the host loads
+        // a number/boolean/null/list/mapping where it
+        // expects strings — the tags/paths entry hole, one
+        // level inside the mapping field.
+        for (tag, extra) in [
+            (
+                "fm-meta-count",
+                "metadata:\n  count: 42\n  author: someone\n",
+            ),
+            ("fm-meta-flag", "metadata:\n  flag: true\n"),
+            ("fm-meta-ratio", "metadata:\n  ratio: 1.5\n"),
+            ("fm-meta-empty", "metadata:\n  empty:\n"),
+            ("fm-meta-tilde", "metadata:\n  empty: ~\n"),
+            ("fm-meta-nested", "metadata:\n  nested:\n    a: b\n"),
+            ("fm-meta-flow-list", "metadata:\n  list: [a, b]\n"),
+            (
+                "fm-meta-block-list",
+                "metadata:\n  list:\n    - a\n    - b\n",
+            ),
+            ("fm-meta-num-key", "metadata:\n  42: answer\n"),
+            ("fm-meta-bool-key", "metadata:\n  true: yes\n"),
+            ("fm-meta-tagged", "metadata:\n  count: !!int 42\n"),
+            ("fm-meta-alias", "metadata:\n  note: *anchor\n"),
+            ("fm-meta-flow-count", "metadata: {count: 42}\n"),
+            ("fm-meta-flow-flag", "metadata: {flag: true, note: demo}\n"),
+            ("fm-meta-flow-nested", "metadata: {nested: {a: b}}\n"),
+            ("fm-meta-flow-list2", "metadata: {list: [a, b]}\n"),
+            ("fm-meta-flow-empty", "metadata: {empty:}\n"),
+            ("fm-meta-flow-keyonly", "metadata: {count}\n"),
+            ("fm-meta-flow-numkey", "metadata: {42: answer}\n"),
+        ] {
+            let fm = format!("{}{}", GOOD_FM, extra);
+            let dir = skill_with(tag, &fm, GOOD_BODY);
+            let v = validate_skill(&dir);
+            assert_eq!(
+                v.findings
+                    .iter()
+                    .filter(|f| f.code == "PF-SKILL-W029"
+                        && f.message.contains("metadata contains a non-string entry"))
+                    .count(),
+                1,
+                "{extra}: {:?}",
+                v.findings
+            );
+            let _ = fs::remove_dir_all(dir.parent().unwrap());
+        }
+        // String entries in every spelling stay clean,
+        // including a multi-word plain scalar that starts
+        // with a number and block-scalar content that merely
+        // looks like entries.
+        for (tag, extra) in [
+            (
+                "fm-meta-clean-block",
+                "metadata:\n  author: someone\n  version: \"1.0\"\n",
+            ),
+            ("fm-meta-clean-words", "metadata:\n  note: 42 things\n"),
+            ("fm-meta-clean-yes", "metadata:\n  note: yes\n"),
+            ("fm-meta-clean-ver", "metadata:\n  version: 1.2.3\n"),
+            ("fm-meta-clean-date", "metadata:\n  date: 2027-01-02\n"),
+            ("fm-meta-clean-quoted", "metadata:\n  count: '42'\n"),
+            ("fm-meta-clean-tagged", "metadata:\n  count: !!str 42\n"),
+            (
+                "fm-meta-clean-url",
+                "metadata:\n  homepage: https://example.com/demo\n",
+            ),
+            (
+                "fm-meta-clean-flow",
+                "metadata: {version: \"1.0\", author: demo}\n",
+            ),
+            ("fm-meta-clean-flowkey", "metadata: {\"42\": answer}\n"),
+            (
+                "fm-meta-clean-scalar",
+                "metadata:\n  note: |\n    count: 42\n  author: someone\n",
             ),
         ] {
             let fm = format!("{}{}", GOOD_FM, extra);

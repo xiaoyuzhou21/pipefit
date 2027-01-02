@@ -197,7 +197,13 @@ files:
   不再零发现通过。来源字段还要长得像来源：
   `repository: x`、`homepage: notaurl` 这类裸词同样警告，
   也不算已声明来源（https URL、`git@host:owner/repo`、
-  `owner/repo` 简写才算）。
+  `owner/repo` 简写才算）。`metadata` 是映射还不够：
+  规范把它定义为字符串到字符串的映射，条目也必须是
+  字符串——`count: 42`、`flag: true`、光秃秃的 `empty:`、
+  列表或嵌套映射的值、数字键同样警告（PF-SKILL-W029），
+  块与 flow 两种写法都查；带引号或 `!!str` 的值、
+  多词纯文本（`note: 42 things`）是字符串，不受影响。
+  `hooks` 的值本就是映射与列表，不查条目。
   The same holds for an explicit key (`? allowed-tools` with
   `: Bash` on the next line) and a flow mapping
   (`{name: demo, allowed-tools: Bash}`, possibly spanning
@@ -288,7 +294,15 @@ files:
   word (`repository: x`, `homepage: notaurl`) warns and does
   not count as a declared source either — an https URL, a
   `git@host:owner/repo` remote or `owner/repo` shorthand
-  does.
+  does. A mapping shape is not enough for `metadata`
+  either: the spec defines it as a string-to-string map, so
+  its entries must be strings too — `count: 42`,
+  `flag: true`, a bare `empty:`, a list or nested-mapping
+  value and a numeric key warn (PF-SKILL-W029) in both the
+  block and flow spellings, while a quoted or `!!str`-
+  tagged value and multi-word plain text (`note: 42
+  things`) are strings and stay clean. `hooks` values are
+  mappings and lists by design and are not entry-checked.
 - `skill lock` 本身不因模拟用例失败而失败——失败如实记进
   `last-test`，不藏。
 - 来源锁定（可选字段，旧 lock 无此段照常解析）：`source-repository`

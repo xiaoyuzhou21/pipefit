@@ -3,7 +3,7 @@
   "name": "io.github.xiaoyuzhou21/pipefit",
   "title": "pipefit",
   "description": "Lint Claude Code / Codex skills, audit skill/MCP listing visibility (describe), and probe CLIs for agent-friendliness.",
-  "version": "0.2.78",
+  "version": "0.2.79",
   "repository": {
     "url": "https://github.com/xiaoyuzhou21/pipefit",
     "source": "github",
@@ -13,7 +13,7 @@
     {
       "registryType": "cargo",
       "identifier": "pipefit",
-      "version": "0.2.78",
+      "version": "0.2.79",
       "transport": {
         "type": "stdio"
       },
